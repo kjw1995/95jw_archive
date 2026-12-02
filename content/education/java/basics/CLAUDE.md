@@ -1,5 +1,5 @@
 source: "자바의 정석"
-obsidian: D:\obsidian\Java\Java\자바의 정석\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\Java\자바의정석\
 naming: {nn}-kebab-case.md
 title_format: "Chapter {NN}. 제목"
 style_ref: 11-collections-framework.md

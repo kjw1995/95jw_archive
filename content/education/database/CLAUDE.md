@@ -1,5 +1,5 @@
 source: "데이터베이스 개론"
-obsidian: D:\obsidian\Database\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\데이터베이스\데이터베이스 개론\
 naming: kebab-case.md (번호 없음)
 title_format: 주제 중심 (예: "데이터베이스 기본 개념")
 style_ref: db-fundamentals.md

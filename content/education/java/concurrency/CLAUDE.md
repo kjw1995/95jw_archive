@@ -1,5 +1,5 @@
 source: "자바 병렬 프로그래밍 (Java Concurrency in Practice)"
-obsidian: D:\obsidian\Java\Java\자바 병렬 프로그래밍\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\Java\병렬 프로그래밍\
 naming: {nn}-kebab-case.md
 title_format: 주제 중심 (예: "스레드 안전성 (Thread Safety)")
 style_ref: 02-thread-safety.md

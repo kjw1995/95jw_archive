@@ -1,5 +1,5 @@
 source: "모던 자바 인 액션"
-obsidian: D:\obsidian\Java\Java\모던 자바 인 액션\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\Java\모던 자바 인 액션\
 naming: {nn}-kebab-case.md
 title_format: "Chapter {NN}. 제목"
 style_ref: 06-parallel-data-processing.md

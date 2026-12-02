@@ -1,5 +1,5 @@
 source: "모두의 네트워크"
-obsidian: D:\obsidian\Network\모두의 네트워크\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\네트워크\
 naming: {nn}-kebab-case.md
 title_format: "{NN}. 제목"
 style_ref: 24-tcp-structure.md

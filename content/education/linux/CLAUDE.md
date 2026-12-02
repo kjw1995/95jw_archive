@@ -1,5 +1,5 @@
 source: "리눅스 학습 자료"
-obsidian: D:\obsidian\Linux\
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\리눅스\
 naming: {nn}-kebab-case.md
 title_format: "{NN}. 제목"
 style_ref: 06-file-search-and-commands.md
