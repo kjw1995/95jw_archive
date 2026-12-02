@@ -1,4 +1,5 @@
-source: "동시성 프로그래밍 학습 자료"
+source: "그로킹 동시성 (Grokking Concurrency)"
+obsidian: C:\Users\rohaw\Documents\Obsidian\Java\그로킹 동시성\
 naming: {nn}-kebab-case.md
 title_format: 주제 중심 (예: "동시성이란 무엇인가")
 style_ref: 01-what-is-concurrency.md
