@@ -503,7 +503,7 @@ public interface MemberRepository
 }
 ```
 
-[Chapter 12](../12-object-oriented-query)의 Named 쿼리는 `em.createNamedQuery("Member.findByUsername", Member.class)`로 이름을 문자열로 넘겨 불렀다. 스프링 데이터 JPA는 **도메인 클래스 이름 + `.` + 메서드 이름**으로 Named 쿼리를 찾으므로 메서드만 선언하면 된다. 이름이 같은 Named 쿼리가 있으면 메서드 이름 분석보다 먼저 쓰인다. 시작할 때 문법을 검증한다는 장점이 있지만 쿼리가 엔티티 클래스에 쌓인다는 단점이 크다. 같은 장점을 리포지토리 쪽에서 누리는 `@Query`가 나오면서 지금은 잘 쓰지 않는다.
+[Chapter 12](../12-object-oriented-query)의 Named 쿼리는 `em.createNamedQuery("Member.findByUsername", Member.class)`로 이름을 문자열로 넘겨 불렀다. 스프링 데이터 JPA는 **도메인 클래스 이름 + `.` + 메서드 이름**으로 Named 쿼리를 찾으므로 메서드만 선언하면 된다. 이름이 같은 Named 쿼리가 있으면 메서드 이름 분석보다 먼저 쓰인다. 시작할 때 문법을 검증한다는 장점이 있지만 쿼리가 엔티티 클래스에 쌓인다는 단점이 크다. 같은 장점을 리포지토리 쪽에서 누리는 `@Query`가 나오면서 지금은 잘 쓰지 않는다. Named 쿼리는 어노테이션 대신 `orm.xml` 같은 XML 매핑 파일에도 정의할 수 있고, `@NamedNativeQuery`로 정의한 Named 네이티브 쿼리도 같은 이름 규칙으로 찾는다.
 
 ### 4.3 @Query: 메서드에 쿼리를 직접 적는다
 
@@ -1002,7 +1002,7 @@ Iterable<Member> result =
 
 ### 8.2 사용자 정의 리포지토리에서 JPAQueryFactory 쓰기
 
-QueryDSL의 기능을 전부 쓰려면 `JPAQueryFactory`를 직접 쓴다. 원서는 이때 스프링 데이터의 `QuerydslRepositorySupport`를 상속하는 방법을 소개한다. 엔티티 매니저 주입과 `getQuerydsl().applyPagination()` 같은 도움을 주지만, QueryDSL 4 이전에 만들어진 클래스라 쿼리를 `from()`으로 시작하게 되어 있다. `select`부터 쓰는 지금의 `JPAQueryFactory`와는 결이 다르고, 부모 클래스를 상속해야 한다는 제약도 붙는다. 그래서 지금은 6절의 사용자 정의 리포지토리에서 `JPAQueryFactory`를 직접 쓰는 방식이 일반적이다.
+QueryDSL의 기능을 전부 쓰려면 `JPAQueryFactory`를 직접 쓴다. 원서는 이때 스프링 데이터의 `QuerydslRepositorySupport`를 상속하는 방법을 소개한다. 엔티티 매니저 주입과 `getQuerydsl().applyPagination()` 같은 도움을 주지만, QueryDSL 4 이전에 만들어진 클래스라 쿼리를 `from()`으로 시작하게 되어 있다. `select`부터 쓰는 지금의 `JPAQueryFactory`와는 결이 다르고, 부모 클래스를 상속하고 생성자에서 엔티티 클래스를 넘겨야 한다는 제약도 붙는다. 그래서 지금은 6절의 사용자 정의 리포지토리에서 `JPAQueryFactory`를 직접 쓰는 방식이 일반적이다.
 
 ```java
 public class MemberRepositoryCustomImpl
