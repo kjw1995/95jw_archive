@@ -268,7 +268,8 @@ class Reactor {
         }
     }
 
-    static void closeQuietly(Channel c) {
+    static void closeQuietly(
+            Channel c) {
         try { c.close(); }
         catch (IOException ignored) {}
     }
