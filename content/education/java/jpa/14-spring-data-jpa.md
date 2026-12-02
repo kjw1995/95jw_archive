@@ -72,7 +72,7 @@ public interface MemberRepository
 }
 ```
 
-구현 클래스가 없다. 공통 CRUD는 `JpaRepository`가 맡고, `findByUsername`은 메서드 이름을 분석해 `select m from Member m where m.username = ?1`을 만든다. 상속하는 것이 구현이 아니라 **인터페이스**라는 점이 GenericDAO와 다르다. 계약만 물려받고 구현은 스프링 데이터가 만들어 넣는다. 두 문제가 함께 풀린다.
+구현 클래스가 없다. 공통 CRUD는 `JpaRepository`가 맡고, `findByUsername`은 메서드 이름을 분석해 `select m from Member m where m.username = ?1`에 해당하는 쿼리를 만든다. 상속하는 것이 구현이 아니라 **인터페이스**라는 점이 GenericDAO와 다르다. 계약만 물려받고 구현은 스프링 데이터가 만들어 넣는다. 두 문제가 함께 풀린다.
 
 ```
 Spring Data Commons
@@ -189,7 +189,7 @@ public class SimpleJpaRepository<T, ID>
 트랜잭션 전파의 기본값 때문에, 서비스에서 이미 트랜잭션을 시작했다면 리포지토리는 그 트랜잭션에 참여하고, 없다면 리포지토리가 직접 트랜잭션을 시작한다. 편리하지만 함정이 있다.
 
 ```java
-// 서비스에 트랜잭션이 없을 때
+// 서비스 트랜잭션 없음, OSIV 꺼짐
 Member m = memberRepository
     .findById(1L).orElseThrow();
 // findById가 끝나며 트랜잭션과
@@ -202,9 +202,11 @@ m.setUsername("변경");
 // 아무 일도 없다 (준영속)
 ```
 
-리포지토리 메서드 하나가 트랜잭션 하나이니, 돌아온 엔티티는 이미 준영속이다([Chapter 03](../03-persistence-context) 5.2절). 지연 로딩은 예외를 내고 수정은 조용히 사라진다. 리포지토리가 트랜잭션을 시작해 주는 것은 편의 기능일 뿐 작업 단위를 대신해 주지 않는다. 13장의 결론대로 트랜잭션 경계는 서비스에 둔다.
+리포지토리 메서드 하나가 트랜잭션 하나이니, 돌아온 엔티티는 이미 준영속이다([Chapter 03](../03-persistence-context) 5.2절). 지연 로딩은 예외를 내고 수정은 조용히 사라진다. 부트 웹 애플리케이션의 기본값처럼 OSIV가 켜져 있으면 영속성 컨텍스트가 요청 끝까지 살아 있어 지연 로딩은 된다. 하지만 트랜잭션이 없으니 수정은 그 자리에서 반영되지 않고, 7.2절에서 볼 것처럼 같은 요청에서 뒤이은 트랜잭션이 커밋될 때 뜻하지 않게 반영된다. 이쪽이 더 고약하다. 리포지토리가 트랜잭션을 시작해 주는 것은 편의 기능일 뿐 작업 단위를 대신해 주지 않는다. 13장의 결론대로 트랜잭션 경계는 서비스에 둔다.
 
 읽기 전용 트랜잭션도 확인해 둘 것이 있다. 스프링은 `readOnly = true`인 트랜잭션에서 Hibernate 세션을 읽기 전용으로 바꾸고 플러시 모드를 `MANUAL`로 둔다. 스냅샷을 만들지 않고 플러시도 하지 않으니 [Chapter 05](../05-persistence-features) 4.4절의 변경 감지 비용이 사라진다. 대신 읽기 전용 트랜잭션에서 바꾼 값은 예외 없이 버려진다. `@Transactional(readOnly = true)` 서비스 안에서 이름을 바꾸면 UPDATE가 나가지 않는다.
+
+여기에도 OSIV라는 예외가 있다. 세션을 읽기 전용으로 바꾸는 것은 트랜잭션이 엔티티 매니저를 **새로 열 때**만이다. OSIV가 미리 열어 둔 엔티티 매니저를 이어 쓰면 플러시 모드만 `MANUAL`이 되고, 엔티티는 평소처럼 스냅샷을 가진 채 관리된다. 트랜잭션이 끝나면 플러시 모드는 원래대로 돌아온다. 그래서 같은 요청 안에서 뒤이어 쓰기 트랜잭션이 커밋되면, 읽기 전용 트랜잭션에서 바꾼 값까지 함께 UPDATE된다.
 
 {{< callout type="warning" >}}
 클래스에 붙은 `@Transactional(readOnly = true)`는 `SimpleJpaRepository`가 구현한 공통 메서드에만 적용된다. 인터페이스에 **직접 선언한 쿼리 메서드에는 트랜잭션이 걸리지 않는다.** 조회는 트랜잭션 없이도 돌지만 `deleteBy...`, `@Modifying`, `@Lock`은 트랜잭션 없이 부르면 `TransactionRequiredException`(스프링 예외로는 `InvalidDataAccessApiUsageException`)이 난다. 서비스의 트랜잭션 안에서 부르거나, 그 메서드에 `@Transactional`을 붙인다.
@@ -240,7 +242,7 @@ public interface MemberReadRepository
 }
 ```
 
-이 리포지토리에는 `delete`가 없다. 선언한 `findById`는 `CrudRepository`의 것과 시그니처가 같아 `SimpleJpaRepository`의 구현으로 연결된다. 삭제를 허용하면 안 되는 엔티티라면 공통 인터페이스를 통째로 물려받는 대신 이렇게 필요한 것만 연다.
+이 리포지토리에는 `delete`가 없다. 선언한 `findById`는 `CrudRepository`의 것과 시그니처가 같아 `SimpleJpaRepository`의 구현으로 연결된다. 삭제를 허용하면 안 되는 엔티티라면 공통 인터페이스를 통째로 물려받는 대신 이렇게 필요한 것만 연다. `Repository`를 상속하는 대신 인터페이스에 `@RepositoryDefinition(domainClass = Member.class, idClass = Long.class)`를 붙여도 같다.
 
 ### 3.2 주요 메서드와 엔티티 매니저
 
@@ -251,7 +253,7 @@ public interface MemberReadRepository
 | `getReferenceById(ID)` | `getReference()`. 프록시를 돌려준다 | [Chapter 10](../10-proxy-loading) 1절. 트랜잭션 밖에서 초기화하면 `LazyInitializationException`, 없는 식별자면 초기화할 때 `EntityNotFoundException` |
 | `findAll(Sort)`, `findAll(Pageable)` | JPQL에 정렬과 페이징을 붙인다 | 4.7절 |
 | `count()`, `existsById(ID)` | count 쿼리. `existsById`는 식별자 조건을 건 count | 엔티티를 읽지 않고 건수만 센다 |
-| `delete(T)`, `deleteById(ID)` | `find()`로 찾은 뒤 `remove()` | 한 건마다 SELECT 후 DELETE. 없는 식별자는 예외 없이 넘어간다 |
+| `delete(T)`, `deleteById(ID)` | `find()`로 찾은 뒤 `remove()`. 이미 영속인 엔티티를 넘기면 찾는 단계 없이 지운다 | 대개 한 건마다 SELECT 후 DELETE. 없는 식별자는 예외 없이 넘어간다 |
 | `deleteAll()` | 전부 조회한 뒤 하나씩 `remove()` | 행 수만큼 DELETE가 나간다. 대신 영속성 전이와 콜백이 동작한다 |
 | `deleteAllInBatch()` | JPQL `delete` 한 문장 | 벌크 연산이다. 컨텍스트를 거치지 않는다([Chapter 12](../12-object-oriented-query) 8절) |
 | `flush()`, `saveAndFlush(S)` | `em.flush()` | 쓰기 지연된 SQL을 바로 내보낸다 |
@@ -286,13 +288,13 @@ save(entity)
              영속 복사본을 반환
 ```
 
-`save()`는 저장과 수정을 한 메서드로 처리하므로 먼저 새 엔티티인지 판단해야 한다.
+`save()`는 저장과 수정을 한 메서드로 처리하므로 먼저 새 엔티티인지 판단해야 한다. 판단 기준은 셋이고, 표의 위에 있는 것부터 차례로 본다.
 
 | 엔티티 | 새 엔티티로 보는 조건 | 왜 |
 |:-------|:----------------------|:---|
-| 기본 | 식별자가 래퍼 타입이면 `null`, 기본 타입이면 `0` | `@GeneratedValue` 식별자는 `persist()`할 때 채워지므로 저장 전에는 비어 있다 |
-| `@Version` 필드가 래퍼 타입 | 버전이 `null` | 버전은 JPA가 채우므로, 식별자를 직접 넣는 엔티티에서도 판단 근거가 된다 |
 | `Persistable` 구현 | `isNew()`가 돌려준 값 | 판단을 엔티티가 직접 한다 |
+| `@Version` 필드가 래퍼 타입 | 버전이 `null` | 버전은 JPA가 채우므로, 식별자를 직접 넣는 엔티티에서도 판단 근거가 된다 |
+| 그 밖의 엔티티 | 식별자가 래퍼 타입이면 `null`, 기본 타입이면 `0` | `@GeneratedValue` 식별자는 `persist()`할 때 채워지므로 저장 전에는 비어 있다 |
 
 문제는 식별자를 **직접 할당**하는 엔티티다([Chapter 07](../07-entity-mapping) 3.2절).
 
@@ -302,6 +304,7 @@ public class Item {
     @Id
     private String id;  // 직접 할당
     private String name;
+    // 생성자 생략
 }
 
 itemRepository.save(
@@ -328,6 +331,7 @@ public class Item
 
     @Transient
     private boolean isNew = true;
+    // 생성자 생략
 
     @Override
     public String getId() {
@@ -345,6 +349,10 @@ public class Item
 ```
 
 `isNew`는 매핑하지 않는 플래그다. 새로 만든 객체는 `true`로 시작하고, 저장된 뒤(`@PostPersist`)나 DB에서 읽혔을 때(`@PostLoad`) `false`가 된다. 이제 `save()`는 SELECT 없이 INSERT만 한다. 래퍼 타입 `@Version` 필드를 두는 것도 같은 효과가 있다. 생성일 같은 감사 필드가 있다면 그 값이 `null`인지로 판단하는 방법도 흔히 쓴다.
+
+{{< callout type="warning" >}}
+반대로 `@GeneratedValue` 엔티티에 식별자를 **손으로 넣고** `save()`하면 어떻게 될까. `Persistable`도 래퍼 타입 `@Version`도 없는 평범한 엔티티라면 식별자가 채워져 있으니 `merge()`로 가고, `merge()`는 그 행을 찾는다. 행이 없을 때 Hibernate 6.5까지는 조용히 INSERT했는데, 넣어 준 식별자는 버리고 새로 생성한 식별자로 저장했다. 6.6(스프링 부트 3.4)부터는 "식별자를 생성하는 엔티티인데 식별자가 있다면 이미 저장됐던 것이고, 그런데 행이 없다면 누군가 지운 것"으로 보고 `ObjectOptimisticLockingFailureException`을 던진다(Hibernate의 `StaleObjectStateException`을 스프링이 바꾼 것). 어느 쪽이든 의도한 결과가 아니다. 생성 전략을 쓰는 엔티티에는 식별자를 넣지 않는다. 외부 시스템의 키를 그대로 써야 한다면 그 키를 직접 할당하는 식별자로 매핑한다.
+{{< /callout >}}
 
 `merge()`가 불렸다면 **반환값**을 써야 한다. `save(item)`이 돌려준 객체와 넘긴 `item`은 서로 다른 인스턴스이고, 넘긴 쪽은 여전히 영속이 아니다. 6장 3.1절의 규칙이 이름만 바뀐 채 적용된다. 그래서 `save()`의 반환값을 받아 쓰는 습관을 들여 두면 어느 쪽 경로를 탔든 안전하다.
 
@@ -405,8 +413,8 @@ select m.* from member m
 
 | 키워드 | 메서드 예 | 만들어지는 조건 | 왜 알아야 하나 |
 |:-------|:----------|:----------------|:---------------|
-| (없음), `Is`, `Equals` | `findByUsername` | `m.username = ?1` | 키워드가 없으면 같음 비교다 |
-| `Not` | `findByUsernameNot` | `m.username <> ?1` | 값이 `null`인 행은 결과에 없다. SQL에서 `null <> 값`은 참이 아니다 |
+| (없음), `Is`, `Equals` | `findByUsername` | `m.username = ?1` | 키워드가 없으면 같음 비교다. 인자로 `null`을 넘기면 `is null`로 바뀐다 |
+| `Not` | `findByUsernameNot` | `m.username <> ?1` | 값이 `null`인 행은 결과에 없다. SQL에서 `null <> 값`은 참이 아니다. 인자가 `null`이면 `is not null`로 바뀐다 |
 | `LessThan`, `LessThanEqual` | `findByAgeLessThan` | `m.age < ?1`, `<= ?1` | 경계값을 넣으려면 `Equal`이 붙은 쪽을 쓴다 |
 | `GreaterThan`, `GreaterThanEqual` | `findByAgeGreaterThan` | `m.age > ?1`, `>= ?1` | 위와 같다 |
 | `Between` | `findByAgeBetween` | `m.age between ?1 and ?2` | 파라미터 두 개를 쓴다 |
@@ -458,7 +466,7 @@ select m.* from member m
  where t.name = ?
 ```
 
-`TeamName`을 보면 스프링 데이터는 먼저 `Member`에 `teamName`이라는 속성이 있는지 보고, 없으면 `team.name`으로 쪼갠다. 헷갈릴 여지를 없애려면 `findByTeam_Name`처럼 밑줄로 경계를 직접 표시한다. 만들어진 SQL은 경로마다 조인을 하나씩 만드는데 **left join**이다. [Chapter 12](../12-object-oriented-query) 3.2절에서 본 JPQL의 묵시적 조인이 내부 조인이었던 것과 다르다. 조건이 팀 이름에 걸려 있어 결과는 같지만, 실행 계획을 볼 때 알아 두면 덜 헷갈린다.
+`TeamName`을 보면 스프링 데이터는 먼저 `Member`에 `teamName`이라는 속성이 있는지 보고, 없으면 `team.name`으로 쪼갠다. 헷갈릴 여지를 없애려면 `findByTeam_Name`처럼 밑줄로 경계를 직접 표시한다. 만들어진 SQL은 경로마다 조인을 하나씩 만드는데, `team`이 선택적 연관(`optional = true`, 기본값)이라 **left join**이다. [Chapter 12](../12-object-oriented-query) 3.2절에서 본 JPQL의 묵시적 조인이 언제나 내부 조인이었던 것과 다르다. 연관을 `@ManyToOne(optional = false)`로 매핑했다면 내부 조인이 된다. 어느 쪽이든 조건이 팀 이름에 걸려 있어 결과는 같지만, 실행 계획을 볼 때 알아 두면 덜 헷갈린다.
 
 이름에 없는 속성을 쓰면 애플리케이션이 뜨지 않는다.
 
@@ -508,7 +516,7 @@ List<Member> findUser(
     @Param("age") int age);
 ```
 
-`@Query`는 **이름 없는 Named 쿼리**라 할 수 있다. 쿼리는 리포지토리 메서드 바로 위에 있고, Named 쿼리처럼 시작 시점에 검증된다. JPQL에 없는 필드를 쓰면 애플리케이션이 `Validation failed for query`로 뜨지 않는다. 메서드 이름 쿼리로는 표현하기 어려운 조회는 대부분 이쪽으로 온다.
+`@Query`는 **이름 없는 Named 쿼리**라 할 수 있다. 쿼리는 리포지토리 메서드 바로 위에 있고, Named 쿼리처럼 시작 시점에 검증된다. JPQL에 없는 필드를 쓰면 애플리케이션이 `Query '...' validation failed for method ...`와 함께 뜨지 않는다. 메서드 이름 쿼리로는 표현하기 어려운 조회는 대부분 이쪽으로 온다.
 
 ```java
 // 페치 조인 (12장 4절)
@@ -537,6 +545,8 @@ List<MemberDto> findMemberDtos();
 List<Member> findNative(String name);
 ```
 
+시작 시점의 검증은 JPQL에만 해당한다. 네이티브 SQL은 Hibernate가 해석하지 않고 DB에 넘기므로 없는 컬럼을 써도 애플리케이션은 뜨고, 그 메서드를 처음 부를 때에야 DB가 거부한다(스프링 예외로는 `InvalidDataAccessResourceUsageException`).
+
 {{< callout type="info" >}}
 원서에는 "JPQL의 위치 기반 파라미터는 1부터, 네이티브 SQL은 0부터 시작한다"고 되어 있다. 지금은 둘 다 **1부터**다. 네이티브 쿼리에 `?0`을 쓰면 `Index position must be greater zero`로 애플리케이션이 뜨지 않는다.
 {{< /callout >}}
@@ -553,12 +563,13 @@ List<Member> findByAge(int age);
 ```
 
 ```sql
+-- findAll()
 select m.*, t.* from member m
   left join team t
     on t.id = m.team_id
 ```
 
-`@EntityGraph`는 JPA 표준의 엔티티 그래프를 어노테이션으로 거는 것이다. 공통 메서드인 `findAll()`이나 이름으로 만든 쿼리처럼 JPQL을 직접 쓰지 않는 메서드에도 페치 조인을 더할 수 있다. 연관된 팀이 프록시가 아니라 실제 객체로 채워진다. JPQL의 `join fetch`가 내부 조인인 것과 달리 left join이라, 팀이 없는 회원도 결과에 남는다. [Chapter 12](../12-object-oriented-query) 4.5절의 원칙 그대로, 전역은 지연 로딩으로 두고 함께 써야 하는 메서드에서만 그래프를 채운다.
+`@EntityGraph`는 JPA 표준의 엔티티 그래프를 어노테이션으로 거는 것이다. 공통 메서드인 `findAll()`이나 이름으로 만든 쿼리처럼 JPQL을 직접 쓰지 않는 메서드에도 페치 조인을 더할 수 있다. 연관된 팀이 프록시가 아니라 실제 객체로 채워진다. JPQL의 `join fetch`는 쓴 그대로 내부 조인이지만, 엔티티 그래프는 조인 방식을 Hibernate가 매핑을 보고 고른다. 이 예의 `team`은 선택적 연관이니 left join이 되어 팀이 없는 회원도 결과에 남는다. `team`을 `optional = false`로 매핑하면 내부 조인이 된다. [Chapter 12](../12-object-oriented-query) 4.5절의 원칙 그대로, 전역은 지연 로딩으로 두고 함께 써야 하는 메서드에서만 그래프를 채운다.
 
 ### 4.4 파라미터 바인딩
 
@@ -597,8 +608,8 @@ int bulkAgePlus(@Param("age") int age);
 
 | 빠뜨린 것 | 결과 | 왜 |
 |:----------|:-----|:---|
-| `@Modifying` | `InvalidDataAccessApiUsageException`(`must be a 'select' query`) | 스프링 데이터는 기본적으로 결과를 받는 `getResultList()`로 실행한다. `@Modifying`이 `executeUpdate()`로 바꾼다 |
-| 트랜잭션 | `TransactionRequiredException`(`Executing an update/delete query`) | 선언한 쿼리 메서드에는 트랜잭션이 걸리지 않는다(2.3절) |
+| `@Modifying` | `InvalidDataAccessApiUsageException`(`must be a 'select' query`) | 스프링 데이터는 기본적으로 쿼리를 조회로 보고 `getResultList()`나 `getSingleResult()`로 실행한다. `@Modifying`이 `executeUpdate()`로 바꾼다 |
+| 트랜잭션 | `InvalidDataAccessApiUsageException`(원인은 `TransactionRequiredException`: `Executing an update/delete query`) | 선언한 쿼리 메서드에는 트랜잭션이 걸리지 않는다(2.3절) |
 | `clearAutomatically` | 조회해 둔 엔티티가 옛 값을 그대로 보여 준다 | 벌크 연산은 영속성 컨텍스트를 거치지 않는다 |
 
 세 번째가 가장 조용한 문제다.
@@ -618,7 +629,7 @@ memberRepository.findById(1L).get()
 
 옵션이 없으면 `findById()`는 1차 캐시의 그 인스턴스를 돌려주고, 나이는 10이다. JPQL로 다시 조회해도 10이다. 쿼리는 DB로 가지만 결과는 컨텍스트에 이미 있는 인스턴스가 이기기 때문이다([Chapter 12](../12-object-oriented-query) 9절). `clearAutomatically = true`면 벌크 연산 직후 `em.clear()`가 불려 다음 조회가 DB를 본다. 기본값은 `false`다.
 
-컨텍스트를 비우면 아직 플러시하지 않은 변경은 어떻게 될까. 같은 테이블의 변경은 괜찮다. Hibernate는 JPQL을 실행하기 직전에 그 쿼리가 건드리는 테이블의 변경을 먼저 플러시한다([Chapter 06](../06-flush-and-detached) 1.4절). 하지만 **다른 테이블**의 변경은 플러시하지 않는다. 회원 나이를 일괄 수정하기 전에 팀 이름을 바꿔 두었다면, `clearAutomatically`가 컨텍스트를 비우면서 팀의 변경은 UPDATE 한 번 나가지 못하고 사라진다. `flushAutomatically = true`를 함께 주면 벌크 연산 전에 컨텍스트 전체를 플러시하므로 이런 일이 없다. 비울 거라면 먼저 내보낸다.
+컨텍스트를 비우면 아직 플러시하지 않은 변경은 어떻게 될까. JPQL을 실행하기 직전의 자동 플러시([Chapter 06](../06-flush-and-detached) 1.4절)를 Hibernate는 기본 플러시 모드(`AUTO`)에서 조건부로 한다. 그 쿼리가 건드리는 테이블에 대기 중인 변경이 있을 때만 플러시하고, 그때는 컨텍스트 전체를 내보낸다. 회원 나이를 일괄 수정하기 전에 **팀 이름만** 바꿔 두었다면, 회원 테이블에는 대기 중인 변경이 없으니 플러시가 일어나지 않는다. 이어서 `clearAutomatically`가 컨텍스트를 비우면 팀의 변경은 UPDATE 한 번 나가지 못하고 사라진다. 회원 이름도 함께 바꿔 두었다면 플러시가 일어나 팀의 변경까지 나간다. 같은 코드가 다른 엔티티를 건드렸느냐에 따라 되기도 하고 안 되기도 하는 것이다. `flushAutomatically = true`를 함께 주면 벌크 연산 전에 늘 컨텍스트 전체를 플러시하므로 이런 일이 없다. 비울 거라면 먼저 내보낸다.
 
 ```java
 @Modifying(flushAutomatically = true,
@@ -634,7 +645,7 @@ memberRepository.findById(1L).get()
 | `Optional<T>` | `Optional.empty()` | 위와 같은 예외 | `null` 대신 없음을 타입으로 드러낸다. 단건 조회의 기본으로 쓴다 |
 | `Page<T>`, `Slice<T>` | 빈 페이지 | 페이지 크기만큼 | 4.7절 |
 
-2건 이상일 때 JPA가 던지는 것은 `NonUniqueResultException`이지만, 리포지토리 밖으로 나오는 것은 스프링의 `IncorrectResultSizeDataAccessException`이다. 2.3절의 예외 변환이 여기서도 일한다.
+2건 이상일 때 JPA가 던지는 것은 `NonUniqueResultException`이지만, 리포지토리 밖으로 나오는 것은 스프링의 `IncorrectResultSizeDataAccessException`이다. 2.3절의 예외 변환이 여기서도 일한다. 그리고 리포지토리 패키지에 `@NonNullApi`를 붙여 `null`을 돌려주지 않겠다고 선언했다면, `T` 반환의 0건은 `null` 대신 `EmptyResultDataAccessException`(`Result must not be null`)이 된다. 없을 수 있는 한 건이라면 처음부터 `Optional<T>`로 선언하는 편이 어느 쪽에서든 안전하다.
 
 반환 타입이 엔티티가 아니어도 된다. 필요한 속성만 가진 인터페이스를 반환 타입으로 쓰면 **프로젝션**이 된다.
 
@@ -652,7 +663,7 @@ select m.username from member m
  where m.age = ?
 ```
 
-반환 타입만 바꿨는데 SELECT 절이 바뀌었다. 셋째 원리다. 스프링 데이터는 인터페이스의 getter를 보고 필요한 컬럼만 조회한 뒤, 그 인터페이스를 구현한 프록시에 담아 돌려준다. 엔티티가 아니므로 영속성 컨텍스트가 관리하지 않고, 조회 전용 화면에 알맞다. 같은 메서드를 여러 모양으로 받고 싶으면 `<T> List<T> findByAge(int age, Class<T> type)`처럼 타입을 파라미터로 받는다.
+반환 타입만 바꿨는데 SELECT 절이 바뀌었다. 셋째 원리다. 스프링 데이터는 인터페이스의 getter를 보고 필요한 컬럼만 조회한 뒤, 그 인터페이스를 구현한 프록시에 담아 돌려준다. 엔티티가 아니므로 영속성 컨텍스트가 관리하지 않고, 조회 전용 화면에 알맞다. 단, getter가 엔티티 속성과 하나씩 대응하는 이런 **닫힌 프로젝션**일 때 이야기다. `@Value("#{...}")`로 값을 계산하는 열린 프로젝션은 어떤 속성이 필요할지 미리 알 수 없어 엔티티 전체를 읽는다. 같은 메서드를 여러 모양으로 받고 싶으면 `<T> List<T> findByAge(int age, Class<T> type)`처럼 타입을 파라미터로 받는다.
 
 ### 4.7 페이징과 정렬
 
@@ -687,7 +698,7 @@ select count(m.id) from member m
 | `Slice<T>` | 없다 | 페이지 크기 + 1 | "더 보기", 무한 스크롤 | 한 건을 더 읽어서 다음 페이지가 있는지만 안다 |
 | `List<T>` | 없다 | 페이지 크기 | 건수가 필요 없는 상위 N개 | 페이징 SQL만 적용한다 |
 
-`Page`라도 count가 생략되는 경우가 있다. 결과가 페이지 크기보다 적게 오면, 예를 들어 첫 페이지에 10건을 요청했는데 2건이 왔다면 전체가 2건이라는 것을 이미 알기 때문이다. 마지막 페이지도 같은 원리로 계산한다. count는 전체 행을 세는 쿼리라 목록 쿼리보다 비쌀 수 있고, 그래서 이 생략이 의미가 있다.
+`Page`라도 count가 생략되는 경우가 있다. 결과가 페이지 크기보다 적게 오면, 예를 들어 첫 페이지에 10건을 요청했는데 2건이 왔다면 전체가 2건이라는 것을 이미 알기 때문이다. 마지막 페이지도 비어 있지만 않다면 같은 원리로 계산한다. count는 전체 행을 세는 쿼리라 목록 쿼리보다 비쌀 수 있고, 그래서 이 생략이 의미가 있다.
 
 `Page`가 주는 정보는 다음과 같다.
 
@@ -707,7 +718,7 @@ Page<MemberDto> dtos = page.map(
 
 `map()`으로 내용을 DTO로 바꿔도 페이지 정보는 유지된다. 13장의 결론대로 엔티티는 서비스 밖으로 내보내지 않는다.
 
-`@Query`에 `Pageable`을 주면 스프링 데이터가 그 쿼리를 고쳐 count 쿼리를 만든다. JPQL의 페치 조인은 `fetch`만 떼고 조인은 남긴다. 내부 조인은 행을 걸러 낼 수 있으니 함부로 지울 수 없어서다. 다만 실제로 나가는 count SQL을 보면 행 수를 바꾸지 않는 조인, 즉 `@ManyToOne` 같은 단일 연관의 left join과 `optional = false`인 단일 연관의 내부 조인은 빠져 있다. Hibernate 6이 결과에 영향을 주지 않는 조인을 SQL에서 지우기 때문이다. 네이티브 쿼리는 SQL 문자열의 SELECT 절을 `count(1)`로 바꾸는 식으로 만든다. 그래서 단순한 쿼리에는 따로 손댈 것이 없다. 서브쿼리나 집계, 여러 조인이 얽혀 자동 변환이 실패하거나 필요 이상으로 무거워질 때 `countQuery`로 직접 준다.
+`@Query`에 `Pageable`을 주면 스프링 데이터가 그 쿼리를 고쳐 count 쿼리를 만든다. JPQL의 페치 조인은 `fetch`만 떼고 조인은 남긴다. 내부 조인은 행을 걸러 낼 수 있으니 함부로 지울 수 없어서다. 다만 실제로 나가는 count SQL을 보면 행 수를 바꾸지 않는 조인, 즉 `@ManyToOne` 같은 단일 연관의 left join과 `optional = false`인 단일 연관의 내부 조인은 빠져 있다. Hibernate 6이 결과에 영향을 주지 않는 조인을 SQL에서 지우기 때문이다. 네이티브 쿼리는 SQL 문자열을 고쳐 만든다. 예를 들어 `select * from member where ...`는 `select count(1) from member where ...`가 된다. 그래서 단순한 쿼리에는 따로 손댈 것이 없다. 서브쿼리나 집계, 여러 조인이 얽혀 자동 변환이 실패하거나 필요 이상으로 무거워질 때 `countQuery`로 직접 준다.
 
 ```java
 @Query(value = "select * from member"
@@ -733,7 +744,7 @@ Page<Member> findByUsername(
     String name, Pageable pageable);
 ```
 
-`@QueryHints`는 JPA 구현체에 주는 **쿼리 힌트**다. DB에 보내는 SQL 힌트가 아니다. `org.hibernate.readOnly`를 주면 Hibernate는 이 쿼리로 읽은 엔티티의 스냅샷을 만들지 않는다. 값을 바꿔도 변경 감지가 일어나지 않고 UPDATE도 나가지 않는다. 메모리를 아끼는 대신 그 엔티티로는 수정할 수 없다. 2.3절의 읽기 전용 트랜잭션을 쿼리 하나에 거는 셈이다. `forCounting`은 `Page`를 위해 추가로 나가는 count 쿼리에도 힌트를 적용할지 정하고, 기본값은 `true`다.
+`@QueryHints`는 JPA 구현체에 주는 **쿼리 힌트**다. DB에 보내는 SQL 힌트가 아니다. `org.hibernate.readOnly`를 주면 Hibernate는 이 쿼리로 읽은 엔티티의 스냅샷을 만들지 않는다. 값을 바꿔도 변경 감지가 일어나지 않고 UPDATE도 나가지 않는다. 메모리를 아끼는 대신 그 엔티티로는 수정할 수 없다. 2.3절의 읽기 전용 트랜잭션과 비슷하지만 범위가 좁다. 플러시 모드는 그대로이고, 이 쿼리가 **새로 읽어 들인** 엔티티에만 적용된다. 이미 컨텍스트에 있던 엔티티가 결과에 섞여 있으면 그 엔티티는 평소대로 변경 감지 대상이다. `forCounting`은 `Page`를 위해 추가로 나가는 count 쿼리에도 힌트를 적용할지 정하고, 기본값은 `true`다.
 
 ```java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -747,7 +758,7 @@ select m.* from member m
  for update
 ```
 
-`@Lock`은 쿼리에 JPA 락 모드를 건다. `PESSIMISTIC_WRITE`는 `SELECT ... FOR UPDATE`가 되어, 트랜잭션이 끝날 때까지 다른 트랜잭션이 그 행을 수정하지 못하게 막는다. 락은 트랜잭션이 있어야 의미가 있으므로, 트랜잭션 없이 부르면 실행되기 전에 `TransactionRequiredException`이 난다.
+`@Lock`은 쿼리에 JPA 락 모드를 건다. `PESSIMISTIC_WRITE`는 H2, MySQL, PostgreSQL, Oracle에서 `SELECT ... FOR UPDATE`가 되어(SQL Server처럼 문법이 다른 DB는 방언이 그에 맞게 바꾼다), 트랜잭션이 끝날 때까지 다른 트랜잭션이 그 행을 수정하지 못하게 막는다. 락은 트랜잭션이 있어야 의미가 있으므로, 트랜잭션 없이 부르면 실행되기 전에 `TransactionRequiredException`이 난다.
 
 ---
 
@@ -846,8 +857,8 @@ public class MemberRepositoryCustomImpl
     public List<Member> search(
             String username,
             Integer minAge) {
-        // 엔티티 매니저, QueryDSL,
-        // 무엇이든 쓴다
+        // 엔티티 매니저든 QueryDSL이든
+        // 쓴다. 구현 예는 8.2절
     }
 }
 ```
@@ -864,7 +875,7 @@ memberRepository.search("kim", 20);
 
 스프링 데이터는 리포지토리가 상속한 인터페이스 가운데 `MemberRepositoryCustom`처럼 구현이 필요한 것을 보면, 같은 이름에 `Impl`을 붙인 클래스를 찾아 빈으로 등록한다. 그리고 2.2절의 프록시가 `search()` 호출을 그 구현 클래스로 보낸다. 공통 메서드는 여전히 `SimpleJpaRepository`가, 쿼리 메서드는 만들어 둔 쿼리가 맡는다. 이렇게 리포지토리 하나를 여러 구현 조각으로 조립하는 것을 **프래그먼트**라 한다. 사용자 정의 인터페이스를 여러 개 상속해 조각을 더 붙일 수도 있다.
 
-원서는 리포지토리 인터페이스 이름에 `Impl`을 붙이는 방식(`MemberRepositoryImpl`)을 소개하는데, 지금도 동작한다. 접미사는 `@EnableJpaRepositories(repositoryImplementationPostfix = ...)`로 바꿀 수 있지만 관례를 따르는 편이 낫다.
+원서는 리포지토리 인터페이스 이름에 `Impl`을 붙이는 방식(`MemberRepositoryImpl`)을 소개하는데, 기존 코드와의 호환을 위해 지금도 동작한다. 새로 만든다면 위처럼 사용자 정의 인터페이스 이름에 `Impl`을 붙이는 프래그먼트 방식을 쓴다. 접미사는 `@EnableJpaRepositories(repositoryImplementationPostfix = ...)`로 바꿀 수 있지만 관례를 따르는 편이 낫다.
 
 {{< callout type="info" >}}
 사용자 정의 구현이 늘어나 화면마다 다른 복잡한 조회가 리포지토리에 쌓이기 시작하면, 그런 조회는 `MemberQueryRepository` 같은 별도 클래스로 떼어 내는 편이 낫다. 엔티티를 저장하고 찾는 핵심 리포지토리와 특정 화면을 위한 조회 쿼리는 바뀌는 이유가 다르다. 평범한 `@Repository` 클래스에 엔티티 매니저나 `JPAQueryFactory`를 주입받아 쓰면 된다.
@@ -957,7 +968,7 @@ public String list(
 // ?member_page=2&order_page=7
 ```
 
-페이지를 1부터 받고 싶으면 부트에서는 `spring.data.web.pageable.one-indexed-parameters=true`를 준다. 부트 없이 쓴다면 `PageableHandlerMethodArgumentResolver`를 직접 빈으로 등록하고 `setOneIndexedParameters(true)`를 호출한다. 이 설정은 **요청 파라미터의 해석만** 바꾼다. `page=1`이 0번 페이지가 될 뿐, 응답에 담기는 `Page.getNumber()`는 여전히 0부터라서 화면에 내보낼 때 1을 더해야 한다.
+페이지를 1부터 받고 싶으면 부트에서는 `spring.data.web.pageable.one-indexed-parameters=true`를 준다. 부트 없이 쓴다면 `PageableHandlerMethodArgumentResolverCustomizer` 빈을 등록하고 그 안에서 `setOneIndexedParameters(true)`를 호출한다. 해석기를 따로 빈으로 등록하는 것만으로는 `@EnableSpringDataWebSupport`가 만든 해석기가 바뀌지 않는다. 이 설정은 **요청 파라미터의 해석만** 바꾼다. `page=1`이 0번 페이지가 될 뿐, 응답에 담기는 `Page.getNumber()`는 여전히 0부터라서 화면에 내보낼 때 1을 더해야 한다.
 
 {{< callout type="warning" >}}
 `Page`를 REST API 응답으로 그대로 JSON 직렬화하면, 스프링 데이터 3.3부터는 `PageImpl`의 JSON 구조가 보장되지 않는다는 경고 로그가 찍힌다. 내부 구현 클래스의 필드가 그대로 노출되기 때문이다. `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)`(부트에서는 `spring.data.web.pageable.serialization-mode=via-dto`)로 안정된 형태로 바꾸거나, 필요한 페이지 정보를 직접 DTO에 담아 내보낸다.
@@ -972,17 +983,17 @@ public String list(
 ### 8.1 QuerydslPredicateExecutor
 
 ```java
-public interface ItemRepository
-  extends JpaRepository<Item, Long>,
-    QuerydslPredicateExecutor<Item> {
+public interface MemberRepository
+  extends JpaRepository<Member, Long>,
+    QuerydslPredicateExecutor<Member> {
 }
 
-QItem item = QItem.item;
-Iterable<Item> result = itemRepository
-    .findAll(item.name
-        .contains("장난감")
-        .and(item.price
-            .between(10000, 20000)));
+QMember member = QMember.member;
+Iterable<Member> result =
+    memberRepository.findAll(
+        member.username.contains("kim")
+            .and(member.age
+                .between(20, 30)));
 ```
 
 리포지토리가 `QuerydslPredicateExecutor`를 상속하면 QueryDSL의 조건식(`Predicate`)을 받는 `findAll`, `count`, `exists`가 생기고, 스프링 데이터의 페이징과 정렬도 함께 쓸 수 있다. 명세의 Criteria 자리를 QueryDSL이 대신하는 셈이다.
@@ -991,7 +1002,7 @@ Iterable<Item> result = itemRepository
 
 ### 8.2 사용자 정의 리포지토리에서 JPAQueryFactory 쓰기
 
-QueryDSL의 기능을 전부 쓰려면 `JPAQueryFactory`를 직접 쓴다. 원서는 이때 스프링 데이터의 `QuerydslRepositorySupport`를 상속하는 방법을 소개한다. 엔티티 매니저 주입과 `getQuerydsl().applyPagination()` 같은 도움을 주지만, `from()`으로 시작하는 옛 QueryDSL 3 스타일 API에 맞춰져 있어 `select`부터 쓰는 지금의 `JPAQueryFactory`와 어울리지 않는다. 그래서 지금은 6절의 사용자 정의 리포지토리에서 `JPAQueryFactory`를 직접 쓰는 방식이 일반적이다.
+QueryDSL의 기능을 전부 쓰려면 `JPAQueryFactory`를 직접 쓴다. 원서는 이때 스프링 데이터의 `QuerydslRepositorySupport`를 상속하는 방법을 소개한다. 엔티티 매니저 주입과 `getQuerydsl().applyPagination()` 같은 도움을 주지만, QueryDSL 4 이전에 만들어진 클래스라 쿼리를 `from()`으로 시작하게 되어 있다. `select`부터 쓰는 지금의 `JPAQueryFactory`와는 결이 다르고, 부모 클래스를 상속해야 한다는 제약도 붙는다. 그래서 지금은 6절의 사용자 정의 리포지토리에서 `JPAQueryFactory`를 직접 쓰는 방식이 일반적이다.
 
 ```java
 public class MemberRepositoryCustomImpl
@@ -1034,10 +1045,10 @@ public class MemberRepositoryCustomImpl
 
 `member`, `team`은 `QMember.member`, `QTeam.team`을 정적 임포트한 것이다. `where()`에 여러 조건을 쉼표로 넘기면 `and`로 묶이고, `null`인 조건은 무시된다. 5절의 명세가 `null`을 돌려 조건을 빼던 것과 같은 아이디어를, 훨씬 짧고 타입 안전하게 쓸 수 있다. 페치 조인과 DTO 프로젝션도 마음대로 쓴다. 바깥에서는 여전히 `memberRepository.search(...)` 한 줄이다.
 
-페이징이 필요하면 내용 쿼리와 count 쿼리를 따로 만들고, 스프링 데이터의 `PageableExecutionUtils.getPage(content, pageable, countQuery::fetchOne)`로 `Page`를 만든다. count를 함수로 넘기면 4.7절에서 본 것처럼 결과가 페이지 크기보다 적을 때 count 쿼리를 건너뛴다.
+페이징이 필요하면 내용 쿼리에 `offset(pageable.getOffset())`과 `limit(pageable.getPageSize())`를 걸고 count 쿼리는 따로 만든 뒤, 스프링 데이터의 `PageableExecutionUtils.getPage(content, pageable, countQuery::fetchOne)`로 `Page`를 만든다. count를 함수로 넘기면 4.7절에서 본 것처럼 첫 페이지가 덜 찼거나 비어 있지 않은 마지막 페이지일 때 count 쿼리를 건너뛴다.
 
 {{< callout type="info" >}}
-QueryDSL의 의존성과 Q타입 생성 설정은 [Chapter 12](../12-object-oriented-query) 6.3절의 주의 사항을 따른다. 스프링 부트 3 이상에서는 OpenFeign이 유지하는 포크(`io.github.openfeign.querydsl`)를 쓰며, 패키지 이름은 `com.querydsl` 그대로라 이 절의 코드는 바뀌지 않는다.
+QueryDSL의 의존성과 Q타입 생성 설정은 [Chapter 12](../12-object-oriented-query) 6.3절의 주의 사항을 따른다. 스프링 부트 3 이상에서는 `jakarta.persistence`용으로 빌드된 QueryDSL이 필요하다. OpenFeign이 유지하는 포크(`io.github.openfeign.querydsl`)든 원조 QueryDSL 5의 `jakarta` 분류자든 패키지 이름은 `com.querydsl`이라, 이 절의 코드는 바뀌지 않는다.
 {{< /callout >}}
 
 ---
@@ -1052,8 +1063,8 @@ QueryDSL의 의존성과 Q타입 생성 설정은 [Chapter 12](../12-object-orie
 | `save()` | 새 엔티티면 `persist`, 아니면 `merge` | 직접 할당 식별자는 SELECT가 붙는다. `Persistable`이나 `@Version`으로 판단을 바꾼다 |
 | 수정 | `save()` 없이 변경 감지 | 영속 엔티티는 커밋 때 UPDATE된다 |
 | 메서드 이름 쿼리 | 이름이 WHERE와 ORDER BY가 된다 | 시작할 때 검증된다. 조건이 많거나 동적이면 다른 방법으로 |
-| `@Query` | 이름 없는 Named 쿼리 | 시작할 때 문법이 검증된다 |
-| `@EntityGraph` | JPQL 없이 페치 조인(left join) | 공통 메서드와 이름 쿼리에도 그래프를 채운다 |
+| `@Query` | 이름 없는 Named 쿼리 | JPQL이면 시작할 때 검증된다. 네이티브 SQL의 오류는 실행할 때 드러난다 |
+| `@EntityGraph` | JPQL 없이 페치 조인 | 공통 메서드와 이름 쿼리에도 그래프를 채운다. 조인 방식은 매핑에 따라 Hibernate가 고른다 |
 | `@Modifying` | 벌크 연산. `clearAutomatically`, `flushAutomatically` | 컨텍스트를 거치지 않으니 비우고, 비우기 전에 내보낸다 |
 | 반환 타입 | `Optional`, `Page`, `Slice`, 프로젝션 | 반환 타입이 결과 처리와 SELECT 절, count 여부를 정한다 |
 | `Page`와 `Slice` | count 쿼리를 낸다 / 한 건을 더 읽는다 | 전체 페이지 수가 필요한지가 기준이다 |
@@ -1068,7 +1079,7 @@ QueryDSL의 의존성과 Q타입 생성 설정은 [Chapter 12](../12-object-orie
 - **리포지토리 프록시**: 리포지토리 인터페이스를 실행 중에 구현한 객체. 호출을 구현체, 쿼리, 사용자 정의 구현으로 나눠 보낸다
 - **`SimpleJpaRepository`**: 공통 인터페이스의 기본 구현. `@Repository`, `@Transactional(readOnly = true)`가 붙어 있다
 - **쿼리 메서드**: 이름, Named 쿼리, `@Query`로 쿼리를 정하는 리포지토리 메서드
-- **`isNew` 판단**: `save()`가 `persist`와 `merge` 중 하나를 고르는 기준. 식별자, 버전, `Persistable` 순으로 본다
+- **`isNew` 판단**: `save()`가 `persist`와 `merge` 중 하나를 고르는 기준. `Persistable`이면 `isNew()`, 아니면 래퍼 타입 `@Version`, 그것도 없으면 식별자를 본다
 - **`Persistable`**: 새 엔티티인지를 엔티티가 직접 알려 주는 인터페이스
 - **엔티티 그래프(`@EntityGraph`)**: 쿼리와 함께 읽을 연관을 지정하는 JPA 표준 기능. JPQL 없는 페치 조인
 - **`@Modifying`**: 쿼리를 `executeUpdate()`로 실행하게 하는 표시. 벌크 수정·삭제에 쓴다
