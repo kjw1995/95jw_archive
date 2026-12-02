@@ -455,9 +455,31 @@ List<Member> members = query
     .where(m.username.eq("회원1"))
     .orderBy(m.age.desc())
     .fetch();
+
+// 만들어지는 JPQL
+// select member1
+// from Member member1
+// where member1.username = ?1
+// order by member1.age desc
 ```
 
-JPQL과 거의 같은 순서로 읽히면서 전부 코드다. `m.username`은 `QMember`라는 **쿼리 타입** 클래스의 필드라서 이름을 틀리면 컴파일이 실패하고, 필드 타입에 맞는 조건 메서드만 자동 완성된다. 쿼리 타입은 어노테이션 프로세서가 엔티티에서 만들어 준다.
+JPQL과 거의 같은 순서로 읽히면서 전부 코드다. 주석은 이 쿼리의 `toString()`으로 꺼내 본 JPQL로, Criteria처럼 QueryDSL도 결국 JPQL을 만들어 실행한다는 것을 보여 준다. `m.username`은 `QMember`라는 **쿼리 타입** 클래스의 필드라서 이름을 틀리면 컴파일이 실패하고, 필드 타입에 맞는 조건 메서드만 자동 완성된다.
+
+쿼리 타입은 어노테이션 프로세서가 컴파일할 때 엔티티에서 만들어 준다. 스프링 부트 3에서 Gradle을 쓴다면 설정은 두 줄이다.
+
+```groovy
+def qd = "io.github.openfeign.querydsl"
+def qv = "6.12"
+
+dependencies {
+    implementation(
+        "$qd:querydsl-jpa:$qv")
+    annotationProcessor(
+        "$qd:querydsl-apt:$qv:jpa")
+}
+```
+
+`querydsl-apt`에 붙은 `jpa`는 분류자(classifier)로, `@Entity`를 읽는 프로세서를 고른다. 프로세서가 쓰는 `jakarta.persistence-api`는 의존성으로 함께 따라온다. 빌드하면 `build/generated/sources/annotationProcessor` 아래에 `QMember`, `QTeam`이 생긴다. 엔티티를 고치면 다시 빌드해야 쿼리 타입도 바뀐다. 버전 번호는 예시이고, 어느 줄기를 쓸지는 아래 callout을 따른다.
 
 ```java
 // 동적 조건: 채워진 것만 붙인다
@@ -470,6 +492,7 @@ if (age != null)
 query.selectFrom(m).where(w).fetch();
 
 // 페치 조인
+QTeam t = QTeam.team;
 query.selectFrom(m)
      .join(m.team, t).fetchJoin()
      .fetch();
@@ -485,7 +508,11 @@ query.select(Projections.constructor(
 6.1절의 문자열 조립이 `BooleanBuilder` 몇 줄로 바뀐다. 이것이 QueryDSL이 동적 쿼리에서 사실상의 표준이 된 이유다.
 
 {{< callout type="warning" >}}
-원조 QueryDSL(`com.querydsl`)은 2021년 릴리스를 끝으로 사실상 멈춰 있고, 오래된 의존성 때문에 스프링 부트 3 이상과 함께 쓰기 어렵다. 현재는 OpenFeign이 이어받은 포크(`io.github.openfeign.querydsl`)가 활발히 유지되며 새 프로젝트는 이쪽을 쓴다. API는 같으므로 그룹 ID만 바뀐다. 옛 자료의 `new JPAQuery(em)`과 `.list()`는 구버전 API이고, 지금은 `JPAQueryFactory`와 `.fetch()`다.
+**어느 QueryDSL을 쓸까.** 원조 QueryDSL(`com.querydsl`)은 5.0(2021년)부터 `jakarta` 분류자를 붙인 배포물을 함께 내고 있어서, `querydsl-jpa:5.1.0:jakarta`처럼 쓰면 스프링 부트 3에서도 동작한다. 부트 3.5도 이 5.1.0의 버전을 관리해 준다. 다만 2024년 1월의 5.1.0 이후로 새 릴리스가 없다. 같은 해 보고된 `orderBy`의 HQL 인젝션 취약점(CVE-2024-49203. NVD에는 이견이 있는 취약점으로 표시되어 있다)도 원조에서는 고쳐지지 않았다.
+
+그래서 지금은 OpenFeign이 이어받은 포크(`io.github.openfeign.querydsl`)를 많이 쓴다. 앞의 취약점은 6.10.1에서 고쳤고 지금도 릴리스가 이어진다. 패키지 이름은 `com.querydsl` 그대로라 코드는 바뀌지 않는다. 대신 줄기를 맞춰야 한다. **6.x는 Hibernate 6.6과 JPA 3.1을 기준으로 빌드되어 스프링 부트 3에 맞고, 7.x는 Hibernate 7과 JPA 3.2 기준이라 스프링 부트 4에 맞는다.**
+
+옛 자료의 `query.from(m).where(...).list(m)`처럼 결과 타입을 마지막에 넘기는 코드는 QueryDSL 3의 API다. 4부터는 `select`나 `selectFrom`으로 시작해 `fetch()`로 끝나고, 쿼리는 보통 `JPAQueryFactory`로 만든다.
 {{< /callout >}}
 
 ---
