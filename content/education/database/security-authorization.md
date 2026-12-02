@@ -4,542 +4,549 @@ date: 2025-12-25
 weight: 11
 ---
 
+[회복과 병행 제어](../recovery-concurrency)는 장애와 동시 접근 속에서도 데이터가 맞게 남게 했다. 이 장은 다른 질문을 다룬다. 누가 그 데이터를 볼 수 있고, 누가 고칠 수 있는가. [SQL](../sql)에서 데이터 제어어로 이름만 소개한 `GRANT`와 `REVOKE`, 그리고 [데이터베이스 시스템](../db-system)에서 외부 스키마로 본 뷰가 여기서 보안의 도구가 된다. 은행의 계좌 테이블 하나를 두고, 고객은 자기 계좌만, 창구 직원은 자기 지점의 계좌만, 감사 담당은 잔액을 뺀 정보만 보게 만드는 과정을 PostgreSQL 18과 H2에서 직접 확인하며 따라간다. 원리는 셋이다. 첫째, **DBMS의 보안은 누가 무엇을 어떻게 할 수 있는지의 목록이고, 기본값은 거부다.** 테이블을 만든 사람 말고는 아무도 아무것도 못 하는 데서 시작해, 필요한 사람에게 필요한 만큼만 준다. 둘째, **권한은 준 사람과 함께 기록되고, 회수는 그 기록을 따라간다.** 권한을 다시 나눠 줄 수 있게 하면 권한은 사람에서 사람으로 퍼지는 그래프가 되고, 한 사람에게서 회수하면 그가 나눠 준 권한도 따라서 회수된다. 그래서 권한은 사람이 아니라 역할에 주는 것이 관리하기 쉽다. 셋째, **테이블보다 잘게 자르려면 뷰와 정책을 쓰고, DBMS 밖의 위협은 권한만으로 막지 못한다.** 뷰는 만든 사람의 권한으로 테이블을 읽기 때문에 접근 제어의 도구가 되고, 행 수준 보안은 행마다 조건을 건다. 하지만 응용 프로그램이 SQL을 문자열로 이어 붙이면 그 프로그램의 권한이 통째로 공격자에게 넘어가고, 디스크를 통째로 가져가면 권한 검사는 소용이 없다. 바인딩과 암호화가 권한과 함께 필요한 이유다.
+
+---
+
 ## 1. 데이터베이스 보안
 
-### 보안의 목표
+### 1.1 세 가지 보안
 
-조직에서 허가한 사용자만 데이터베이스에 접근하도록 통제해 데이터를 보호하는 것이다.
+| 유형 | 무엇으로부터 | 방법 | 누가 |
+|:-----|:-------------|:-----|:-----|
+| 물리적 환경 | 재해, 장비 고장, 매체 도난 | 백업, 이중화, 원격지 복제, 저장 시 암호화 | 운영 조직과 인프라 |
+| 권한 관리 | 권한 없는 사용자의 접근 | 인증, `GRANT`, `REVOKE`, 뷰, 행 수준 보안 | DBMS |
+| 운영 관리 | 권한 있는 사용자의 실수와 남용 | 무결성 제약, 감사 로그, 최소 권한, 업무 분리 | DBMS와 운영 조직 |
 
-### 보안의 유형
+물리적 환경의 백업과 이중화는 [회복과 병행 제어](../recovery-concurrency)의 미디어 회복과, 무결성 제약은 [관계 데이터 모델](../relational-model) 6절과 이어진다. 이 장의 중심은 DBMS가 직접 지키는 두 번째 줄, 권한 관리다.
 
-```text
-┌─────────┐ ┌─────────┐ ┌─────────┐
-│ 물리적  │ │ 권한    │ │ 운영    │
-│ 환경    │ │ 관리    │ │ 관리    │
-└────┬────┘ └────┬────┘ └────┬────┘
-     │           │           │
-     ▼           ▼           ▼
-  재해 방지  접근 제어   무결성 감사
-```
+### 1.2 인증과 권한
 
-| 유형 | 보호 대상 | 주요 방법 |
-|:---|:---|:---|
-| 물리적 환경 | 자연재해, 물리적 손상 | 백업, 이중화, DR 센터 |
-| 권한 관리 | 권한 없는 사용자 | 접근 제어, GRANT/REVOKE |
-| 운영 관리 | 권한 있는 사용자 실수 | 무결성 제약, 감사 로그 |
-
-## 2. 권한 관리
-
-### 접근 제어 흐름
+DBMS의 접근 제어는 두 단계다.
 
 ```text
-사용자 ─► 로그인 ─► 접근 제어
-                      │
-               실패 ──┴── 성공
-                │         │
-                ▼         ▼
-            접근 거부  권한 확인
-                          │
-                          ▼
-                     허용 작업 수행
+사용자
+  │ 접속 (아이디, 비밀번호)
+  ▼
+인증: 누구인가 ──실패──▶ 접속 거부
+  │ 성공
+  ▼
+문장마다 권한 검사
+ "이 사용자가 이 객체에
+  이 작업을 해도 되는가"
+  │ 예          │ 아니오
+  ▼             ▼
+ 실행       permission denied
 ```
 
-### 객체 권한
-
-| 권한 | 설명 | 대상 |
-|:---|:---|:---|
-| SELECT | 데이터 조회 | 테이블, 뷰 |
-| INSERT | 데이터 삽입 | 테이블, 뷰 |
-| UPDATE | 데이터 수정 | 테이블, 뷰 (속성 지정) |
-| DELETE | 데이터 삭제 | 테이블, 뷰 |
-| REFERENCES | 외래키 참조 | 테이블 |
-| ALL | 모든 권한 | 테이블, 뷰 |
-
-### 권한 부여 (GRANT)
+인증(authentication)은 접속할 때 한 번, 권한 검사(authorization)는 문장을 실행할 때마다 일어난다. 이 장의 예제는 은행 테이블 하나와 사용자 여섯이다.
 
 ```sql
-GRANT 권한 ON 객체 TO 사용자 [WITH GRANT OPTION];
+CREATE TABLE 계좌 (
+    계좌번호 CHAR(4) PRIMARY KEY,
+    고객     VARCHAR(10) NOT NULL,
+    지점     VARCHAR(10) NOT NULL,
+    잔액     INT NOT NULL
+      CHECK (잔액 >= 0)
+);
+INSERT INTO 계좌 VALUES
+  ('A001', 'kim',  '강남', 100000),
+  ('A002', 'kim',  '종로',  30000),
+  ('B001', 'lee',  '강남',  50000),
+  ('C001', 'jung', '종로',  70000);
 ```
+
+| 사용자 | 누구 | 보게 할 것 |
+|:-------|:-----|:-----------|
+| 은행 | 테이블을 만든 계정. 소유자 | 전부 |
+| kim, lee | 고객 | 자기 계좌만 |
+| park | 강남 지점 창구 직원 | 강남 지점 계좌 |
+| choi | 감사 담당 | 계좌번호와 지점. 잔액은 안 된다 |
+| han | 지점장 | 계좌 조회, 그리고 그 권한을 직원에게 나눠 주기 |
+
+---
+
+## 2. 권한 부여와 회수
+
+### 2.1 기본은 거부
+
+테이블을 만든 사용자가 그 테이블의 **소유자**이고, 소유자는 모든 권한을 가진다. 다른 사용자는 아무 권한이 없다.
 
 ```sql
--- 단일 권한
-GRANT SELECT ON 고객 TO user1;
-
--- 여러 권한 동시 부여
-GRANT SELECT, INSERT, UPDATE ON 주문 TO user2;
-
--- 모든 권한
-GRANT ALL ON 제품 TO user3;
-
--- 모든 사용자
-GRANT SELECT ON 공지사항 TO PUBLIC;
-
--- 속성별 권한
-GRANT UPDATE(전화번호, 주소) ON 고객 TO user1;
-GRANT SELECT(고객명, 이메일) ON 고객 TO user2;
+-- kim으로 접속
+SELECT * FROM 계좌;
+-- permission denied for table 계좌
 ```
 
-### WITH GRANT OPTION
+첫째 원리의 출발점이다. 권한은 열어 주는 것이지 막는 것이 아니다. 무엇을 막을지 빠짐없이 나열하기보다, 무엇을 열지 하나씩 정하는 편이 빠뜨림이 적다. 필요한 만큼만 주는 원칙을 **최소 권한**이라 한다.
 
-권한을 받은 사용자가 다른 사용자에게 권한을 전파할 수 있게 해주는 옵션이다.
+### 2.2 GRANT
 
 ```sql
-GRANT SELECT ON 고객 TO user1 WITH GRANT OPTION;
+GRANT 권한 [, ...]
+   ON 객체
+   TO 사용자 [, ...]
+  [WITH GRANT OPTION];
 ```
+
+| 권한 | 허용하는 것 | 열 단위 |
+|:-----|:------------|:--------|
+| `SELECT` | 조회 | PostgreSQL, MySQL은 된다. Oracle은 안 된다 |
+| `INSERT` | 삽입 | 된다 |
+| `UPDATE` | 수정 | 된다 |
+| `DELETE` | 삭제 | 행 전체라 열 단위가 없다 |
+| `REFERENCES` | 이 테이블을 참조하는 외래 키 만들기 | 된다 |
+| `ALL PRIVILEGES` | 위의 모두 | |
+
+kim에게 조회만 주면 조회만 된다.
+
+```sql
+-- 은행이 실행
+GRANT SELECT ON 계좌 TO kim;
+
+-- kim이 실행
+SELECT COUNT(*) FROM 계좌;  -- 4
+UPDATE 계좌 SET 잔액 = 0
+ WHERE 계좌번호 = 'A001';
+-- permission denied for table 계좌
+```
+
+kim이 네 계좌를 모두 본다는 점을 기억해 두자. `GRANT`는 테이블 단위라 "자기 계좌만"은 표현하지 못한다. 그것은 4절의 몫이다.
+
+**열 단위 권한**으로는 감사 담당 choi의 요구를 들어줄 수 있다. 계좌번호와 지점은 보고, 지점은 고칠 수 있지만, 잔액은 보지도 고치지도 못한다.
+
+```sql
+GRANT SELECT (계좌번호, 지점)
+   ON 계좌 TO choi;
+GRANT UPDATE (지점) ON 계좌 TO choi;
+```
+
+| choi가 실행한 문장 | 결과 |
+|:-------------------|:-----|
+| `SELECT * FROM 계좌` | 거부. 잔액 열이 포함된다 |
+| `SELECT 계좌번호, 지점 FROM 계좌` | 네 행 |
+| `UPDATE 계좌 SET 지점 = '강남' WHERE 계좌번호 = 'B001'` | 실행 |
+| `UPDATE 계좌 SET 잔액 = 0 WHERE 계좌번호 = 'B001'` | 거부 |
+
+`SELECT *`가 거부되는 것에 주의한다. 권한이 없는 열이 하나라도 포함되면 문장 전체가 거부된다. Oracle은 열 단위 `SELECT` 권한이 없어서 같은 요구를 뷰(4.2)로 푼다.
+
+모든 사용자에게 주려면 `PUBLIC`에 준다. 공지 테이블에 `GRANT SELECT ON 공지 TO PUBLIC`을 실행하자, 아무 권한도 받은 적 없는 choi도 공지를 읽었다. 나중에 만들어질 사용자까지 포함하므로 정말 모두에게 공개할 것에만 쓴다.
+
+### 2.3 WITH GRANT OPTION: 권한을 나눠 줄 권한
+
+`WITH GRANT OPTION`을 붙여 받은 사용자는 그 권한을 다른 사용자에게 줄 수 있다. 지점장 han이 받아서 창구 직원 park에게 준다.
+
+```sql
+-- 은행
+GRANT SELECT ON 계좌 TO han
+  WITH GRANT OPTION;
+
+-- han
+GRANT SELECT ON 계좌 TO park;
+
+-- kim (GRANT OPTION 없음)
+GRANT SELECT ON 계좌 TO lee;
+-- WARNING: no privileges were
+--          granted for "계좌"
+```
+
+kim의 `GRANT`는 오류가 아니라 경고로 끝나고 아무것도 주지 않는다. lee는 여전히 계좌를 조회할 수 없다. 경고를 놓치면 권한을 줬다고 착각하기 쉬우니, 권한을 주는 스크립트는 결과를 확인한다.
+
+PostgreSQL은 테이블마다 권한 목록(ACL)을 저장한다. 위의 세 문장 뒤의 목록이다. 실제 출력에서 한글 이름을 감싸는 따옴표는 뺐다.
 
 ```text
-    [DBA]
-      │ GRANT ... WITH GRANT OPTION
-      ▼
-   [user1]
-      │ GRANT ...
-   ┌──┼──┐
-   ▼  ▼  ▼
-  u2 u3 u4
+은행=arwdDxtm/은행
+kim=r/은행
+han=r*/은행
+park=r/han
 ```
 
-### 권한 취소 (REVOKE)
-
-```sql
-REVOKE 권한 ON 객체 FROM 사용자 CASCADE | RESTRICT;
-```
-
-| 옵션 | 설명 |
-|:---|:---|
-| CASCADE | 전파된 권한까지 연쇄 취소 |
-| RESTRICT | 전파된 권한이 있으면 거부 |
-
-```sql
--- 기본 취소
-REVOKE SELECT ON 고객 FROM user1;
-
--- 여러 권한 동시 취소
-REVOKE INSERT, UPDATE ON 주문 FROM user2;
-
--- 연쇄 취소
-REVOKE SELECT ON 고객 FROM user1 CASCADE;
-
--- 안전 취소
-REVOKE SELECT ON 고객 FROM user1 RESTRICT;
-```
+`사용자=권한/준 사람` 모양이다. `r`은 `SELECT`, 뒤의 `*`는 다시 줄 수 있다는 표시다. park의 권한 옆에 **준 사람 han**이 적혀 있다는 것이 둘째 원리의 핵심이다. 권한은 "park은 조회할 수 있다"가 아니라 "han이 park에게 조회를 줬다"로 기록된다.
 
 ```text
-[초기]
-DBA → user1 → user2 → user3
-
-[CASCADE]
-모두 취소됨 (user2·user3 포함)
-
-[RESTRICT]
-전파된 권한 존재 → 오류 반환
-→ 먼저 user2, user3 취소 후 가능
+은행 ──WITH GRANT OPTION──▶ han
+ │                           │
+ │ SELECT                    │ SELECT
+ ▼                           ▼
+kim                         park
 ```
 
-### 시스템 권한
+### 2.4 REVOKE: 회수는 기록을 따라간다
 
-DDL 작업에 대한 권한으로, DBA가 부여한다.
-
-| 시스템 권한 | 설명 |
-|:---|:---|
-| CREATE TABLE | 테이블 생성 |
-| CREATE VIEW | 뷰 생성 |
-| CREATE INDEX | 인덱스 생성 |
-| CREATE USER | 사용자 생성 |
-| DROP ANY TABLE | 모든 테이블 삭제 |
+han이 지점을 옮겨 권한을 회수한다.
 
 ```sql
-GRANT CREATE TABLE TO user1;
-GRANT CREATE VIEW, CREATE INDEX TO user2;
-REVOKE CREATE TABLE FROM user1;
+REVOKE SELECT ON 계좌 FROM han;
+-- dependent privileges exist
+-- HINT: Use CASCADE to revoke them too.
+
+REVOKE SELECT ON 계좌 FROM han CASCADE;
 ```
 
-## 3. 역할 (Role)
+옵션 없이 실행하면 거부된다. han이 park에게 나눠 준 권한이 han의 권한에 기대고 있기 때문이다. 옵션을 적지 않으면 `RESTRICT`로 동작해, 이렇게 딸린 권한이 있으면 회수를 거부한다. `CASCADE`를 붙이면 han의 권한과 함께 han이 준 park의 권한도 회수된다. 실행 뒤 park의 조회는 거부되었고, 권한 목록에는 은행과 kim만 남았다.
 
-### 개념
+| 옵션 | 딸린 권한이 있으면 | 언제 |
+|:-----|:-------------------|:-----|
+| `RESTRICT` (PostgreSQL의 기본값) | 회수를 거부한다 | 누가 영향을 받는지 먼저 확인하고 싶을 때 |
+| `CASCADE` | 딸린 권한까지 모두 회수한다 | 그 사람에게서 퍼진 권한을 한꺼번에 거둘 때 |
 
-역할은 여러 권한을 묶어 놓은 그룹이다. 권한을 역할에 부여하고 역할을 사용자에게 부여하면 관리가 단순해진다.
+권한이 준 사람별로 기록되기 때문에 생기는 결과가 하나 더 있다. 은행이 park에게 **직접** 조회 권한을 한 번 더 준 상태에서 han을 `CASCADE`로 회수하면, park은 여전히 조회할 수 있다. 회수된 것은 "han이 준 권한"뿐이고 "은행이 준 권한"은 남기 때문이다. 권한 목록에도 `park=r/은행`이 남았다. 거꾸로 말하면, 한 사람의 권한을 완전히 없애려면 그 사람에게 권한을 준 모든 경로를 회수해야 한다.
+
+제품마다 회수 방식이 다르다. Oracle은 객체 권한을 회수하면 그 사람이 나눠 준 권한도 자동으로 따라 회수한다. MySQL은 `CASCADE`도 `RESTRICT`도 없고, 권한을 준 사람을 따라 회수하지 않는다. 한 사람에게서 회수해도 그가 나눠 준 권한은 남는다.
+
+### 2.5 시스템 권한
+
+테이블 같은 객체가 아니라 데이터베이스 전체에 대한 권한도 있다. 테이블을 만들 권한, 사용자를 만들 권한 같은 것이다.
+
+| 제품 | 표현 |
+|:-----|:-----|
+| Oracle | `GRANT CREATE TABLE TO 사용자`처럼 시스템 권한으로 준다 |
+| PostgreSQL | 사용자 속성(`CREATEROLE`, `CREATEDB`)과 스키마 권한(`GRANT CREATE ON SCHEMA`)으로 나뉜다 |
+| MySQL | `ON *.*`(전역)이나 `ON 데이터베이스.*` 범위의 권한으로 준다 |
+
+PostgreSQL 15부터는 `public` 스키마에 아무나 테이블을 만들 수 없다. 이 장의 실험에서도 은행 계정에 `GRANT CREATE ON SCHEMA public TO 은행`을 먼저 실행했다. 응용 프로그램이 접속하는 계정과 테이블을 만들고 바꾸는 계정을 나누면, 응용 프로그램 계정이 탈취되어도 테이블을 지우지 못한다. 5절에서 이것을 확인한다.
+
+---
+
+## 3. 역할
+
+### 3.1 권한을 사람이 아니라 역할에
+
+창구 직원이 열 명이면 `GRANT`도 열 번이다. 직원이 바뀔 때마다, 창구 업무에 필요한 권한이 바뀔 때마다 열 번을 고쳐야 한다. **역할**(role)은 권한의 묶음이다. 권한은 역할에 주고, 사람에게는 역할을 준다.
 
 ```text
-[개별 부여] 사용자마다 권한을 직접 부여
-권한1 → user1
-권한2 → user1
-권한3 → user1
-권한1 → user2
-→ 반복 작업 많음, 변경 시 전부 수정
+[사람마다 주면]
+park  ◀── SELECT, UPDATE
+직원2 ◀── SELECT, UPDATE
+직원3 ◀── SELECT, UPDATE
+권한이 바뀌면 세 번 고친다
 
-[역할 사용] 권한을 역할로 묶어 부여
-권한1 ┐
-권한2 ├─► ROLE ─┬─► user1
-권한3 ┘         ├─► user2
-                └─► user3
-→ 역할만 수정하면 모두 반영
-```
-
-### 역할 관리 명령어
-
-```sql
--- 역할 생성 (DBA)
-CREATE ROLE 역할이름;
-
--- 역할에 권한 추가 (객체 소유자)
-GRANT 권한 ON 객체 TO 역할이름;
-
--- 사용자에게 역할 부여 (DBA)
-GRANT 역할이름 TO 사용자;
-
--- 역할 취소
-REVOKE 역할이름 FROM 사용자;
-
--- 역할 삭제
-DROP ROLE 역할이름;
-```
-
-### 활용 예제
-
-```sql
--- 1) 역할 생성
-CREATE ROLE sales_role;
-CREATE ROLE manager_role;
-
--- 2) 권한 부여
-GRANT SELECT ON 고객 TO sales_role;
-GRANT SELECT, INSERT ON 주문 TO sales_role;
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON 고객 TO manager_role;
-GRANT SELECT, INSERT, UPDATE, DELETE ON 주문 TO manager_role;
-
--- 3) 역할 부여
-GRANT sales_role TO kim, lee, park;
-GRANT manager_role TO choi;
-
--- 4) 역할에 권한 추가 시 기존 사용자에 즉시 반영
-GRANT SELECT ON 제품 TO sales_role;
-
--- 5) 취소·삭제
-REVOKE sales_role FROM park;
-DROP ROLE sales_role;
-```
-
-### 역할 계층
-
-역할에 다른 역할을 부여해 계층을 만들 수 있다.
-
-```text
-        [DBA_ROLE]
-            │
-   ┌────────┼────────┐
-   ▼        ▼        ▼
-[MANAGER][ANALYST][DEV_ROLE]
-   │
-   ▼
-[STAFF_ROLE]
+[역할로 주면]
+  SELECT, UPDATE
+         │
+         ▼
+     창구직원
+         │
+  ┌──────┼──────┐
+  ▼      ▼      ▼
+ park  직원2  직원3
+권한이 바뀌면 한 번 고친다
 ```
 
 ```sql
-GRANT STAFF_ROLE TO MANAGER_ROLE;
+CREATE ROLE 창구직원;
+GRANT SELECT, UPDATE (잔액)
+   ON 계좌 TO 창구직원;
+GRANT 창구직원 TO park;
 ```
 
-## 4. 행 단위 보안 (Row-Level Security)
+PostgreSQL에서 실행한 결과다.
 
-같은 테이블에서도 사용자에 따라 **접근 가능한 행을 다르게 제한**하는 기법이다. 열 단위 제어는 GRANT로, 행 단위 제어는 RLS 정책이나 뷰로 구현한다.
+| park이 실행한 문장 | 결과 | 왜 |
+|:-------------------|:-----|:---|
+| `SELECT COUNT(*) FROM 계좌` | 4 | 역할의 `SELECT` |
+| `UPDATE 계좌 SET 잔액 = 잔액 WHERE ...` | 실행 | 역할의 `UPDATE (잔액)` |
+| `UPDATE 계좌 SET 지점 = '종로' WHERE ...` | 거부 | 역할에 지점 수정 권한이 없다 |
+| `REVOKE 창구직원 FROM park` 뒤의 `SELECT` | 거부 | 역할을 잃으면 그 권한도 잃는다 |
 
-```text
-[주문 테이블]
-┌──┬──────┬───────┐
-│ID│ 고객 │ 금액  │
-├──┼──────┼───────┤
-│1 │ kim  │10,000 │ ←─ kim 조회 가능
-│2 │ lee  │20,000 │ ←─ lee 조회 가능
-│3 │ park │30,000 │ ←─ park 조회 가능
-└──┴──────┴───────┘
+창구 업무에 권한이 하나 늘면 역할에 한 번 `GRANT`하면 된다. 그 역할을 가진 모두에게 바로 적용된다. 직원이 퇴사하면 역할 하나를 회수한다. 권한을 직접 받은 것이 없으니 2.4의 "모든 경로를 회수해야 한다"는 문제도 줄어든다.
 
-정책: 고객 = CURRENT_USER()
-→ 각 사용자는 자신의 행만 볼 수 있음
-```
+### 3.2 역할 계층과 제품 차이
 
-### 뷰로 구현
+역할에 다른 역할을 줄 수 있다. 지점장 역할에 창구직원 역할을 주면, 지점장은 창구 직원이 할 수 있는 모든 것에 더해 자기 권한을 가진다.
 
 ```sql
-CREATE VIEW 내_주문 AS
-SELECT * FROM 주문
-WHERE 고객ID = CURRENT_USER();
-
-GRANT SELECT ON 내_주문 TO 'app_user'@'%';
+CREATE ROLE 지점장;
+GRANT 창구직원 TO 지점장;
+GRANT 지점장 TO han;
 ```
 
-### PostgreSQL RLS 예시
+| 제품 | 역할 | 주의할 점 |
+|:-----|:-----|:----------|
+| PostgreSQL | 사용자와 역할이 같은 것이다. 로그인할 수 있는 역할이 사용자다 | 받은 역할의 권한이 바로 적용된다 |
+| MySQL 8.0 | `CREATE ROLE`로 만든다 | 받은 역할이 기본으로 꺼져 있다. `SET DEFAULT ROLE`이나 `activate_all_roles_on_login`으로 켜야 한다 |
+| Oracle | `CREATE ROLE`로 만든다 | 시스템 권한과 객체 권한을 함께 묶는다 |
+
+MySQL에서는 `GRANT`나 `CREATE USER` 뒤에 `FLUSH PRIVILEGES`를 쓸 필요가 없다. 권한 관리 문장은 서버가 바로 반영한다. `FLUSH PRIVILEGES`는 권한 테이블을 `INSERT`나 `UPDATE`로 직접 고쳤을 때만 필요하다.
+
+---
+
+## 4. 테이블보다 잘게: 뷰와 행 수준 보안
+
+`GRANT`의 단위는 테이블과 열이다. "kim은 자기 계좌만", "park은 강남 지점만"처럼 행을 가르는 규칙은 뷰나 행 수준 보안으로 만든다.
+
+### 4.1 뷰는 소유자의 권한으로 읽는다
+
+강남 지점 계좌만 보이는 뷰를 만들고, park에게 뷰의 조회 권한만 준다. 계좌 테이블에 대한 권한은 주지 않는다.
 
 ```sql
-ALTER TABLE 주문 ENABLE ROW LEVEL SECURITY;
+CREATE VIEW 강남_계좌 AS
+SELECT 계좌번호, 고객, 잔액
+  FROM 계좌
+ WHERE 지점 = '강남';
 
-CREATE POLICY own_rows
-  ON 주문
+GRANT SELECT ON 강남_계좌 TO park;
+```
+
+```sql
+-- park이 실행
+SELECT * FROM 강남_계좌;
+-- A001 | kim | 100000
+-- B001 | lee |  50000
+
+SELECT * FROM 계좌;
+-- permission denied for table 계좌
+```
+
+park은 테이블에 대한 권한이 없는데 뷰를 통해서는 테이블을 읽었다. PostgreSQL은 뷰가 참조하는 테이블의 권한을 **뷰 소유자**를 기준으로 검사하기 때문이다. 뷰의 소유자 은행은 계좌를 읽을 수 있으니, 뷰가 허락하는 행과 열만큼은 park도 읽는다. 셋째 원리가 말하는 "뷰가 접근 제어의 도구가 되는 이유"가 이것이다. [데이터베이스 시스템](../db-system) 3절의 외부 스키마가 보안의 단위가 된다.
+
+호출한 사람의 권한으로 검사하게 할 수도 있다. PostgreSQL 15부터는 `WITH (security_invoker = true)`로 만든 뷰가 그렇다. 같은 뷰를 이 옵션으로 만들고 park에게 조회를 주면, park에게 테이블 권한이 없으니 거부된다. MySQL은 `SQL SECURITY DEFINER`(기본값)와 `SQL SECURITY INVOKER`로 고른다.
+
+| 방식 | 테이블 권한을 검사하는 대상 | 쓰임 |
+|:-----|:----------------------------|:-----|
+| 소유자 권한 (기본) | 뷰를 만든 사람 | 테이블은 숨기고 뷰만 공개하는 접근 제어 |
+| 호출자 권한 | 뷰를 실행한 사람 | 뷰는 질의를 줄여 쓰는 편의일 뿐이고, 권한은 테이블에서 관리할 때 |
+
+### 4.2 뷰로 고치게 할 때: WITH CHECK OPTION
+
+park에게 뷰를 통한 수정을 허락하면 문제가 하나 생긴다. 강남 계좌만 보이는 뷰로 계좌를 종로로 옮길 수 있다.
+
+```sql
+-- park이 실행. 뷰에는 A001, B001
+UPDATE 강남_계좌_수정
+   SET 지점 = '종로'
+ WHERE 계좌번호 = 'B001';
+-- 실행된다. 이제 뷰에는 A001뿐
+```
+
+park은 B001을 자기가 볼 수 없는 곳으로 보냈다. 다시 되돌릴 수도 없다. 뷰를 `WITH CHECK OPTION`으로 만들면 뷰의 조건을 벗어나는 변경을 거부한다.
+
+```sql
+-- 뷰에 WITH CHECK OPTION을 붙인 뒤
+UPDATE 강남_계좌_수정
+   SET 지점 = '종로'
+ WHERE 계좌번호 = 'B001';
+-- new row violates check option
+-- for view "강남_계좌_수정"
+```
+
+[SQL](../sql) 7.2에서 이 옵션을 무결성의 관점에서 봤다. 보안의 관점에서는 "뷰로 받은 권한으로 뷰 밖의 데이터를 만들지 못하게 한다"는 뜻이다. 뷰를 통한 수정을 허락한다면 이 옵션은 빼놓지 않는다.
+
+### 4.3 행 수준 보안
+
+고객 kim에게 "자기 계좌만"을 뷰로 주려면 고객마다 뷰를 만들어야 할까. `current_user`를 조건에 넣으면 뷰 하나로 되지만, 테이블에 직접 조건을 거는 기능이 따로 있다. **행 수준 보안**(row-level security, RLS)이다. PostgreSQL에서 확인했다.
+
+```sql
+ALTER TABLE 계좌
+  ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY 본인_계좌 ON 계좌
   FOR SELECT
-  USING (고객ID = current_user);
+  USING (고객 = current_user);
 ```
 
-| 비교 | 열 단위 (GRANT) | 행 단위 (RLS) |
-|:---|:---|:---|
-| 단위 | 컬럼 | 행 |
-| 제어 | 구문·표현 제한 | 조건식 기반 |
-| 구현 | `GRANT SELECT(col)` | 정책·뷰·함수 |
+kim과 lee에게는 2.2처럼 테이블의 `SELECT` 권한이 있다. 같은 `SELECT * FROM 계좌`의 결과가 사람마다 다르다.
 
-## 5. 저장 시 암호화 vs 전송 시 암호화
+| 실행한 사람 | 정책이 없을 때 | 정책을 만든 뒤 |
+|:------------|:---------------|:---------------|
+| kim | 0행 | A001, A002 |
+| lee | 0행 | B001 |
+| 은행 (소유자) | 4행 | 4행 |
+| 은행, `FORCE ROW LEVEL SECURITY` 뒤 | | 0행 |
+| 슈퍼유저 | 4행 | 4행 |
 
-암호화는 적용되는 단계에 따라 크게 두 가지로 나뉜다.
+세 가지를 읽어 낼 수 있다. 첫째, RLS를 켜고 정책을 만들지 않으면 아무 행도 보이지 않는다. 기본이 거부다. 둘째, 테이블 소유자와 슈퍼유저는 정책을 건너뛴다. 소유자까지 정책을 따르게 하려면 `FORCE ROW LEVEL SECURITY`를 건다. 은행은 어떤 계좌의 고객도 아니니 0행이 되었다. 셋째, 정책은 `WHERE`처럼 질의에 조건을 덧붙이는 것이라, 사용자가 무엇을 쓰든 빠져나갈 수 없다.
 
-| 구분 | 저장 시 암호화 (At Rest) | 전송 시 암호화 (In Transit) |
-|:---|:---|:---|
-| 보호 대상 | 디스크·백업 파일 | 네트워크 패킷 |
-| 위협 | 매체 도난, 덤프 유출 | 도청, 중간자 공격 |
-| 기술 | TDE, 컬럼 암호화 | TLS/SSL |
-| 위치 | DBMS·파일 시스템 | 클라이언트↔서버 구간 |
-| 대표 예 | MySQL TDE, AES_ENCRYPT | JDBC `useSSL=true` |
-
-```text
-[애플리케이션]
-      │  ─── TLS ───  ◄── 전송 시 암호화
-      ▼
-┌──────────────┐
-│   DBMS       │
-│   ┌───────┐  │  ◄── 저장 시 암호화
-│   │ 암호화 │  │      (TDE / 컬럼)
-│   │ 파일   │  │
-│   └───────┘  │
-└──────────────┘
-```
-
-{{< callout type="warning" >}}
-두 가지는 서로를 대체하지 않는다. 전송 중에는 TLS, 저장 시에는 TDE 또는 컬럼 암호화를 병행해야 완전한 보호가 가능하다.
-{{< /callout >}}
-
-## 6. 데이터 암호화
-
-### 기본 용어
-
-| 용어 | 설명 |
-|:---|:---|
-| 평문 | 암호화되지 않은 원본 데이터 |
-| 암호문 | 암호화된 데이터 |
-| 암호화 | 평문 → 암호문 변환 |
-| 복호화 | 암호문 → 평문 변환 |
-| 키 | 암·복호화에 쓰는 비밀 값 |
-
-```text
-┌────────────────┐
-│  평문 (Hello)  │
-└────────┬───────┘
-         │ 암호화 (+ 키)
-         ▼
-┌────────────────┐
-│ 암호문 (Xk2#p) │
-└────────┬───────┘
-         │ 복호화 (+ 키)
-         ▼
-┌────────────────┐
-│  평문 (Hello)  │
-└────────────────┘
-```
-
-### 대칭 vs 비대칭 암호화
-
-| 구분 | 대칭 암호화 | 비대칭 암호화 |
-|:---|:---|:---|
-| 키 구성 | 동일 키 | 공개키 + 개인키 |
-| 속도 | 빠름 | 느림 |
-| 키 관리 | 공유 필요 | 공개키 배포 가능 |
-| 대표 알고리즘 | DES, AES | RSA |
-| 용도 | 대용량 데이터 | 키 교환, 전자서명 |
-
-### 주요 알고리즘
-
-| 알고리즘 | 유형 | 키 크기 | 특징 |
-|:---|:---|:---|:---|
-| DES | 대칭 | 56b | 구식·취약 |
-| AES | 대칭 | 128/192/256b | 현재 표준 |
-| RSA | 비대칭 | 1024~4096b | 산업 표준 |
-
-### MySQL 암호화 함수
+수정에는 두 조건이 필요하다. 고칠 수 있는 행(`USING`)과, 고친 뒤의 행이 만족해야 할 조건(`WITH CHECK`)이다.
 
 ```sql
-SET @key = 'my_secret_key_123';
-
--- AES 양방향
-INSERT INTO 사용자(아이디, 비밀번호)
-VALUES ('user1', AES_ENCRYPT('password123', @key));
-
-SELECT 아이디,
-       AES_DECRYPT(비밀번호, @key) AS 비밀번호
-FROM 사용자 WHERE 아이디 = 'user1';
-
--- SHA2 단방향 해시 (비밀번호 권장)
-INSERT INTO 사용자(아이디, 비밀번호)
-VALUES ('user2', SHA2('password123', 256));
-
-SELECT * FROM 사용자
-WHERE 아이디 = 'user2'
-  AND 비밀번호 = SHA2('password123', 256);
+CREATE POLICY 본인_수정 ON 계좌
+  FOR UPDATE
+  USING (고객 = current_user)
+  WITH CHECK (고객 = current_user);
 ```
+
+kim이 lee의 계좌 B001의 잔액을 0으로 바꾸려 하자 0행이 수정되었다. 오류가 아니라 kim에게는 그런 행이 없는 것처럼 동작한다. 자기 계좌 A001의 고객을 lee로 바꾸려 하자 `new row violates row-level security policy`로 거부되었다. 4.2의 `WITH CHECK OPTION`과 같은 역할이다.
 
 {{< callout type="warning" >}}
-비밀번호는 복호화 가능한 AES보다 단방향 해시(SHA-2, bcrypt, argon2)를 사용해야 한다. 여기에 사용자별 **salt** 를 더해야 레인보우 테이블 공격을 방지할 수 있다.
+**소유자 권한 뷰는 RLS를 건너뛸 수 있다.** RLS를 켠 뒤에도 park은 4.1의 강남_계좌 뷰로 kim과 lee의 계좌를 그대로 읽었다. 뷰가 소유자 은행의 권한으로 테이블을 읽고, 소유자는 RLS를 건너뛰기 때문이다. RLS를 건 테이블 위에 뷰를 만들 때는 `security_invoker` 뷰로 만들거나, 테이블에 `FORCE ROW LEVEL SECURITY`를 걸어 소유자도 정책을 따르게 한다.
 {{< /callout >}}
 
-## 7. SQL Injection 방어 원칙
+| 방법 | 자르는 단위 | 장점 | 주의 |
+|:-----|:------------|:-----|:-----|
+| 열 단위 `GRANT` | 열 | 문법이 간단하다 | `SELECT *`가 거부된다. Oracle은 `SELECT`에 못 쓴다 |
+| 뷰 | 행과 열 | 거의 모든 DBMS에 있다. 열 이름을 바꾸거나 계산도 숨긴다 | 수정을 허락하면 `WITH CHECK OPTION`. 뷰의 권한 검사 대상을 확인한다 |
+| 행 수준 보안 | 행 | 테이블 자체에 걸려 어떤 경로로도 빠져나가지 못한다 | 소유자와 슈퍼유저는 건너뛴다. PostgreSQL, Oracle(VPD), SQL Server에 있고 MySQL에는 없다 |
 
-SQL Injection은 사용자 입력을 그대로 쿼리 문자열에 이어 붙였을 때 공격자가 의도한 SQL을 실행하게 되는 취약점이다.
+---
 
-### 공격 예시
+## 5. SQL 인젝션: 응용 프로그램의 권한이 넘어갈 때
 
-```sql
--- 취약한 코드
-String sql = "SELECT * FROM users WHERE id = '" + input + "'";
-
--- 공격 입력
-input = "' OR '1'='1";
-
--- 실제 실행되는 쿼리
-SELECT * FROM users WHERE id = '' OR '1'='1';
--- → 모든 레코드 반환
-```
-
-### 방어 원칙
-
-| 원칙 | 설명 |
-|:---|:---|
-| 파라미터 바인딩 | PreparedStatement·바인드 변수 사용 |
-| 저장 프로시저 | 파라미터 입력 프로시저로 제한 |
-| 입력 검증 | 화이트리스트·타입 검사 |
-| 최소 권한 | 애플리케이션 계정에 필요한 권한만 |
-| ORM 사용 | JPA 등에서 자동 이스케이프 |
-| 에러 숨김 | DB 예외를 클라이언트에 노출 금지 |
-
-### 안전한 구현 (JDBC)
+여기까지의 권한은 사용자가 DBMS에 직접 접속한다고 가정했다. 실제 서비스에서는 응용 프로그램이 계정 하나로 접속하고, 사용자의 입력을 받아 SQL을 만든다. 그 SQL을 문자열로 이어 붙이면, 입력이 SQL의 일부가 되어 **응용 프로그램 계정의 권한으로** 실행된다. 로그인 질의를 H2에서 이어 붙여 실행했다.
 
 ```java
-// 파라미터 바인딩
-String sql = "SELECT * FROM users WHERE id = ?";
-try (PreparedStatement ps = conn.prepareStatement(sql)) {
-    ps.setString(1, input);
-    try (ResultSet rs = ps.executeQuery()) {
-        // ...
-    }
+String sql =
+  "SELECT 아이디, 이름 FROM 사용자"
+  + " WHERE 아이디 = '" + id + "'"
+  + " AND 비밀번호 = '" + pw + "'";
+```
+
+| 입력 | 만들어진 SQL의 조건 | 결과 |
+|:-----|:--------------------|:-----|
+| id `kim`, pw `pw1234` | `아이디 = 'kim' AND 비밀번호 = 'pw1234'` | kim 한 행. 정상 |
+| id `admin' --` | `아이디 = 'admin' --' AND 비밀번호 = ...` | admin 한 행. 비밀번호 검사가 주석이 되었다 |
+| pw `' OR '1'='1` | `... AND 비밀번호 = '' OR '1'='1'` | 모든 사용자 |
+| id `x' UNION SELECT 계좌번호, 잔액 FROM 계좌 --` | 로그인 질의에 계좌 조회가 붙는다 | 모든 계좌의 잔액 |
+| id `x'; DROP TABLE 사용자; --` 같은 입력 | 문장 둘이 된다 | H2는 둘 다 실행해 테이블이 지워졌다 |
+
+마지막 줄은 드라이버에 따라 다르다. H2는 세미콜론으로 이은 여러 문장을 한 번에 실행하고, MySQL Connector/J는 `allowMultiQueries`를 켜지 않으면 거부한다. 하지만 앞의 세 줄은 어느 DBMS에서나 통한다.
+
+**최소 권한이 피해를 줄인다.** 응용 프로그램 계정을 `사용자` 테이블의 `SELECT`만 가진 app으로 바꾸고 같은 공격을 반복했다.
+
+| 공격 | 관리자 계정으로 | app 계정으로 |
+|:-----|:----------------|:-------------|
+| 비밀번호 우회 | 성공 | **성공** |
+| `UNION`으로 계좌 읽기 | 성공 | `Not enough rights for object` |
+| `DROP TABLE` | 성공 | `Not enough rights for object` |
+| `UPDATE 사용자` | 성공 | `Not enough rights for object` |
+
+로그인 우회는 막지 못했다. 그 질의는 원래 사용자 테이블을 읽을 권한이 필요하고, 공격자도 그 권한 안에서 움직였기 때문이다. 권한은 피해의 범위를 줄일 뿐, 인젝션 자체를 막지는 못한다. 막는 것은 **바인딩**이다.
+
+```java
+String sql =
+  "SELECT 아이디, 이름 FROM 사용자"
+  + " WHERE 아이디 = ?"
+  + " AND 비밀번호 = ?";
+try (PreparedStatement ps =
+         conn.prepareStatement(sql)) {
+    ps.setString(1, id);
+    ps.setString(2, pw);
+    ResultSet rs = ps.executeQuery();
 }
 ```
 
-```java
-// Spring JdbcTemplate
-jdbcTemplate.queryForObject(
-    "SELECT * FROM users WHERE id = ?",
-    User.class, input);
+같은 두 공격 입력을 넣자 둘 다 0행이었다. SQL의 구조는 `prepareStatement`에서 이미 정해지고, `?` 자리의 값은 끝까지 값으로만 다뤄진다. `admin' --`는 "아이디가 글자 그대로 `admin' --`인 사용자"를 찾는 조건이 된다. [SQL](../sql) 10.2에서 호스트 변수 대신 자리 표시자를 쓴 이유가 이것이다.
+
+| 방어 | 무엇을 막나 | 주의 |
+|:-----|:------------|:-----|
+| 바인딩 (`PreparedStatement`, 자리 표시자) | 값 자리의 인젝션 전부 | 기본이다. 값은 언제나 바인딩한다 |
+| ORM, `JdbcTemplate` | 내부에서 바인딩을 쓴다 | JPQL이나 네이티브 쿼리를 문자열로 이어 붙이면 똑같이 뚫린다 |
+| 화이트리스트 | 바인딩할 수 없는 자리: 테이블 이름, 열 이름, `ORDER BY`, `ASC`/`DESC` | 허용 목록에 있는 값만 받아 SQL에 넣는다 |
+| 저장 프로시저 | 값을 파라미터로 받는 경우 | 프로시저 안에서 문자열로 동적 SQL을 만들면 거기서 다시 뚫린다 |
+| 최소 권한 | 피해 범위 | 응용 프로그램 계정에서 `DROP`, 다른 테이블 접근, 권한 관리를 뺀다 |
+| 오류 숨기기 | 테이블 구조 노출 | DB 오류 메시지를 사용자 화면에 그대로 보여 주지 않는다 |
+
+`LIKE`의 검색어도 값이니 바인딩한다. 다만 검색어 안의 `%`와 `_`는 와일드카드로 해석되므로, 글자 그대로 찾게 하려면 이스케이프한 뒤 바인딩한다.
+
+---
+
+## 6. 암호화
+
+권한 검사는 DBMS를 거쳐 데이터에 접근할 때만 동작한다. 데이터 파일이나 백업 파일을 통째로 가져가거나, 네트워크를 지나는 패킷을 엿보면 권한 검사를 거치지 않는다. 그 경로는 암호화로 막는다.
+
+### 6.1 어디를 암호화하나
+
+| 구분 | 막는 위협 | 기술 | 막지 못하는 것 |
+|:-----|:----------|:-----|:---------------|
+| 전송 구간 | 도청, 중간자 공격 | TLS. JDBC URL의 `sslMode`, `sslmode` 같은 설정 | 접속에 성공한 사용자의 조회 |
+| 저장 (파일 단위) | 디스크, 백업 파일 도난 | TDE(투명한 데이터 암호화). MySQL InnoDB, Oracle, SQL Server에 있다 | DBMS를 거친 조회. 인젝션으로 읽으면 평문이 나온다 |
+| 저장 (열 단위) | 위에 더해, DB 관리자나 덤프를 읽는 사람 | 응용 프로그램이나 DB 함수로 특정 열만 암호화 | 키를 가진 응용 프로그램이 탈취되면 같이 뚫린다. 암호화한 열로는 검색과 정렬이 어렵다 |
+
+TDE는 이름 그대로 투명하다. DBMS가 디스크에 쓸 때 암호화하고 읽을 때 복호화하니, 권한 있는 사용자의 `SELECT`에는 평문이 나온다. 그래서 5절의 인젝션에는 아무 효과가 없다. 세 가지는 서로 다른 경로를 막으므로 함께 쓴다.
+
+### 6.2 대칭과 비대칭
+
+| 구분 | 대칭 암호 | 비대칭 암호 |
+|:-----|:----------|:------------|
+| 키 | 암호화와 복호화에 같은 키 | 공개키로 암호화하고 개인키로 복호화 |
+| 속도 | 빠르다 | 느리다 |
+| 어려운 점 | 키를 상대에게 안전하게 건네기 | 계산이 무겁다 |
+| 대표 | AES (128, 192, 256비트 키) | RSA (2048비트 이상), 타원곡선 |
+| 쓰임 | 데이터 자체의 암호화 | 키 교환, 전자 서명 |
+
+둘은 함께 쓰인다. TLS는 비대칭 암호로 대칭 키를 안전하게 나눠 가진 뒤, 실제 데이터는 그 대칭 키로 암호화한다. DES는 56비트 키라 오래전에 깨졌고, RSA 1024비트도 더는 권장되지 않는다.
+
+### 6.3 같은 값이 같은 암호문이면 새어 나간다
+
+AES는 16바이트 블록 단위로 암호화한다. 블록을 어떻게 이어서 처리하느냐(운용 모드)에 따라 안전성이 크게 다르다. JDK로 같은 주민번호를 두 번 암호화했다.
+
+```text
+AES/ECB  1차  13a1c0d99d98c1b2...
+         2차  13a1c0d99d98c1b2...
+         → 같다
+
+AES/GCM  1차  10c82ffaec9f98bc...
+         2차  deddb36f324bac9b...
+         → 다르다 (매번 새 IV)
 ```
 
-{{< callout type="info" >}}
-`LIKE` 와일드카드, `ORDER BY` 컬럼명처럼 바인딩할 수 없는 자리에는 반드시 화이트리스트 검증을 적용한다. 단순 문자열 치환은 여전히 인젝션 경로가 된다.
-{{< /callout >}}
+ECB는 같은 평문 블록을 언제나 같은 암호문으로 바꾼다. 키를 몰라도 "이 두 고객의 주민번호가 같다", "이 열에서 가장 흔한 값이 무엇이다"를 알 수 있다. GCM은 암호화할 때마다 새 초기화 벡터(IV)를 써서 같은 값도 다른 암호문이 되고, 암호문이 1비트만 바뀌어도 복호화를 거부한다. 실험에서도 암호문 첫 바이트를 바꾸자 `AEADBadTagException`이 났다.
 
-## 8. 실무 예제
+MySQL의 `AES_ENCRYPT`는 `block_encryption_mode`의 기본값이 `aes-128-ecb`다. 그대로 쓰면 ECB다. 그리고 `AES_ENCRYPT(값, 'my_key')`처럼 키를 SQL에 적으면 질의 로그와 응용 프로그램 소스에 키가 남는다. 열 암호화는 응용 프로그램에서 GCM 같은 인증 암호로 하고, 키는 DB도 소스도 아닌 키 관리 서비스에 둔다.
 
-### 사용자·권한 관리 (MySQL)
+### 6.4 비밀번호는 암호화하지 않는다
 
-```sql
--- 사용자 생성
-CREATE USER 'app_user'@'localhost'
-  IDENTIFIED BY 'secure_password';
-CREATE USER 'readonly_user'@'%'
-  IDENTIFIED BY 'readonly_pass';
+비밀번호는 되돌릴 필요가 없다. 로그인할 때 입력을 같은 방식으로 바꿔 저장된 값과 비교하면 된다. 그래서 복호화할 수 있는 암호화가 아니라 **단방향 해시**로 저장한다. 그런데 해시라고 다 되는 것은 아니다. SHA-256으로 저장한 6자리 숫자 비밀번호를 JDK로 깨 보았다.
 
--- DB 레벨 권한
-GRANT ALL PRIVILEGES ON shop_db.* TO 'app_user'@'localhost';
-GRANT SELECT ON shop_db.* TO 'readonly_user'@'%';
+```text
+SHA-256
+ 000000 ~ 999999 전부 시도
+ 0.74초에 찾았다 (코어 하나)
 
--- 테이블 레벨 권한
-GRANT SELECT, INSERT ON shop_db.orders TO 'sales_user'@'localhost';
-GRANT UPDATE(status) ON shop_db.orders TO 'sales_user'@'localhost';
-
--- 반영·확인
-FLUSH PRIVILEGES;
-SHOW GRANTS FOR 'app_user'@'localhost';
-
--- 취소·삭제
-REVOKE INSERT ON shop_db.orders FROM 'sales_user'@'localhost';
-DROP USER 'readonly_user'@'%';
+PBKDF2-HMAC-SHA256, 600,000회 반복
+ 한 번 계산에 122ms
+ 같은 시도에 약 33시간
 ```
 
-### 역할 관리 (MySQL 8.0+)
+SHA-256은 빠르게 만들어진 함수라, 공격자도 빠르게 대입한다. 비밀번호에는 일부러 **느리게** 만든 함수를 쓴다. OWASP의 비밀번호 저장 지침은 Argon2id를 먼저 권하고, 그다음으로 scrypt, bcrypt, PBKDF2(HMAC-SHA256이면 60만 회 반복)를 든다. 사람이 로그인할 때 0.1초는 느껴지지 않지만, 수백만 번을 대입하는 공격자에게는 수십 시간이 된다.
 
-```sql
--- 역할 생성·권한 부여
-CREATE ROLE 'app_read', 'app_write', 'app_admin';
+**솔트**(salt)도 필요하다. 사용자마다 다른 무작위 값을 비밀번호에 섞어 해시한다. 같은 비밀번호 `pw1234`를 서로 다른 솔트로 해시하자 `824ceafe...`와 `1f4a0b0c...`로 달랐다. 솔트가 없으면 같은 비밀번호를 쓰는 사용자들이 같은 해시를 가져 한 번에 드러나고, 미리 계산해 둔 해시 목록(레인보우 테이블)으로 바로 찾아진다. bcrypt와 Argon2는 솔트를 결과 문자열에 함께 담아 주므로 따로 열을 둘 필요가 없다.
 
-GRANT SELECT ON shop_db.* TO 'app_read';
-GRANT INSERT, UPDATE, DELETE ON shop_db.* TO 'app_write';
-GRANT ALL PRIVILEGES ON shop_db.* TO 'app_admin';
+이 계산은 응용 프로그램에서 한다. SQL 안에서 `SHA2('pw1234', 256)`처럼 하면 평문 비밀번호가 SQL 문장에 실려 질의 로그에 남을 수 있다.
 
--- 사용자에게 역할 부여
-GRANT 'app_read' TO 'user1'@'localhost';
-GRANT 'app_read', 'app_write' TO 'user2'@'localhost';
-GRANT 'app_admin' TO 'admin'@'localhost';
-
--- 기본 역할
-SET DEFAULT ROLE 'app_read' TO 'user1'@'localhost';
-SET DEFAULT ROLE ALL TO 'user2'@'localhost';
-
--- 세션에서 활성화
-SET ROLE 'app_read';
-SET ROLE ALL;
-
--- 삭제
-DROP ROLE 'app_read';
-```
-
-### 뷰를 통한 접근 제어
-
-```sql
--- 민감 정보 제외 뷰
-CREATE VIEW 고객_공개정보 AS
-SELECT 고객ID, 고객명, 가입일
-FROM 고객;
-
--- 행 단위 필터링 뷰
-CREATE VIEW 내_주문 AS
-SELECT * FROM 주문
-WHERE 고객ID = CURRENT_USER();
-
-GRANT SELECT ON 고객_공개정보 TO 'public_user'@'localhost';
-```
+---
 
 ## 핵심 정리
 
-| 개념 | 설명 |
-|:---|:---|
-| 보안 유형 | 물리적·권한·운영 관리 |
-| GRANT / REVOKE | 권한 부여·취소 |
-| WITH GRANT OPTION | 권한 전파 허용 |
-| CASCADE / RESTRICT | 전파 권한 처리 방식 |
-| 역할 (Role) | 권한의 묶음, 관리 단순화 |
-| RLS | 행 단위 접근 제어 |
-| 저장 시 암호화 | TDE·컬럼 암호화 |
-| 전송 시 암호화 | TLS/SSL |
-| 대칭 vs 비대칭 | AES vs RSA |
-| SHA-2 / bcrypt | 단방향 해시로 비밀번호 저장 |
-| SQL Injection 방어 | 바인딩·화이트리스트·최소 권한 |
+| 항목 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 보안의 세 유형 | 물리적 환경, 권한 관리, 운영 관리 | DBMS가 직접 지키는 것은 권한 관리다 |
+| 기본은 거부 | 소유자 말고는 권한이 없다 | 필요한 것만 열어 주는 최소 권한 |
+| `GRANT` | 테이블과 열 단위로 준다 | 권한 없는 열이 섞이면 문장 전체가 거부된다 |
+| `WITH GRANT OPTION` | 받은 권한을 나눠 줄 수 있다 | 권한은 준 사람과 함께 기록된다 |
+| `REVOKE` | `RESTRICT`는 딸린 권한이 있으면 거부, `CASCADE`는 함께 회수 | 다른 경로로 받은 권한은 남는다. MySQL은 따라 회수하지 않는다 |
+| 역할 | 권한은 역할에, 역할은 사람에 | 권한 변경과 퇴사 처리가 한 번에 끝난다. MySQL은 역할을 켜야 한다 |
+| 뷰 | 소유자의 권한으로 테이블을 읽는다 | 테이블을 숨기고 뷰만 공개할 수 있다 |
+| `WITH CHECK OPTION` | 뷰의 조건을 벗어나는 변경 거부 | 뷰로 받은 권한으로 뷰 밖의 데이터를 만들지 못한다 |
+| 행 수준 보안 | 테이블에 행 조건을 정책으로 건다 | 정책이 없으면 0행. 소유자와 소유자 권한 뷰는 건너뛴다 |
+| SQL 인젝션 | 입력이 SQL이 되어 응용 프로그램의 권한으로 실행된다 | 바인딩이 막고, 최소 권한이 피해를 줄인다 |
+| 전송과 저장 암호화 | TLS, TDE, 열 암호화 | 서로 다른 경로를 막는다. TDE는 인젝션을 못 막는다 |
+| 운용 모드 | ECB는 같은 값이 같은 암호문 | GCM처럼 IV를 쓰는 인증 암호를 쓴다 |
+| 비밀번호 | 느린 해시와 솔트 | SHA-256은 6자리를 1초 안에 깬다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **접근 제어**: 계정·권한 확인으로 작업을 허용/거부하는 체계
-- **GRANT / REVOKE**: 권한 부여·취소 SQL 명령어
-- **WITH GRANT OPTION**: 권한 전파를 허용하는 옵션
-- **CASCADE / RESTRICT**: 권한 취소 시 전파된 권한 처리 방식
-- **역할 (Role)**: 여러 권한을 묶어 사용자에게 일괄 부여하는 단위
-- **시스템 권한**: DDL 작업을 위한 권한 (CREATE TABLE 등)
-- **RLS (Row-Level Security)**: 행 단위 접근 제어
-- **TDE (Transparent Data Encryption)**: DBMS 저장 파일 자동 암호화
-- **TLS/SSL**: 전송 구간 암호화 프로토콜
-- **대칭 / 비대칭 암호화**: 동일 키 / 공개키·개인키 방식
-- **AES / RSA**: 대칭·비대칭 대표 알고리즘
-- **SHA-2 / bcrypt**: 단방향 해시 알고리즘
-- **Salt**: 해시에 덧붙여 레인보우 테이블을 무력화하는 난수
-- **SQL Injection**: 입력값을 쿼리에 주입하는 취약점
-- **PreparedStatement**: 파라미터 바인딩으로 인젝션을 방어하는 API
+- **인증 / 권한 검사**: 누구인지 확인하는 것 / 그 사람이 이 작업을 해도 되는지 확인하는 것
+- **소유자**: 객체를 만든 사용자. 그 객체의 모든 권한을 가진다
+- **최소 권한**: 필요한 권한만 주는 원칙
+- **객체 권한**: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REFERENCES`처럼 테이블과 뷰에 대한 권한
+- **시스템 권한**: 테이블이나 사용자를 만드는 것처럼 데이터베이스 전체에 대한 권한
+- **`PUBLIC`**: 모든 사용자를 가리키는 이름
+- **`WITH GRANT OPTION`**: 받은 권한을 다른 사용자에게 줄 수 있게 하는 옵션
+- **`CASCADE` / `RESTRICT`**: 회수할 때 딸린 권한까지 회수 / 딸린 권한이 있으면 회수 거부
+- **ACL**: 객체마다 누가 누구에게서 어떤 권한을 받았는지 적은 목록
+- **역할 (Role)**: 권한의 묶음. 사람에게는 역할을 준다
+- **소유자 권한 뷰 / 호출자 권한 뷰**: 테이블 권한을 뷰 소유자 / 실행한 사람 기준으로 검사하는 뷰
+- **`WITH CHECK OPTION`**: 뷰의 조건을 벗어나는 변경을 거부하는 옵션
+- **행 수준 보안 (RLS)**: 테이블에 정책을 걸어 사용자마다 보이고 고칠 수 있는 행을 정하는 기능
+- **SQL 인젝션**: 입력이 SQL 문장의 일부가 되어 의도하지 않은 SQL이 실행되는 취약점
+- **바인딩**: SQL의 구조를 먼저 정하고 값은 자리 표시자에 따로 넘기는 방식
+- **TLS**: 전송 구간을 암호화하는 프로토콜
+- **TDE**: DBMS가 데이터 파일을 디스크에 쓸 때 암호화하는 기능
+- **대칭 / 비대칭 암호**: 같은 키로 암호화·복호화 / 공개키로 암호화하고 개인키로 복호화
+- **운용 모드 (ECB, GCM)**: 블록 암호를 여러 블록에 적용하는 방식. ECB는 같은 블록이 같은 암호문, GCM은 IV와 인증 태그를 쓴다
+- **단방향 해시 / 솔트**: 되돌릴 수 없는 변환 / 사용자마다 섞는 무작위 값
+- **Argon2id, bcrypt, scrypt, PBKDF2**: 비밀번호 저장용으로 일부러 느리게 만든 함수
 {{< /callout >}}
+
+권한과 암호화로 데이터를 지키는 방법까지 보면 데이터베이스 하나를 설계하고, 채우고, 지키는 흐름이 한 바퀴 돈다. 다음 장 [데이터베이스 응용 기술](../db-applications)은 관계 데이터베이스 바깥으로 시야를 넓힌다. 객체지향과 객체-관계 데이터베이스, 분산 데이터베이스, 웹과 데이터 웨어하우스에서 데이터베이스가 어떻게 쓰이는지 본다.
