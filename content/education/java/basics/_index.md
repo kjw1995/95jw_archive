@@ -12,20 +12,20 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [자바 시작하기](01-java-intro) | Java 언어 소개, JVM, 플랫폼 독립성 |
-| [변수](02-java-variable) | 변수 선언, 타입, 명명규칙 |
-| [연산자](03-java-operator) | 산술, 비교, 논리 연산자 |
-| [조건문과 반복문](04-control-statements) | if, switch, for, while |
-| [배열](05-array) | 1차원/다차원 배열, Arrays 유틸리티 |
-| [객체지향 프로그래밍 I](06-oop-basics) | 클래스, 객체, 메서드, 생성자, 오버로딩 |
-| [객체지향 프로그래밍 II](07-oop-advanced) | 상속, 다형성, 추상클래스, 인터페이스 |
-| [예외처리](08-exception-handling) | try-catch, throws, 사용자 정의 예외 |
-| [java.lang패키지와 유용한 클래스](09-java-lang-package) | Object, String, StringBuffer, Math, Wrapper 클래스 |
-| [날짜와 시간 & 형식화](10-date-time-formatting) | Date, Calendar, java.time 패키지 |
-| [컬렉션 프레임웍](11-collections-framework) | List, Set, Map, 정렬, 해싱 |
-| [지네릭스, 열거형, 애너테이션](12-generics-enum-annotation) | 타입 안정성, Enum, Annotation |
-| [쓰레드](13-thread) | 멀티쓰레딩, 동기화, Lock, Fork/Join |
-| [람다와 스트림](14-lambda-stream) | 람다식, 함수형 인터페이스, Stream API |
-| [입출력 (I/O)](15-io) | 스트림, 바이트/문자 기반, File, 직렬화 |
-| [네트워킹 (Networking)](16-networking) | IP 주소, URL, TCP/UDP 소켓 프로그래밍 |
+| [자바 시작하기](01-java-intro) | 바이트코드, JVM, JDK와 JRE, main 메서드, 실행 과정 |
+| [변수 (Variable)](02-java-variable) | 기본형과 참조형, 리터럴, printf, 진법, 오버플로우, 실수 |
+| [연산자 (Operator)](03-java-operator) | 우선순위, 산술 변환, 산술·비교·논리·비트 연산자, 형변환 |
+| [조건문과 반복문](04-control-statements) | if, switch, for, while, 반복문 패턴 |
+| [배열 (Array)](05-array) | 배열 객체, 복사, 다차원 배열, Arrays 유틸리티 |
+| [객체지향 프로그래밍 I](06-oop-basics) | 클래스와 인스턴스, 변수의 세 종류, 메서드, 오버로딩, 생성자, 초기화 |
+| [객체지향 프로그래밍 II](07-oop-advanced) | 상속, 오버라이딩, 제어자, 다형성, 추상 클래스, 인터페이스, 내부 클래스 |
+| [예외처리 (Exception Handling)](08-exception-handling) | checked와 unchecked, try-catch, 전파, finally, try-with-resources |
+| [java.lang 패키지와 유용한 클래스](09-java-lang-package) | Object, String, StringBuilder, Math, 래퍼 클래스 |
+| [날짜와 시간 & 형식화](10-date-time-formatting) | Date와 Calendar의 문제, java.time, DateTimeFormatter |
+| [컬렉션 프레임웍 (Collections Framework)](11-collections-framework) | List, Deque, Iterator, Comparator, HashMap, TreeMap |
+| [지네릭스, 열거형, 애너테이션](12-generics-enum-annotation) | 타입 소거, 와일드카드, enum, EnumMap, 메타 애너테이션 |
+| [쓰레드 (Thread)](13-thread) | 스레드 상태, 동기화, Lock, Executor, Fork/Join, 가상 스레드 |
+| [람다와 스트림](14-lambda-stream) | 람다식, 함수형 인터페이스, 메서드 참조, Stream API, 병렬 스트림 |
+| [입출력 (I/O)](15-io) | 바이트·문자 스트림, 보조 스트림, 인코딩, 파일, 직렬화 |
+| [네트워킹 (Networking)](16-networking) | IP 주소, 포트, URI, TCP/UDP 소켓, 연결당 스레드, HttpClient |
 
