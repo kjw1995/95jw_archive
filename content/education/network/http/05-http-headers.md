@@ -4,489 +4,407 @@ date: 2025-12-27
 weight: 5
 ---
 
-[02. HTTP 기본](../02-http-basics)에서 헤더는 시작 줄의 "무엇"에 붙는 부가 정보이고, 이름은 대소문자를 가리지 않으며, 모르는 것은 무시하면 되니 30년간 규격을 안 바꾸고 기능을 더해 왔다고 했다. 이 장은 그 헤더들이 실제로 무슨 일을 하는지이고, 시리즈의 마지막 장이다. 원리는 셋이다. 첫째, **헤더는 본문의 이름표이자 협상의 언어다.** 같은 자원이 JSON으로도 XML로도, 한국어로도 영어로도, 압축해서도 그냥도 올 수 있다. 클라이언트가 `Accept-*`로 바라는 것을 말하면 서버가 `Content-*`로 고른 것을 말한다. 둘째, **무상태의 상태는 쿠키가 든다.** 서버는 기억하지 않으므로 기억할 것을 브라우저에 맡기고, 브라우저는 요청마다 그것을 도로 실어 보낸다. 그래서 쿠키의 속성이 곧 보안이다. 셋째, **가장 빠른 요청은 보내지 않는 요청이다.** 캐시는 답을 저장해 두고 다시 쓰는 것이고, 헤더는 얼마나 오래 써도 되는지(`Cache-Control`), 아직 유효한지 어떻게 묻는지(`ETag`), 무엇을 기준으로 저장하는지(`Vary`)를 정한다. 이 PC에서 이 블로그와 example.com과 GitHub에게 받은 헤더를 그대로 실었다.
+HTTP 메시지의 헤더 필드는 요청과 응답, 그리고 본문에 관한 정보를 이름과 값의 쌍으로 전한다. 이 장은 헤더 필드의 규칙, 본문을 설명하는 표현 헤더와 내용 협상, 요청과 응답의 문맥을 알리는 헤더, 인증 헤더와 쿠키, 캐시가 응답을 저장하고 다시 쓰는 규칙, CORS 헤더를 본다. 원리는 셋이다. 첫째, **헤더는 받는 쪽이 메시지를 해석하고 처리하는 데 필요한 정보를 전한다.** 클라이언트는 `Accept`, `Accept-Language` 같은 헤더로 받고 싶은 표현을 알리고, 서버는 `Content-Type`, `Content-Language` 같은 표현 헤더로 보낸 표현을 설명한다. 인증, 조건, 캐시 규칙도 헤더가 전한다. 둘째, **HTTP는 무상태이므로 각 요청은 그 요청만으로 뜻을 이해할 수 있어야 한다.** 그래서 인증이 필요한 요청에는 `Authorization`으로 자격 증명을 싣고, 서버가 맡겨 둔 값은 조건이 맞는 요청에 `Cookie`로 다시 실린다. 서버는 세션 정보를 따로 저장해 둘 수 있고, 쿠키에 실린 식별자로 그 정보를 찾는다. 셋째, **캐시는 응답을 저장해 두었다가 다시 쓰고, 그 규칙을 헤더가 정한다.** 응답을 저장하고 다시 써도 되는지와 얼마 동안 확인 없이 쓸 수 있는지는 `Cache-Control`이 정하고, 저장한 응답이 아직 현재 표현과 같은지는 `ETag`와 `Last-Modified`를 기준으로 확인하며, 저장한 응답을 어떤 요청에 다시 줘도 되는지는 `Vary`가 알린다.
 
 ---
 
-## 1. 헤더의 개념
+## 1. 헤더 필드
 
 ```text
-field-name: field-value
+Content-Type: application/json
+│             │
+│             └ 필드 값
+└ 필드 이름
 ```
 
-| 규칙 | 내용 | 왜 |
-|:-----|:-----|:---|
-| 이름은 대소문자 구별 없음 | `Content-Type` = `content-type` | HTTP/2는 소문자로만 보낸다 |
-| 값 앞뒤 공백 무시 | `Host:example.com`도 된다 | 손으로 치던 규칙의 관용 |
-| 마음대로 만들어도 된다 | GitHub의 `X-RateLimit-Limit` | 모르는 헤더는 무시된다. `X-` 접두는 2012년에 권장을 거뒀다(RFC 6648) |
+| 규칙 | 내용 |
+|:-----|:-----|
+| 이름은 대소문자를 구별하지 않는다 | `Content-Type`과 `content-type`은 같은 필드다. HTTP/2와 HTTP/3는 필드 이름을 소문자로만 보낸다 |
+| 이름 바로 뒤에 콜론을 쓴다 | HTTP/1.1에서 이름과 콜론 사이에 공백이 있는 요청은 서버가 400으로 거절해야 한다 |
+| 콜론 뒤와 줄 끝의 공백은 값이 아니다 | HTTP/1.1에서 `Host:example.com`과 `Host: example.com`은 같은 값이다 |
+| 같은 이름의 줄은 원칙적으로 목록 필드만 여럿 쓸 수 있다 | 여러 줄은 값을 쉼표로 이은 한 줄과 같다. `Set-Cookie`는 예외라 줄마다 따로 다룬다 |
+| 모르는 필드는 무시하거나 넘긴다 | 프록시는 `Connection`에 적힌 필드나 막도록 설정된 필드가 아니면 다음으로 넘기고, 다른 수신자는 무시한다 |
+| 새 필드를 정의할 수 있다 | 이름과 값은 HTTP의 문법을 따른다. 비표준임을 나타내려고 이름 앞에 `X-`를 붙이는 관례는 권하지 않는다(RFC 6648) |
+
+모르는 필드를 무시하거나 넘기는 규칙 덕분에, 새 헤더를 정의해도 그 헤더를 모르는 쪽과 함께 동작한다. 이 장은 헤더를 하는 일에 따라 다음처럼 나눠 본다. 이 분류는 설명을 위한 것이고, 규격의 분류와 같지는 않다.
 
 | 분류 | 대표 헤더 | 하는 일 |
-|:-----|:---------|:-------|
-| 표현 | Content-Type, Content-Encoding | 본문이 무엇인지 |
-| 협상 | Accept, Accept-Language | 무엇을 바라는지 |
-| 일반 정보 | User-Agent, Referer, Server, Date | 누가, 어디서, 언제 |
-| 특수 정보 | Host, Location, Allow, Retry-After | 앞 장들에서 본 것들 |
-| 인증 | Authorization, WWW-Authenticate | 누구인지 |
-| 쿠키 | Cookie, Set-Cookie | 기억할 것 |
-| 캐시 | Cache-Control, ETag, Last-Modified | 얼마나, 어떻게 다시 쓸지 |
-| CORS | Origin, Access-Control-* | 브라우저의 출처 검사 |
+|:-----|:----------|:--------|
+| 표현 | Content-Type, Content-Encoding, Content-Language, Content-Length | 본문이 어떤 표현인지 설명한다 |
+| 협상 | Accept, Accept-Encoding, Accept-Language | 받고 싶은 표현을 알린다 |
+| 문맥과 전달 | Host, User-Agent, Referer, Server, Date, Via, Location, Allow, Retry-After | 요청과 응답이 놓인 상황과 거쳐 온 길을 알린다 |
+| 인증 | Authorization, WWW-Authenticate | 자격 증명을 보내고, 요구하는 인증 방식을 알린다 |
+| 쿠키 | Set-Cookie, Cookie | 서버가 맡긴 값을 저장하고 다시 싣는다 |
+| 캐시 | Cache-Control, Expires, Age, Vary | 응답의 저장과 재사용 규칙을 정한다 |
+| 조건 | ETag, Last-Modified, If-None-Match, If-Modified-Since, If-Match | 표현이 바뀌었는지 확인한다 |
+| CORS | Origin, Access-Control-* | 다른 출처의 응답을 스크립트에 넘길지 정한다 |
 
-이 장은 이 표를 위에서 아래로 내려간다. 첫째 원리가 표현과 협상, 둘째가 쿠키, 셋째가 캐시다.
+이 장의 HTTP 메시지 예는 설명에 필요한 헤더만 싣고, `Date` 같은 공통 헤더는 생략했다.
 
 ---
 
 ## 2. 표현 헤더
 
-| 헤더 | 뜻 | 이 PC에서 본 값 | 왜 |
-|:-----|:---|:--------------|:---|
-| Content-Type | 본문의 종류 | `text/html; charset=utf-8` | 받는 쪽이 파서를 고른다 |
-| Content-Encoding | 본문의 압축 | `gzip` | 글자는 잘 줄어든다 |
-| Content-Language | 본문의 언어 | | 같은 문서의 한국어 판, 영어 판 |
-| Content-Length | 본문의 바이트 수 | `559` | 어디까지가 이 메시지인지 |
+**표현**은 자원의 어느 시점 상태를 전하는 데이터와, 그 데이터를 설명하는 메타데이터로 이루어진다. 표현 헤더가 그 메타데이터다.
 
-```http
-Content-Type: text/html; charset=UTF-8
-Content-Type: application/json
-Content-Type: multipart/form-data
-Content-Encoding: gzip
-Content-Language: ko
-```
-
-첫째 원리의 절반이다. 자원(resource)은 `/members/100`이라는 하나의 것이고, 표현(representation)은 그것을 지금 이 메시지에 실어 보낸 구체적인 모양이다. 2014년 RFC 7231부터 "엔티티"라는 말을 버리고 이 개념을 썼고, 지금은 RFC 9110이다. 이 블로그의 첫 페이지는 212,868바이트인데 `Accept-Encoding: gzip`을 붙여 받으면 16,408바이트가 온다. 열세 배 작다. 같은 자원의 다른 표현이고, 응답은 `Content-Encoding: gzip`으로 "이것은 압축한 표현"임을 말한다. 파일 업로드의 `multipart/form-data`는 여기에 `boundary=` 값을 붙여 파일과 글자를 나누는 경계선을 알린다.
-
----
-
-## 3. 협상 (Content Negotiation)
-
-| 요청이 바라는 것 | 응답이 고른 것 | 왜 짝인가 |
-|:---------------|:-------------|:---------|
-| Accept | Content-Type | 형식 |
-| Accept-Encoding | Content-Encoding | 압축 |
-| Accept-Language | Content-Language | 언어 |
-| Accept-Charset | (Content-Type의 charset) | UTF-8이 표준이 되어 폐기됐다 |
-
-첫째 원리의 나머지 절반이다. 클라이언트가 "이런 것들을 읽을 수 있고 이 순서로 좋다"고 말하면 서버가 가진 표현 중에서 고른다.
-
-### Quality Values (q)
-
-```http
-Accept-Language: ko-KR,ko;q=0.9,en;q=0.7
-```
-
-바람의 순서는 0에서 1 사이의 q값이고, 생략하면 1이다. 위 줄은 ko-KR, ko, en 순서다. 이 PC에서 MDN 문서 사이트에 `Accept-Language: ko`를 붙여 첫 페이지를 부르면 `302 Found`와 `Location: /ko/`가 오고, `ja`면 `/ja/`, `en;q=0.5, ko`면 en보다 q가 높은 ko를 골라 `/ko/`로 보낸다. 브라우저의 언어 설정이 이 헤더가 되어 나가므로, 같은 주소를 쳐도 사람마다 다른 언어의 페이지를 보는 것이다.
-
-```java
-@GetMapping(value = "/members/{id}",
-    produces = {
-        "application/json",
-        "application/xml"
-    })
-public Member get(
-        @PathVariable Long id) {
-    return members.get(id);
-}
-```
-
-`produces`가 서버가 가진 표현의 목록이다. 요청의 `Accept`와 맞춰 Spring이 JSON 변환기와 XML 변환기 중 하나를 고르고, 어느 쪽도 못 맞추면 406 Not Acceptable로 답한다.
-
----
-
-## 4. 일반 정보 헤더
-
-| 헤더 | 방향 | 뜻 | 이 PC에서 본 값 |
-|:-----|:-----|:---|:--------------|
-| From | 요청 | 사용자 이메일 | 검색 봇이 붙인다. 브라우저는 안 보낸다 |
-| Referer | 요청 | 어느 페이지에서 왔나 | 유입 경로 통계의 근거 |
-| User-Agent | 요청 | 어떤 프로그램인가 | `curl/8.18.0` |
-| Server | 응답 | 어떤 서버인가 | `cloudflare`, `GitHub.com` |
-| Date | 응답 | 만든 시각 | `Mon, 14 Sep 2026 04:34:51 GMT` |
-| Via | 응답 | 거쳐 온 프록시 | `1.1 varnish` |
-
-{{< callout type="warning" >}}
-`Referer`는 **오타가 표준**이다. 1990년대 규격에 Referrer를 잘못 적은 채 굳었고, 고치면 세상의 모든 서버가 깨지므로 헤더 이름은 지금도 `Referer`다. 같은 뜻의 새 정책 헤더 `Referrer-Policy`는 바르게 적는다.
-{{< /callout >}}
-
-이 블로그의 응답에 붙어 온 `Via: 1.1 varnish`와 `X-Served-By: cache-icn…`은 GitHub Pages가 CDN(Fastly)을 거쳐 인천의 캐시 서버에서 답했다는 뜻이다. 12절의 프록시 캐시가 헤더에 남긴 발자국이다.
-
----
-
-## 5. 특수 정보 헤더
-
-| 헤더 | 뜻 | 어디서 봤나 |
-|:-----|:---|:-----------|
-| Host | 어느 도메인에 | [02](../02-http-basics)장. 빼고 보내니 400 |
-| Location | 저기로 가라, 또는 여기 만들었다 | [04](../04-http-status-codes)장의 301과 201 |
-| Allow | 이 자원이 받는 메서드 | [03](../03-http-methods)장. example.com은 `GET, HEAD` |
-| Retry-After | 이만큼 기다렸다 다시 | [04](../04-http-status-codes)장의 429와 503 |
-
-```http
-GET / HTTP/1.1
-Host: example.com
-```
-
-```http
-HTTP/1.1 201 Created
-Location: /members/100
-```
-
-```http
-HTTP/1.1 405 Method Not Allowed
-Allow: GET, HEAD
-```
-
-```http
-HTTP/1.1 503 Service Unavailable
-Retry-After: 3600
-```
-
-넷 다 앞 장에서 이미 만났다. 한 IP에 도메인 여럿을 붙이는 가상 호스팅 때문에 Host가 1.1에서 필수가 됐고, 나머지 셋은 상태 코드의 "다음 행동"에 붙는 인자다. 어디로(Location), 무엇으로(Allow), 언제(Retry-After).
-
----
-
-## 6. 인증 헤더
-
-| 헤더 | 방향 | 뜻 | 왜 |
-|:-----|:-----|:---|:---|
-| Authorization | 요청 | 나는 누구다 | 무상태라 요청마다 들고 온다 |
-| WWW-Authenticate | 응답(401) | 이런 방식으로 밝혀라 | 클라이언트가 어떤 자격을 붙일지 알아야 |
-
-```http
-GET /api/members HTTP/1.1
-Authorization: Bearer eyJhbGci...
-```
-
-```java
-@Bean
-SecurityFilterChain chain(
-        HttpSecurity http)
-        throws Exception {
-    return http
-        .oauth2ResourceServer(o ->
-            o.jwt(withDefaults()))
-        .authorizeHttpRequests(a -> a
-            .requestMatchers("/open/**")
-                .permitAll()
-            .anyRequest()
-                .authenticated())
-        .build();
-}
-```
-
-둘째 원리의 한 형태다. 서버는 "아까 로그인한 사람"을 기억하지 않는다. 대신 로그인 때 토큰을 주고, 클라이언트가 요청마다 `Authorization`에 실어 오면 그 토큰만 보고 누구인지 판단한다. [04](../04-http-status-codes)장에서 GitHub API에 이 헤더 없이 `/user`를 부르니 401이 왔다. 값의 첫 단어 `Bearer`가 방식이고, `WWW-Authenticate`가 그 방식을 알려 주는 짝이다.
-
----
-
-## 7. 쿠키
-
-```text
-① 로그인
-   Client ─ POST /login ────────→ Server
-② 쿠키 설정
-   Client ←─ Set-Cookie: SID=a ── Server
-   (브라우저가 저장한다)
-③ 이후 요청마다 자동으로
-   Client ─ Cookie: SID=a ──────→ Server
-```
-
-둘째 원리의 본진이다. 서버가 `Set-Cookie`로 "이것을 기억해 두라"고 하면 브라우저가 저장하고, 그 뒤 같은 사이트로 가는 **모든 요청에 스스로** `Cookie`를 붙인다. 서버는 여전히 무상태다. 요청 안의 쿠키를 보고 누구인지 알 뿐이고, 서버 열 대 중 어느 것이 받아도 같다. [02](../02-http-basics)장이 미룬 "상태의 행방"이 여기다.
-
-| 속성 | 뜻 | 왜 |
+| 헤더 | 뜻 | 예 |
 |:-----|:---|:---|
-| expires / max-age | 언제까지 | 없으면 브라우저를 닫을 때 사라진다(세션 쿠키) |
-| domain | 어느 도메인에 보낼지 | `.github.com`이면 하위 도메인 전부 |
-| path | 어느 경로에 보낼지 | `/`면 전부 |
-| Secure | HTTPS에서만 | 평문 구간에서 새지 않게 |
-| HttpOnly | 자바스크립트가 못 읽게 | XSS로 훔쳐 가지 못하게 |
-| SameSite | 다른 사이트에서 온 요청에 붙일지 | CSRF를 막는다 |
+| Content-Type | 표현의 미디어 유형과 매개변수 | `text/html; charset=utf-8` |
+| Content-Encoding | 표현의 데이터에 적용한 내용 코딩 | `gzip`, `br` |
+| Content-Language | 표현이 대상으로 하는 독자의 언어 | `ko`, `en` |
+| Content-Length | 내용의 바이트 수 | `1830` |
 
-| 이 PC에서 본 GitHub 쿠키 | expires | domain | HttpOnly | SameSite | 왜 이렇게 |
-|:-----------------------|:--------|:-------|:---------|:---------|:---------|
-| `_gh_sess` | 없음 | 없음(github.com만) | O | Lax | 세션. 브라우저 닫으면 끝. JS가 볼 이유 없다 |
-| `_octo` | 1년 뒤 | `.github.com` | X | Lax | 기기 식별. 페이지의 JS가 읽어 쓴다 |
-| `logged_in` | 1년 뒤 | `.github.com` | O | Lax | 로그인 여부. JS가 볼 이유 없다 |
+**Content-Type**은 표현의 형식을 `유형/세부유형` 꼴의 미디어 유형으로 알린다. 받는 쪽은 이 값을 보고 본문을 해석할 방법을 고른다. `charset=utf-8`처럼 미디어 유형 뒤에 매개변수를 붙일 수 있고, 여러 부분으로 이루어진 `multipart/form-data`에는 각 부분을 나누는 경계 문자열을 알리는 `boundary` 매개변수가 반드시 붙는다.
 
-github.com의 첫 페이지가 내려 준 세 쿠키다. 셋 다 `Secure`이고 `SameSite=Lax`이며, JS가 읽을 필요가 있는 하나만 `HttpOnly`가 빠져 있다. 속성이 곧 보안이라는 것이 이 표다.
+**Content-Encoding**은 표현의 데이터에 적용한 압축 같은 코딩을 적용한 순서대로 알린다. 받는 쪽은 그 반대 순서로 코딩을 풀어야 원래 데이터를 얻는다. 압축은 표현 자체의 성질이므로, 같은 자원의 압축한 표현과 압축하지 않은 표현은 서로 다른 표현이다. HTTP/1.1에서 메시지를 나르는 방식을 알리는 `Transfer-Encoding`(chunked 등)은 표현이 아니라 메시지의 성질이라는 점이 다르다.
 
-| SameSite | 언제 붙나 | 왜 |
-|:---------|:---------|:---|
-| Strict | 같은 사이트에서 시작한 요청만 | 남의 사이트 링크로 들어오면 로그인이 풀려 보인다 |
-| Lax | 위에 더해, 다른 사이트에서의 최상위 GET 이동 | 링크로 들어와도 로그인이 유지된다. 크롬은 2020년부터 지정이 없으면 이것으로 |
-| None | 전부 | 다른 사이트에 심는 위젯용. `Secure` 필수 |
-
-```java
-@PostMapping("/login")
-public ResponseEntity<Void> login(
-        @RequestBody LoginRequest req) {
-    String sid = auth.login(req);
-    var cookie = ResponseCookie
-        .from("SID", sid)
-        .maxAge(Duration.ofHours(1))
-        .path("/")
-        .httpOnly(true)
-        .secure(true)
-        .sameSite("Strict")
-        .build();
-    return ResponseEntity.noContent()
-        .header(HttpHeaders.SET_COOKIE,
-            cookie.toString())
-        .build();
-}
-```
-
-{{< callout type="warning" >}}
-세션 쿠키에는 **`HttpOnly`와 `Secure`를 반드시** 붙인다. 쿠키가 새는 두 길이 페이지에 끼어든 스크립트(XSS)와 평문 구간이고, 두 속성이 각각 그 길을 막는다. CSRF는 `SameSite`가 막는다. 쿠키는 브라우저가 **자동으로** 붙이므로, 남의 사이트가 내 브라우저를 시켜 보낸 요청에도 붙는다는 것이 문제의 뿌리다.
-{{< /callout >}}
+**Content-Length**는 내용, 곧 내용 코딩을 적용한 뒤의 데이터가 몇 바이트인지 알린다. HTTP/1.1에서는 받는 쪽이 이 값으로 본문이 어디서 끝나는지 안다. `Transfer-Encoding`이 있는 메시지에는 `Content-Length`를 넣지 않고, HTTP/2와 HTTP/3에서는 스트림이 끝나는 것으로 메시지의 끝을 안다. HEAD 응답과 304 응답에는 본문이 없지만, 여기에 `Content-Length`가 있으면 그 값은 같은 요청에 GET이나 200으로 답했을 때 보냈을 바이트 수다.
 
 ---
 
-## 8. 캐시 개요
+## 3. 내용 협상
+
+| 요청이 알리는 것 | 응답이 설명하는 것 | 협상 대상 |
+|:-----------------|:-------------------|:----------|
+| Accept | Content-Type | 미디어 유형 |
+| Accept-Encoding | Content-Encoding | 내용 코딩 |
+| Accept-Language | Content-Language | 언어 |
 
 ```text
-[캐시 없음]
-요청1 → 1MB 다운로드
-요청2 → 1MB 다운로드
-요청3 → 1MB 다운로드
-합계: 3MB, 느림
+GET /about HTTP/1.1
+Host: example.com
+Accept: text/html, */*;q=0.1
+Accept-Encoding: gzip, br
+Accept-Language: ko-KR,ko;q=0.9,en;q=0.7
 
-[캐시]
-요청1 → 1MB 다운로드 + 저장
-요청2 → 0B (캐시 재사용)
-요청3 → 0B (캐시 재사용)
-합계: 1MB, 빠름
 ```
-
-셋째 원리다. [01](../01-internet-network)장에서 요청 하나의 값은 왕복 몇 번이라고 했다. 캐시는 그 왕복을 아예 없앤다. 문제는 **언제까지 믿어도 되는가**이고, 캐시의 상태 셋이 그 답이다.
-
-| 상태 | 뜻 | 캐시가 하는 일 |
-|:-----|:---|:-------------|
-| Fresh | 아직 유효 기간 안 | 서버에 묻지 않고 바로 준다 |
-| Stale | 유효 기간이 지났다 | 서버에 "아직 그대로냐"고 묻는다(10절) |
-| Invalidated | 버렸다 | 처음부터 다시 받는다 |
-
-이 블로그의 응답에는 `Cache-Control: max-age=600`이 붙어 있다. 10분 동안은 신선하고, 그 뒤는 만료라 브라우저가 다시 묻는다. 10분인 이유는 글을 고쳐 올렸을 때 독자가 너무 오래 옛 글을 보지 않게 하려는 GitHub Pages의 타협이다.
-
----
-
-## 9. Cache-Control
-
-| 지시어 | 방향 | 뜻 | 왜 |
-|:-------|:-----|:---|:---|
-| max-age=N | 양방향 | N초 동안 신선 | 가장 기본 |
-| s-maxage=N | 응답 | 공용 캐시에만 적용되는 max-age | 브라우저와 CDN의 기간을 다르게 |
-| no-cache | 양방향 | 저장은 하되 쓸 때마다 검증 | 항상 최신이어야 하지만 304로 절약은 하고 싶을 때 |
-| no-store | 양방향 | 저장 자체를 금지 | 남의 눈에 남으면 안 되는 것 |
-| public | 응답 | 공용 캐시가 저장해도 된다 | 모두에게 같은 것 |
-| private | 응답 | 브라우저만 저장 | 그 사람만의 것 |
-| must-revalidate | 응답 | 만료된 것은 검증 없이 절대 쓰지 말라 | 검증에 실패하면 504 |
-| immutable | 응답 | 만료 전엔 검증도 하지 말라 | 이름에 해시가 든 정적 파일 |
-| stale-while-revalidate=N | 응답 | 만료 뒤 N초는 옛것을 주며 뒤에서 갱신 | 사용자를 기다리게 하지 않으려고 |
-
-```http
-Cache-Control: max-age=600
-Cache-Control: no-store
-Cache-Control: private, max-age=0
-```
-
-이 PC에서 본 값 셋이 셋째 원리의 스펙트럼이다. 이 블로그는 `max-age=600`(10분간 믿어라), github.com의 로그인된 첫 페이지는 `max-age=0, private, must-revalidate`(너만 저장하되 쓸 때마다 물어라), 잔액 조회 같은 API는 `no-store`(저장하지 마라)다.
-
-### no-cache vs must-revalidate
-
-| | no-cache | must-revalidate |
-|:--|:---------|:----------------|
-| 신선할 때 | 그래도 검증한다 | 검증 없이 쓴다 |
-| 만료됐을 때 | 검증한다 | 검증한다 |
-| 검증에 실패하면(서버 다운) | 못 쓴다 | 못 쓴다. 504 |
-
-둘의 차이는 **신선한 동안**이다. no-cache는 신선 기간이 없는 것과 같아 매번 서버에 묻고(대신 304로 본문은 아낀다), must-revalidate는 신선한 동안은 서버 없이 쓰다가 만료되면 반드시 묻는다. "no-cache는 서버가 죽었을 때 옛것이라도 준다"는 설명이 흔한데, RFC 9111은 둘 다 검증 없이는 만료된 응답을 못 주게 한다. 옛것을 주는 것은 `stale-if-error`처럼 따로 허락했을 때다.
-
----
-
-## 10. 조건부 요청 (검증)
-
-만료된 캐시를 버리지 않고 **바뀌었는지만** 묻는다. 안 바뀌었으면 서버는 본문 없이 304만 주고, 캐시는 가진 것을 다시 신선하게 쓴다.
-
-| 응답이 주는 검증자 | 뜻 | 이 PC에서 본 값 |
-|:-----------------|:---|:--------------|
-| Last-Modified | 마지막으로 바뀐 시각 | `Mon, 14 Sep 2026 06:35:43 GMT` |
-| ETag | 이 표현의 판 번호 | `W/"6aa795bf-33f84"` |
-
-| 요청이 붙이는 조건 | 짝 | 뜻 |
-|:-----------------|:---|:---|
-| If-Modified-Since | Last-Modified | 이 시각 뒤에 바뀌었으면 달라 |
-| If-None-Match | ETag | 이 판이 아니면 달라 |
-| If-Match | ETag | 이 판일 때만 처리하라 (PUT의 충돌 방지) |
 
 ```text
-① 첫 요청
-   Client ─ GET /95jw_archive/ ─→ Server
-   Client ←─ 200 OK ─────────────
-            ETag: W/"6aa795bf-33f84"
-            Cache-Control: max-age=600
-            [212,868바이트]
-② 10분 뒤, 바뀐 게 없을 때
-   Client ─ GET, If-None-Match ─→ Server
-   Client ←─ 304 Not Modified ────
-            (본문 없음. 가진 것을 쓴다)
-③ 바뀌었을 때
-   Client ←─ 200 OK, 새 ETag, 새 본문
-```
-
-이 블로그의 ETag `6aa795bf-33f84`는 수정 시각과 크기를 16진수로 붙인 것이다. 앞의 `6aa795bf`는 초로 센 시각이라 풀면 위 Last-Modified와 같은 06:35:43이고, 뒤의 `33f84`는 212,868, 곧 본문의 바이트 수다. 글을 고쳐 올리면 둘 다 바뀌므로 판 번호가 바뀐다. [04](../04-http-status-codes)장에서 이 값을 `If-None-Match`로 보내 304를 받았고, 네트워크 [29](../../29-web-server-structure)장에서는 `If-Modified-Since`로 같은 답을 받았다. `gzip`으로 받으면 앞에 `W/`가 붙는데, 압축한 표현은 바이트가 다르지만 뜻은 같다는 **약한** 판 번호 표시다.
-
-```http
-GET /95jw_archive/ HTTP/1.1
-If-Match: "wrong"
-```
-
-```http
-HTTP/1.1 412 Precondition Failed
-```
-
-`If-Match`는 반대 방향이다. 이 판일 때만 하라는 조건이고, 이 PC에서 엉뚱한 값을 붙이니 412가 왔다. 이것을 PUT에 쓰면 [03](../03-http-methods)장의 낙관적 락이 된다. 읽어 온 ETag를 붙여 고치면, 그 사이 남이 고쳐 판이 바뀌었을 때 서버가 412로 거절한다.
-
-```java
-@GetMapping("/members/{id}")
-public ResponseEntity<Member> get(
-        @PathVariable Long id,
-        WebRequest req) {
-    Member m = members.get(id);
-    String etag = "v" + m.version();
-    if (req.checkNotModified(etag)) {
-        return null;  // 304가 나간다
-    }
-    return ResponseEntity.ok()
-        .eTag(etag)
-        .cacheControl(CacheControl
-            .maxAge(1, TimeUnit.HOURS))
-        .body(m);
-}
-```
-
-`checkNotModified`가 요청의 `If-None-Match`와 비교해 같으면 304를 준비하고 true를 돌려준다. 판 번호로 엔티티의 버전 열을 쓰면 DB를 한 번 읽고 본문 직렬화와 전송을 건너뛴다. 본문을 다 만든 뒤 MD5로 ETag를 붙이는 `ShallowEtagHeaderFilter`도 있는데, 그것은 대역폭만 아끼고 서버의 일은 그대로다.
-
----
-
-## 11. Vary 헤더
-
-```http
 HTTP/1.1 200 OK
-Vary: Accept-Encoding
+Content-Type: text/html; charset=utf-8
+Content-Language: ko
+Content-Encoding: gzip
+Content-Length: 1830
+Vary: Accept-Language, Accept-Encoding
+
+[gzip으로 압축한 1830바이트]
 ```
 
-같은 주소라도 **요청 헤더에 따라 표현이 달라지면** 캐시는 그 헤더도 저장 키에 넣어야 한다. 이 블로그의 응답에 `Vary: Accept-Encoding`이 붙어 있는 것은, 같은 `/95jw_archive/`의 답이 gzip을 받는 브라우저에는 16,408바이트짜리, 못 받는 클라이언트에는 212,868바이트짜리로 다르기 때문이다. 이 줄이 없으면 CDN이 압축본을 압축 못 읽는 클라이언트에게 줄 수 있다.
+같은 자원이 여러 언어나 여러 형식, 여러 코딩의 표현을 가질 때, 클라이언트는 요청 헤더로 받을 수 있는 것과 선호를 알리고 서버는 가진 표현 가운데 하나를 골라 보낸다. 이것이 **내용 협상**이다. 위 예에서 클라이언트는 한국어를 가장 바라고, 서버는 한국어 HTML을 gzip으로 압축해 보냈다. 응답의 `Vary`는 이 응답을 고르는 데 어떤 요청 헤더를 봤는지 캐시에 알린다(10절).
 
-| 상황 | Vary | 왜 |
-|:-----|:-----|:---|
-| gzip과 원본 | Accept-Encoding | 표현이 둘 |
-| 한국어와 영어 | Accept-Language | 표현이 언어 수만큼 |
-| 모바일과 PC | User-Agent | 표현이 둘인데 키는 수천 가지 |
+선호의 정도는 **q값**(품질 값)으로 나타낸다. q값은 0부터 1까지의 상대적인 가중치로 소수점 아래 셋째 자리까지 쓰고, 생략하면 1이다. 위 `Accept-Language`는 `ko-KR`(1), `ko`(0.9), `en`(0.7) 순서로 바란다는 뜻이다. q값이 0이면 받을 수 없다는 뜻이다. `Accept`에는 `*/*`나 `text/*`처럼 범위를 쓸 수 있고, 한 미디어 유형에 범위와 구체적인 값이 함께 맞으면 더 구체적인 쪽의 q값을 따른다.
 
-{{< callout type="warning" >}}
-`Vary: User-Agent`는 브라우저 버전마다 문자열이 달라 캐시 키가 수천 갈래로 쪼개지고 히트율이 무너진다. 이 PC에서 본 github.com의 응답은 `Vary`에 헤더 열한 개를 나열하는데, `private`이라 공용 캐시가 저장하지 않으니 괜찮은 것이다. 공용 캐시에 저장할 것이라면 URL을 나누거나 프록시에서 두어 종으로 정규화한다.
-{{< /callout >}}
+서버는 클라이언트의 선호를 참고해 표현을 고른다. 맞는 표현이 없을 때 서버는 `406 Not Acceptable`로 답할 수도 있고, 그 협상 헤더를 무시하고 기본 표현을 보낼 수도 있다. 문자 집합의 선호를 알리는 `Accept-Charset`은 규격이 더는 권하지 않는(deprecated) 필드다.
 
 ---
 
-## 12. 프록시 캐시
-
-```text
-[Clients]
-   │
-   ├─→ ┌──────────────┐
-   ├─→ │ Proxy Cache  │
-   └─→ │  (CDN Edge)  │
-        └──────┬───────┘
-               │ 캐시 미스 시
-               ▼
-        ┌──────────────┐
-        │Origin Server │
-        └──────────────┘
-```
-
-| 헤더 | 뜻 | 이 PC에서 본 값 |
-|:-----|:---|:--------------|
-| Cache-Control: public | 공용 캐시가 저장해도 된다 | |
-| Cache-Control: private | 브라우저만 | github.com |
-| s-maxage | 공용 캐시 전용 기간 | |
-| Age | 캐시에 들어온 뒤 지난 초 | example.com `13300`, 이 블로그 `0` |
-| X-Cache, cf-cache-status | 캐시에서 줬는지 | Fastly `MISS`, Cloudflare `HIT` |
-
-브라우저의 캐시가 한 사람의 것이라면 프록시 캐시는 모두의 것이다. CDN이 대표이고, 이 PC에서 받은 두 응답이 그 발자국이다. example.com의 `Age: 13300`과 `cf-cache-status: HIT`는 클라우드플레어가 3시간 40분 전에 저장해 둔 것을 준 것이고, 이 블로그의 `X-Cache: MISS`와 `Age: 0`은 인천의 Fastly 서버에 없어서 원 서버까지 다녀온 것이다. 두 번째 사람부터는 HIT가 된다. `public`과 `private`이 이 캐시에 저장해도 되는가를 가르고, `s-maxage`가 브라우저와 다른 기간을 준다.
-
----
-
-## 13. 캐시 무효화
-
-```http
-Cache-Control: no-store
-```
-
-| 지시어 | 뜻 | 왜 |
-|:-------|:---|:---|
-| no-store | 어디에도 저장하지 마라 | 잔액, 개인정보. 이것 하나면 된다 |
-| no-cache | 저장하되 매번 검증 | 최신이어야 하지만 304는 쓰고 싶을 때 |
-| must-revalidate | 만료 뒤 검증 없이 쓰지 마라 | 신선 기간은 두되 그 뒤는 엄격하게 |
-| Pragma: no-cache | HTTP/1.0 시절의 no-cache | RFC 9111이 폐기. 옛 프록시용 |
-
-`no-cache, no-store, must-revalidate`에 `Pragma`와 `Expires: 0`까지 붙이는 주문이 흔히 돌아다니는데, `no-store` 하나로 나머지가 전부 뜻을 잃는다. 저장하지 않으면 검증할 것도 만료될 것도 없다. 나머지는 no-store를 모르던 HTTP/1.0 프록시를 위한 흔적이고, 오늘의 브라우저와 CDN에는 첫 줄이면 된다.
-
----
-
-## 14. CORS 헤더 요약
-
-```http
-HTTP/1.1 200 OK
-Access-Control-Allow-Origin: *
-```
+## 4. 문맥과 전달 헤더
 
 | 헤더 | 방향 | 뜻 |
 |:-----|:-----|:---|
-| Origin | 요청 | 이 요청을 시작한 페이지의 출처 |
-| Access-Control-Allow-Origin | 응답 | 이 출처에는 답을 보여 줘도 된다 |
-| Access-Control-Allow-Methods | 응답(preflight) | 이 메서드들은 된다 |
-| Access-Control-Allow-Headers | 응답(preflight) | 이 헤더들은 붙여도 된다 |
-| Access-Control-Allow-Credentials | 응답 | 쿠키를 붙인 요청도 된다 |
-| Access-Control-Expose-Headers | 응답 | JS가 읽어도 되는 응답 헤더 |
-| Access-Control-Max-Age | 응답(preflight) | preflight 답을 기억할 초 |
+| Host | 요청 | 대상 자원의 호스트와, 기본값이 아니면 포트. HTTP/1.1 요청에는 반드시 들어간다 |
+| User-Agent | 요청 | 요청을 보낸 프로그램의 이름과 버전 |
+| Referer | 요청 | 요청 대상 URI를 얻은 자원의 URI. 링크를 따라갔다면 그 링크가 있던 페이지, 이미지를 불러온다면 그 이미지를 넣은 페이지 |
+| From | 요청 | 요청을 보내는 사용자 에이전트를 다루는 사람의 이메일 주소 |
+| Server | 응답 | 요청을 처리한 원 서버의 소프트웨어 정보 |
+| Date | 주로 응답 | 메시지를 만든 시각. 표현의 마지막 수정 시각과는 다르다 |
+| Via | 요청과 응답 | 메시지를 넘긴 중개자와, 각 중개자가 받은 메시지의 프로토콜 |
+| Location | 응답 | 201에서는 새로 만든 주된 자원의 URI, 리다이렉트에서는 다시 요청할 URI |
+| Allow | 응답 | 대상 자원이 받는 메서드. 405 응답에는 반드시 들어간다 |
+| Retry-After | 응답 | 다음 요청까지 기다릴 시간. 초 단위 숫자나 HTTP 날짜이고, 503, 429, 3xx 응답 등에 쓰인다 |
 
-서버가 아니라 **브라우저**가 강제하는 정책이다. 이 PC의 curl은 `Origin`을 붙이든 말든 답을 다 받는다. 브라우저 안의 JS가 다른 출처의 API를 부를 때, 브라우저가 이 헤더들을 보고 JS에게 답을 보여 줄지 말지를 정한다. 뿌리는 둘째 원리다. 쿠키가 자동으로 붙으므로 아무 사이트의 JS가 내 은행 API를 내 쿠키로 부를 수 있고, 그 답을 그 JS에게 보여 주지 않는 것이 이 정책의 목적이다. 이 PC에서 GitHub API에 `Origin`을 붙여 부르니 `Allow-Origin: *`와, JS가 읽어도 되는 헤더 목록(`ETag`, `Link`, `X-RateLimit-*`)이 왔다. preflight의 흐름은 [03](../03-http-methods)장 9절에서 봤다.
+규격은 이 가운데 `Host`를 요청이 향하는 대상을 정하는 필드로, `Via`를 중개자가 메시지를 넘길 때 덧붙이는 필드로, `Date`를 메시지의 시각으로 따로 다루고, 나머지를 요청의 문맥과 응답의 문맥을 알리는 필드로 묶는다.
+
+**Host**는 하나의 서버가 여러 이름의 사이트를 함께 맡을 때 요청이 어느 사이트로 가는지 가리킨다. HTTP/2와 HTTP/3에서는 같은 정보를 `:authority` 의사 헤더 필드로 보낼 수 있다.
+
+**Referer**는 사용자가 어디서 왔는지 드러내므로, 규격(RFC 9110)은 HTTPS로 받은 자원에서 시작해 HTTP로 보내는 요청에는 `Referer`를 싣지 말라고 정한다. 필드 이름의 철자는 영어 단어 referrer와 다르다. 사용자 에이전트가 실제로 싣는 정보는 `Referrer-Policy`에 따라 달라진다. 이 정책은 `Referer`에 경로와 쿼리까지 담은 주소를 실을지, 출처만 실을지, 싣지 않을지를 정하고, 서버는 응답 헤더로 이 정책을 알릴 수 있다. 어느 경우에도 URI의 사용자 정보와 `#` 뒤의 프래그먼트는 싣지 않는다.
+
+**From**은 주로 사람 대신 자동으로 요청을 보내는 프로그램이, 문제가 생겼을 때 연락할 담당자의 주소로 싣는다. 로그인한 사용자의 계정 정보와는 관계가 없다.
+
+**Via**는 프록시나 게이트웨이가 메시지를 넘길 때 자신을 덧붙이는 필드다. 요청과 응답 모두에 쓰이므로, 메시지가 어떤 중개자들을 거쳐 왔는지 알 수 있다.
 
 ---
 
-## 15. Spring Boot 캐시 설정 모음
+## 5. 인증 헤더
 
-```java
-// 정적 자원: 1년, 공용 캐시
-reg.addResourceHandler("/static/**")
-    .addResourceLocations(
-        "classpath:/static/")
-    .setCacheControl(CacheControl
-        .maxAge(365, TimeUnit.DAYS)
-        .cachePublic());
+| 헤더 | 방향 | 뜻 |
+|:-----|:-----|:---|
+| Authorization | 요청 | 인증 방식의 이름과 자격 증명 |
+| WWW-Authenticate | 응답 | 대상 자원에 쓸 수 있는 인증 방식과 그 매개변수. 401 응답에는 반드시 들어가고, 다른 응답에도 실을 수 있다 |
 
-// API: 10분, 만료 뒤엔 반드시 검증
-@GetMapping("/products")
-public ResponseEntity<List<Product>>
-        products() {
-    return ResponseEntity.ok()
-        .cacheControl(
-            CacheControl.maxAge(
-                10, TimeUnit.MINUTES)
-            .mustRevalidate())
-        .body(products.findAll());
-}
+```text
+GET /members/7 HTTP/1.1
+Host: api.example.com
+Authorization: Bearer mF_9.B5f-4.1JqM
 
-// 개인 정보: 저장 금지
-@GetMapping("/users/me")
-public ResponseEntity<User> me() {
-    return ResponseEntity.ok()
-        .cacheControl(
-            CacheControl.noStore())
-        .body(users.current());
-}
 ```
 
-셋째 원리를 세 등급으로 나눈 것이다. 이름에 해시가 붙는 정적 파일은 1년이고 공용 캐시에 둬도 된다. 바뀔 수 있는 목록은 짧게 믿고 그 뒤는 검증한다. 그 사람만의 것은 어디에도 남기지 않는다. 헤더 한 줄이 왕복 수천 번을 없애기도 하고, 한 줄이 빠져 남의 잔액이 CDN에 남기도 한다.
+`Authorization`의 값은 인증 방식의 이름과 자격 증명으로 이루어진다. 위 예의 `Bearer`는 토큰을 가진 쪽이 그 토큰을 그대로 자격 증명으로 내미는 방식(RFC 6750)이고, 뒤의 문자열이 토큰이다. 서버는 토큰이 유효한지와 어떤 범위의 접근을 허락하는지 확인한다. 토큰 말고는 다른 증명을 요구하지 않으므로, 토큰을 가진 쪽이면 누구나 그 토큰을 쓸 수 있다.
+
+자격 증명이 없거나 유효하지 않으면 서버는 401로 답하면서 `WWW-Authenticate`로 어떤 방식으로 인증하라고 알린다. HTTP는 무상태이므로, 인증이 필요한 요청은 요청마다 자격 증명을 다시 싣는다. 프록시가 인증을 요구할 때는 같은 역할을 `Proxy-Authenticate`와 `Proxy-Authorization`이 맡고, 상태 코드는 407이다.
+
+---
+
+## 6. 쿠키
+
+```text
+클라이언트                    서버
+    │                          │
+    │──── POST /login ────────▶│
+    │◀── Set-Cookie: sid=31d4 ─│
+    │                          │
+    │ (쿠키를 저장한다)        │
+    │                          │
+    │──── GET /me ────────────▶│
+    │     Cookie: sid=31d4     │
+    │◀──── 200 OK ─────────────│
+```
+
+**쿠키**는 서버가 `Set-Cookie` 응답 헤더로 보낸 이름과 값을 사용자 에이전트가 저장해 두었다가, 조건이 맞는 요청에 `Cookie` 요청 헤더로 다시 싣는 방식이다. 위 흐름에서 서버는 로그인에 성공하자 세션을 가리키는 식별자 `sid=31d4`를 쿠키로 맡겼고, 브라우저는 그 뒤 같은 호스트로 보내는 요청에 이 쿠키를 싣는다. 서버는 세션 정보를 따로 저장해 두고, 요청에 실린 식별자로 그 정보를 찾는다. 저장한 쿠키가 여럿이면 `Cookie: sid=31d4; lang=ko`처럼 한 헤더에 함께 싣는다.
+
+```text
+Set-Cookie: sid=31d4; Secure; HttpOnly
+```
+
+`Set-Cookie`의 이름과 값 뒤에는 쿠키를 언제까지, 어떤 요청에 실을지 정하는 속성이 붙는다.
+
+| 속성 | 뜻 |
+|:-----|:---|
+| Expires / Max-Age | 쿠키가 만료되는 시각 / 만료까지 남은 초. 둘 다 있으면 Max-Age를 따른다. 둘 다 없으면 사용자 에이전트가 정하는 세션이 끝날 때 사라지는 세션 쿠키다 |
+| Domain | 쿠키를 실을 호스트. 없으면 쿠키를 보낸 호스트에만 싣고, `Domain=example.com`이면 `example.com`과 `www.example.com` 같은 하위 도메인에 싣는다 |
+| Path | 쿠키를 실을 경로. `Path=/docs`면 `/docs`와 그 아래 경로로 가는 요청에 싣는다 |
+| Secure | HTTPS 같은 안전한 연결로 보내는 요청에만 싣는다 |
+| HttpOnly | 스크립트처럼 HTTP가 아닌 경로로는 읽거나 쓸 수 없다. HTTP 요청에는 그대로 실린다 |
+| SameSite | 다른 사이트에서 시작한 요청에 쿠키를 실을지 정한다 |
+
+사용자 에이전트는 요청의 호스트와 경로, 연결의 종류, 요청이 시작된 사이트가 속성과 맞으면, 사용자가 따로 지시하지 않아도 쿠키를 싣는다. `HttpOnly`는 페이지에 끼어든 스크립트가 쿠키 값을 읽어 가는 것을 막지만, 그 스크립트가 보내는 요청에 쿠키가 실리는 것까지 막지는 않는다.
+
+| 두 주소 | 출처 | 사이트 |
+|:--------|:-----|:-------|
+| `https://app.example.com`과 `https://api.example.com` | 다르다 | 같다 |
+| `https://example.com`과 `https://example.com:8443` | 다르다 | 같다 |
+| `https://example.com`과 `https://example.org` | 다르다 | 다르다 |
+
+**출처**는 스킴, 호스트, 포트의 조합이고, **사이트**는 스킴과 등록 가능한 도메인의 조합이다. 그래서 출처는 달라도 같은 사이트일 수 있다. CORS(13절)는 출처를 기준으로, `SameSite`는 사이트를 기준으로 판단한다.
+
+| SameSite | 쿠키를 싣는 요청 |
+|:---------|:-----------------|
+| Strict | 같은 사이트에서 시작한 요청에만 싣는다. 다른 사이트의 링크를 눌러 들어온 첫 요청에도 싣지 않는다 |
+| Lax | 같은 사이트의 요청에 더해, 다른 사이트에서 GET 같은 안전한 메서드로 최상위 페이지를 이동하는 요청에도 싣는다 |
+| None | 다른 사이트에서 시작한 요청에도 싣는다. `Secure`가 함께 있어야 한다 |
+
+다른 사이트의 페이지가 사용자의 브라우저로 하여금 요청을 보내게 해도, 쿠키는 조건만 맞으면 실린다. 이를 이용해 사용자가 의도하지 않은 요청을 보내게 하는 공격이 **CSRF**(교차 사이트 요청 위조)이고, `SameSite`는 다른 사이트에서 시작한 요청에 쿠키를 싣지 않게 해 그 위험을 줄인다. 같은 사이트 안의 다른 호스트에서 시작한 요청에는 `Strict`여도 쿠키가 실리므로, 모든 위조 요청을 막지는 못한다. `SameSite`가 없는 쿠키는 사용자 에이전트의 기본 정책을 따르고, 그 처리가 `Lax`를 명시한 쿠키와 같다고 볼 수는 없다.
+
+---
+
+## 7. 캐시와 신선도
+
+```text
+클라이언트 A    클라이언트 B
+(개인 캐시)     (개인 캐시)
+     │              │
+     └─────┬────────┘
+           ▼
+     ┌────────────┐
+     │ 공용 캐시  │
+     └─────┬──────┘
+           ▼
+     ┌────────────┐
+     │  원 서버   │
+     └────────────┘
+```
+
+**캐시**는 응답을 저장해 두었다가 뒤의 요청에 다시 쓰는 저장소다. 한 사용자만 쓰는 **개인 캐시**(브라우저의 캐시 등)와, 클라이언트와 원 서버 사이에서 여러 사용자의 요청을 받는 **공용 캐시**(중개 서버의 캐시 등)가 있다. 개인 캐시가 저장한 응답을 확인 없이 쓰면 요청이 네트워크로 나가지 않는다. 공용 캐시가 응답을 다시 쓰면 클라이언트와 캐시 사이의 왕복은 남지만 원 서버까지 가는 길이 줄어든다. 공용 캐시가 저장한 응답은 다른 사용자에게도 갈 수 있으므로, 응답이 누구의 것인지가 저장해도 되는지를 가른다(11절).
+
+캐시는 요청 메서드, 상태 코드, 지시어를 보고 응답을 저장할지 정한다. 응답을 저장하려면 요청 메서드가 캐시할 수 있는 것(GET, HEAD 등)이어야 하고, `no-store`가 없어야 하며, 공용 캐시라면 `private`이 없어야 한다. 또 명시적인 유효 기간이나 `public` 같은 지시어가 있거나, 상태 코드가 경험적으로 캐시할 수 있는 것(200, 301, 404 등)이어야 한다.
+
+```text
+응답을 저장
+   │  나이 < 유효 기간
+   ▼
+[신선] 제약이 없으면 확인 없이 쓴다
+   │  나이가 유효 기간에 이름
+   ▼
+[만료] 조건부 요청으로 확인한다
+   ├ 304 ▶ 저장한 응답을 다시 쓴다
+   └ 200 ▶ 새 응답으로 바꾼다
+```
+
+위 그림은 검증자가 있는 응답의 흐름이다. 응답이 신선한 상태로 있는 기간을 **유효 기간**(freshness lifetime)이라 한다. 응답이 원 서버에서 만들어지거나 확인된 뒤 지난 시간을 그 응답의 **나이**(age)라 하고, 나이가 유효 기간보다 작으면 **신선**(fresh), 그렇지 않으면 **만료**(stale)다. 신선한 응답은 `no-cache` 같은 다른 제약이 없으면 원 서버에 묻지 않고 쓸 수 있다. 만료된 응답은 원칙적으로 원 서버에 확인한 뒤에 쓴다. 검증자가 있으면 조건부 요청(9절)으로 확인하고, 없으면 새 응답을 받는다. 만료된 응답을 확인 없이 쓸 수 있는 것은 원 서버와 연결이 끊겼거나, 클라이언트나 원 서버가 지시어로 허락했을 때뿐이다. 그때도 `must-revalidate`처럼 금지하는 지시어가 있으면 쓸 수 없다.
+
+| 유효 기간의 근거 | 뜻 |
+|:-----------------|:---|
+| `Cache-Control: s-maxage=N` | 공용 캐시에만 적용하는 N초. 공용 캐시에서는 아래 셋보다 먼저 따른다 |
+| `Cache-Control: max-age=N` | N초. `Expires`보다 먼저 따른다 |
+| `Expires` | 만료 시각. 응답의 `Date`부터 이 시각까지가 유효 기간이다 |
+| 경험적 추정 | 명시 정보가 없고 추정이 허락되는 응답이면 캐시가 추정할 수 있다. 마지막 수정 시각부터 지난 시간의 일부를 쓰는 방식이 대표적이다 |
+
+`Expires`에 `0`처럼 날짜 형식이 아닌 값이 있으면 캐시는 이미 만료된 것으로 본다. 캐시는 저장한 응답을 확인 없이 내줄 때 `Age` 헤더를 붙여 그 응답의 나이를 초 단위로 알린다.
+
+캐시가 저장한 응답은 유효 기간이 남아 있어도 무효가 될 수 있다. 안전하지 않은 메서드의 요청에 2xx나 3xx 응답이 오면, 그 요청을 거친 캐시는 대상 URI에 저장해 둔 응답을 무효로 한다. 자원이 바뀌었을 수 있기 때문이다. 캐시는 무효로 한 응답을 지우거나, 다음에 쓰기 전에 반드시 확인한다. 그 요청을 거치지 않은 다른 캐시는 이 사실을 모르므로, 저장한 응답을 유효 기간 동안 계속 쓸 수 있다.
+
+---
+
+## 8. Cache-Control
+
+| 지시어 | 쓰는 곳 | 뜻 |
+|:-------|:--------|:---|
+| max-age=N | 요청, 응답 | 응답: 유효 기간이 N초다. 요청: 나이가 N초 이하인 응답을 바란다 |
+| s-maxage=N | 응답 | 공용 캐시에서는 이 값을 유효 기간으로 쓰고, 만료된 뒤에는 확인에 성공해야 쓴다 |
+| no-cache | 요청, 응답 | 응답: 저장할 수 있지만, 쓰기 전에 반드시 원 서버에 확인한다. 요청: 확인하지 않은 저장 응답은 받지 않기를 바란다 |
+| no-store | 요청, 응답 | 캐시는 이 요청과 그 응답을 저장하지 않는다 |
+| public | 응답 | 캐시가 응답을 저장할 수 있다고 명시한다. 공용 캐시도 `Authorization`이 실린 요청의 응답을 저장하고 다시 쓸 수 있다. `no-store` 같은 금지는 그대로 적용된다 |
+| private | 응답 | 공용 캐시는 저장하지 않는다. 개인 캐시는 저장할 수 있다 |
+| must-revalidate | 응답 | 만료된 뒤에는 확인에 성공하기 전까지 쓰지 않는다. 원 서버에 닿을 수 없으면 오류로 답하고, 더 맞는 코드가 없으면 504를 쓴다 |
+| proxy-revalidate | 응답 | must-revalidate와 같되 공용 캐시에만 적용한다 |
+| immutable | 응답 | 신선한 동안 표현이 바뀌지 않는다. 사용자가 새로 고침을 해도 신선한 동안은 확인 요청을 보내지 않을 수 있다 |
+| stale-while-revalidate=N | 응답 | 만료된 뒤 N초 동안은 만료된 응답을 먼저 주고, 뒤에서 확인할 수 있다 |
+| stale-if-error=N | 요청, 응답 | 확인하다가 500, 502, 503, 504에 해당하는 오류가 생기면, 만료된 뒤 N초 동안은 만료된 응답을 쓸 수 있다 |
+
+다음은 서로 다른 세 응답의 `Cache-Control`이다.
+
+```text
+Cache-Control: max-age=600
+Cache-Control: private, no-cache
+Cache-Control: no-store
+```
+
+첫째는 응답을 600초 동안 확인 없이 다시 써도 된다는 뜻이다. 둘째는 개인 캐시만 저장할 수 있고, 쓸 때마다 원 서버에 확인하라는 뜻이다. 셋째는 어느 캐시도 응답을 저장하지 말라는 뜻이다. 지시어 여럿은 쉼표로 잇는다. 요청의 `max-age`와 `no-cache`는 클라이언트의 바람을 알리는 지시어라, 캐시가 그대로 따른다는 보장은 없다.
+
+### no-cache와 must-revalidate
+
+| | no-cache | must-revalidate |
+|:--|:---------|:----------------|
+| 신선할 때 | 확인에 성공해야 쓴다 | 확인 없이 쓴다 |
+| 만료됐을 때 | 확인에 성공해야 쓴다 | 확인에 성공해야 쓴다 |
+| 원 서버에 닿을 수 없을 때 | 저장한 응답을 쓰지 않는다 | 신선하면 쓰고, 만료됐으면 오류로 답한다 |
+
+두 지시어의 차이는 신선한 동안에 있다. `no-cache`는 응답이 신선해도 쓸 때마다 확인하게 하고, 확인 결과가 304면 본문을 다시 받지 않는다. `must-revalidate`는 신선한 동안은 확인 없이 쓰게 하고, 만료된 뒤에는 반드시 확인하게 한다. `max-age=0`은 응답을 처음부터 만료된 상태로 만들 뿐이라, 원 서버와 연결이 끊긴 캐시는 그 응답을 쓸 수도 있다. `no-cache`는 이런 경우에도 확인 없는 재사용을 허락하지 않는다.
+
+---
+
+## 9. 검증자와 조건부 요청
+
+| 검증자 | 뜻 | 예 |
+|:-------|:---|:---|
+| ETag | 서버가 표현에 붙이는 식별 값. 받는 쪽은 값의 구조를 해석하지 않고 비교에만 쓴다 | `"v7"`, `W/"v7"` |
+| Last-Modified | 원 서버가 아는 표현의 마지막 수정 시각 | HTTP 날짜 형식 |
+
+**검증자**는 저장한 응답이 원 서버의 현재 표현과 같은지 확인하는 기준이다. ETag에는 표현의 데이터가 바뀌면 반드시 바뀌는 **강한 ETag**(`"v7"`)와, `W/`로 시작하는 **약한 ETag**(`W/"v7"`)가 있다. 약한 ETag는 표현이 바이트 단위로 같다는 보장이 아니라, 원 서버가 보기에 두 표현의 뜻이 같다는 표시다. `Last-Modified`는 초 단위 시각이므로, 1초 안에 두 번 바뀐 것은 구별하지 못한다.
+
+| 조건 헤더 | 쓰는 검증자 | 조건 | 조건이 맞지 않으면 |
+|:----------|:------------|:-----|:-------------------|
+| If-None-Match | ETag | 현재 ETag가 보낸 값과 일치하지 않을 때만 처리한다 (약한 비교) | GET·HEAD는 304, 그 밖은 412 |
+| If-Modified-Since | Last-Modified | 그 시각 뒤에 바뀌었을 때만 처리한다. GET·HEAD에서 쓴다 | 304 |
+| If-Match | ETag | 현재 ETag가 보낸 값과 일치할 때만 처리한다 (강한 비교) | 412 |
+| If-Unmodified-Since | Last-Modified | 그 시각 뒤로 바뀌지 않았을 때만 처리한다 | 412 |
+
+**약한 비교**는 두 ETag가 `W/`를 떼고 같으면 일치로 보고, **강한 비교**는 둘 다 강한 ETag이고 값이 같을 때만 일치로 본다.
+
+```text
+HTTP/1.1 200 OK
+Content-Type: text/javascript
+Content-Length: 5120
+Cache-Control: max-age=600
+ETag: "v7"
+
+[5120바이트]
+```
+
+```text
+GET /app.js HTTP/1.1
+Host: example.com
+If-None-Match: "v7"
+
+```
+
+```text
+HTTP/1.1 304 Not Modified
+Cache-Control: max-age=600
+ETag: "v7"
+
+```
+
+첫 응답을 저장한 캐시는 600초가 지나 응답이 만료되면, 저장한 ETag를 `If-None-Match`에 실어 **조건부 요청**을 보낸다. 표현이 그대로면 원 서버는 본문 없이 304로 답한다. 304에는 200이었다면 실었을 `ETag`, `Cache-Control`, `Vary` 같은 헤더가 실리고, 캐시는 이 헤더로 저장한 응답의 정보를 갱신한 뒤 다시 600초 동안 신선한 응답으로 쓴다. 표현이 바뀌었으면 원 서버는 200과 새 표현을 보낸다. 요청에 `If-None-Match`가 있으면 원 서버는 `If-Modified-Since`를 무시한다.
+
+`If-Match`와 `If-Unmodified-Since`는 반대 방향의 조건이다. 클라이언트가 읽어 온 표현의 강한 ETag `"v7"`을 `If-Match`에 실어 PUT을 보내면, 그 사이 다른 요청이 자원을 바꿨을 때 서버는 변경을 적용하지 않고 412로 거절한다. 약한 ETag는 강한 비교에서 어떤 값과도 일치하지 않으므로, `If-Match`에 실으면 조건이 늘 맞지 않는다. 요청에 `If-Match`가 있으면 원 서버는 `If-Unmodified-Since`를 무시한다.
+
+---
+
+## 10. Vary
+
+```text
+HTTP/1.1 200 OK
+Content-Encoding: gzip
+Vary: Accept-Encoding
+Content-Length: 1830
+
+[gzip으로 압축한 1830바이트]
+```
+
+캐시는 기본으로 요청 메서드와 대상 URI로 저장한 응답을 찾는다. 그런데 서버가 같은 URI에 대해 요청 헤더에 따라 다른 표현을 보낸다면, 캐시는 URI만 보고 응답을 다시 쓰면 안 된다. **Vary**는 원 서버가 표현을 고를 때 어떤 요청 헤더를 봤는지 알린다. 캐시는 저장한 응답을 다시 쓰기 전에, 새 요청의 그 헤더 값이 저장할 때의 요청과 맞는지 확인한다. 위 응답을 저장한 캐시는 `Accept-Encoding`이 맞는 요청에만 이 압축된 응답을 준다. 개인 캐시와 공용 캐시 모두 이 규칙을 따른다. `Vary: *`가 있는 응답은 어떤 요청과도 맞지 않는 것으로 보므로, 캐시는 요청을 원 서버로 넘겨야 한다.
+
+| 표현을 가르는 것 | Vary |
+|:-----------------|:-----|
+| 압축 여부 | Accept-Encoding |
+| 언어 | Accept-Language |
+| 미디어 유형 | Accept |
+| 요청한 출처에 따라 바뀌는 CORS 응답 | Origin |
+
+`Vary`에 적은 헤더의 값이 다양할수록, 같은 표현을 받을 요청도 헤더 값이 달라 서로 다른 요청으로 갈리고, 캐시가 저장한 응답을 다시 쓸 기회는 줄어든다. 예를 들어 `User-Agent`는 프로그램과 버전마다 값이 달라 갈래가 매우 많아진다.
+
+---
+
+## 11. 공용 캐시
+
+공용 캐시는 여러 사용자의 요청을 받으므로, 한 사용자를 위한 응답을 저장했다가 다른 사용자에게 주면 안 된다. 응답 헤더가 이 경계를 알린다.
+
+| 헤더 | 공용 캐시에서의 뜻 |
+|:-----|:-------------------|
+| `Cache-Control: private` | 저장하지 않는다. 그 사용자의 개인 캐시만 저장할 수 있다 |
+| `Cache-Control: public` | `Authorization`이 실린 요청의 응답도 저장하고 다시 쓸 수 있다 |
+| `Cache-Control: s-maxage=N` | `max-age`나 `Expires` 대신 N초를 유효 기간으로 쓰고, 만료된 뒤에는 확인에 성공해야 쓴다 |
+| `Cache-Control: proxy-revalidate` | 만료된 뒤에는 확인에 성공하기 전까지 쓰지 않는다 |
+
+다른 저장 조건을 갖춘 응답은 `public`이 없어도 공용 캐시가 저장할 수 있다. 다만 `Authorization`이 실린 요청의 응답은 그 사용자를 위한 것일 가능성이 크므로, 공용 캐시는 응답에 `public`, `s-maxage`, `must-revalidate` 가운데 하나가 없으면 그 응답을 다른 요청에 쓰지 않는다. `Cookie`가 실린 요청의 응답이나 `Set-Cookie`가 있는 응답이라고 해서 규격상 저장이 막히지는 않는다. 그런 응답을 공용 캐시가 저장하지 못하게 하는 것은 `private`이나 `no-store` 같은 지시어다.
+
+응답에 `Age`가 있으면 그 응답은 원 서버가 이 요청을 위해 만들거나 확인한 것이 아니라 캐시가 저장해 두었던 것이다. 다만 `Age`가 없다고 해서 원 서버까지 다녀왔다는 뜻은 아니다.
+
+---
+
+## 12. 저장과 재사용을 막는 지시어
+
+| 지시어 | 캐시가 하는 일 |
+|:-------|:---------------|
+| `no-store` | 응답을 어느 캐시에도 저장하지 않는다 |
+| `no-cache` | 저장할 수 있지만 쓸 때마다 원 서버에 확인한다 |
+| `private` | 공용 캐시는 저장하지 않는다 |
+| `must-revalidate` | 만료된 뒤에는 확인 없이 쓰지 않는다 |
+| `Pragma: no-cache` | HTTP/1.0 캐시를 위한 요청 헤더. 규격이 더는 권하지 않고(deprecated), 응답에서의 뜻은 정의되어 있지 않아 `Cache-Control: no-cache`를 대신하지 못한다 |
+
+캐시가 응답을 아예 저장하지 않게 하는 지시어는 `no-store`다. `no-store`가 있는 응답은 저장되지 않으므로, 저장한 응답의 재사용을 정하는 `no-cache`, `must-revalidate`, `max-age`는 그 응답에 적용될 일이 없다. 지시어마다 작용하는 단계가 다르다. `no-store`는 저장을 막고, `no-cache`와 `must-revalidate`는 저장한 응답의 재사용을 제한한다.
+
+`no-store`는 이 요청과 응답을 저장하지 말라는 지시일 뿐, 이미 저장해 둔 다른 응답을 지우라는 뜻은 아니다. 또 캐시 밖의 기록까지 막지는 않으므로, 규격도 이 지시어를 개인 정보 보호를 보장하는 수단으로 보지 않는다.
+
+---
+
+## 13. CORS 헤더
+
+| 헤더 | 쓰는 곳 | 뜻 |
+|:-----|:--------|:---|
+| Origin | 요청 | 요청을 시작한 페이지의 출처(스킴, 호스트, 포트) |
+| Access-Control-Request-Method | 사전 요청 | 실제 요청에 쓸 메서드 |
+| Access-Control-Request-Headers | 사전 요청 | 실제 요청에 실을, 정해진 범위 밖의 헤더 |
+| Access-Control-Allow-Origin | 응답 | 응답을 스크립트에 넘겨도 되는 출처. `*`는 모든 출처이지만, 자격 증명 모드가 `include`인 요청에는 쓸 수 없다 |
+| Access-Control-Allow-Credentials | 응답 | `true`면 자격 증명 모드가 `include`인 요청의 응답도 스크립트에 넘길 수 있다 |
+| Access-Control-Allow-Methods | 사전 요청의 응답 | 허락하는 메서드 |
+| Access-Control-Allow-Headers | 사전 요청의 응답 | 허락하는 요청 헤더 |
+| Access-Control-Max-Age | 사전 요청의 응답 | 사전 요청 결과를 다시 쓸 수 있는 최대 초. 브라우저가 더 줄일 수 있다 |
+| Access-Control-Expose-Headers | 응답 | `Content-Type` 같은 기본 공개 헤더 말고, 스크립트가 더 읽어도 되는 응답 헤더 |
+
+브라우저가 보내는 요청에는 조건에 따라 사용자의 쿠키가 실릴 수 있고, 그 요청은 브라우저가 닿을 수 있는 내부망의 주소로도 갈 수 있다. 그래서 브라우저는 기본으로 페이지의 스크립트가 다른 출처의 응답을 읽지 못하게 한다. **CORS**는 서버가 응답 헤더로 이 제한을 풀어 줄 범위를 알리고, 브라우저가 그 헤더를 확인해 응답을 스크립트에 넘길지 정하는 규칙이다. 쿠키가 없는 요청에도 똑같이 적용된다. 여기서 자격 증명은 쿠키, HTTP 인증 정보, TLS 클라이언트 인증서를 말한다.
+
+다른 출처로 보내는 요청이 GET, HEAD, POST가 아닌 메서드나 정해진 범위 밖의 헤더를 쓸 때, 다시 쓸 수 있는 사전 요청 결과가 없으면 브라우저는 먼저 OPTIONS로 **사전 요청**을 보내 허락을 구하고, 허락을 받지 못하면 실제 요청을 보내지 않는다. 사전 요청이 필요 없는 요청은 서버에 그대로 전달되고, 브라우저는 응답을 스크립트에 넘길지만 정한다. CORS를 검사하는 쪽은 브라우저이므로, 브라우저가 아닌 클라이언트는 이 헤더와 상관없이 응답을 받는다. 그래서 CORS는 서버를 보호하는 접근 제어가 아니라, 브라우저 안의 스크립트가 다른 출처와 주고받을 수 있는 범위를 정하는 규칙이다. `Access-Control-Allow-Origin`의 값을 요청의 `Origin`에 따라 바꿔 보내는 응답은 `Vary: Origin`으로 그 사실을 캐시에 알린다.
 
 ---
 
@@ -494,33 +412,41 @@ public ResponseEntity<User> me() {
 
 | 개념 | 핵심 | 왜 |
 |:-----|:-----|:---|
-| 표현 | 같은 자원의 여러 모양 | JSON/XML, 언어, 압축 |
-| 협상 | Accept-*로 바라고 Content-*로 답한다 | q값이 순서. MDN이 ko로 보냈다 |
-| Content-Encoding | gzip | 이 블로그 212KB가 16KB로 |
-| 쿠키 | Set-Cookie로 맡기고 Cookie로 도로 받는다 | 무상태의 상태 |
-| 쿠키 속성 | HttpOnly, Secure, SameSite | 새는 길마다 하나씩 |
-| Cache-Control | 얼마나 믿을지 | max-age, no-cache, no-store |
-| 신선과 만료 | 신선하면 안 묻고, 만료면 묻는다 | 이 블로그는 10분 |
-| ETag / Last-Modified | 판 번호 / 수정 시각 | 조건부 요청의 기준 |
-| 304 | 본문 없이 "그대로다" | 왕복은 남고 바이트가 사라진다 |
-| If-Match | 이 판일 때만 | 412. 낙관적 락 |
-| Vary | 표현을 가른 헤더를 키에 | Accept-Encoding |
-| 프록시 캐시 | 모두의 캐시 | Age, HIT/MISS, public/private |
-| no-store | 이것 하나면 된다 | 나머지 주문은 1.0의 흔적 |
-| CORS | 브라우저가 답을 보여 줄지 정한다 | 쿠키가 자동으로 붙어서 |
+| 헤더 필드 | 이름과 값의 쌍. 이름은 대소문자를 구별하지 않는다 | 모르는 필드는 무시하거나 넘기므로 새 필드를 더할 수 있다 |
+| 표현 헤더 | Content-Type, Content-Encoding, Content-Language, Content-Length | 받는 쪽이 본문을 해석할 방법을 안다 |
+| 내용 협상 | `Accept` 계열로 바라고, 표현 헤더로 보낸 표현을 설명한다 | q값이 선호의 정도. 서버는 선호를 참고해 고른다 |
+| 문맥과 전달 헤더 | Host, User-Agent, Referer, Server, Via, Location, Allow, Retry-After | 요청과 응답이 놓인 상황과 거쳐 온 길을 알린다 |
+| 인증 헤더 | `Authorization`으로 자격 증명을 보내고, `WWW-Authenticate`로 방식을 알린다 | 무상태라 인증이 필요한 요청마다 자격 증명을 싣는다 |
+| 쿠키 | `Set-Cookie`로 맡기고, 조건이 맞는 요청에 `Cookie`로 싣는다 | 속성이 실을 요청과 스크립트 접근을 정한다 |
+| 출처와 사이트 | 출처는 스킴·호스트·포트, 사이트는 스킴·등록 가능한 도메인 | CORS는 출처를, SameSite는 사이트를 기준으로 판단한다 |
+| SameSite | 다른 사이트에서 시작한 요청에 쿠키를 실을지 | CSRF의 위험을 줄인다 |
+| 신선과 만료 | 나이가 유효 기간보다 작으면 신선, 아니면 만료 | 신선하면 다른 제약이 없는 한 확인 없이, 만료면 대개 확인한 뒤에 쓴다 |
+| 무효화 | 안전하지 않은 메서드의 요청에 2xx나 3xx 응답이 오면, 그 요청을 거친 캐시가 대상 URI에 저장한 응답을 무효로 한다 | 자원이 바뀌었을 수 있다 |
+| Cache-Control | max-age, no-cache, no-store, private, must-revalidate 등 | 저장과 재사용의 규칙을 정한다 |
+| 검증자 | ETag(강한·약한), Last-Modified | 저장한 응답이 현재 표현과 같은지 확인하는 기준 |
+| 조건부 요청 | `If-None-Match`, `If-Modified-Since`로 묻는다 | 바뀌지 않았으면 304로 본문 전송을 건너뛴다 |
+| If-Match | 현재 ETag와 강한 비교로 일치할 때만 처리한다 | 다른 요청의 변경을 덮어쓰지 않는다. 맞지 않으면 412 |
+| Vary | 표현 선택에 쓴 요청 헤더 | 캐시가 그 헤더까지 맞는 요청에만 응답을 다시 쓴다 |
+| 공용 캐시 | 여러 사용자가 함께 쓰는 캐시 | private, public, s-maxage, `Authorization` 요청의 응답 |
+| no-store | 응답을 저장하지 않는다 | 저장하지 않은 응답에는 재사용 규칙이 적용될 일이 없다 |
+| CORS | 브라우저가 다른 출처의 응답을 스크립트에 넘길지 정한다 | 서버를 보호하는 접근 제어가 아니다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **Representation**: 자원을 메시지에 실은 구체적 모양. JSON, 한국어, gzip
-- **Content Negotiation**: 클라이언트의 바람과 서버의 표현을 맞추는 것. q값으로 순서
-- **Cookie / Set-Cookie**: 브라우저가 기억했다 도로 보내는 것 / 기억하라는 지시
-- **SameSite**: 다른 사이트에서 시작한 요청에 쿠키를 붙일지의 정책
-- **Cache-Control**: 캐시가 얼마나, 어떻게 써도 되는지의 지시
-- **Fresh / Stale**: 유효 기간 안 / 지남
-- **ETag / Last-Modified**: 표현의 판 번호 / 수정 시각. 검증자
-- **Conditional Request**: If-* 헤더로 바뀌었는지만 묻는 요청. 답은 304 또는 200
-- **Vary**: 같은 주소의 표현을 가른 요청 헤더. 캐시 키에 들어간다
-- **Proxy Cache**: 클라이언트와 원 서버 사이의 공용 캐시. CDN
-- **Age**: 캐시에 저장된 뒤 지난 초
-- **CORS**: 다른 출처의 답을 JS에게 보여 줄지 브라우저가 정하는 정책
+- **헤더 필드**: 메시지에 붙는 이름과 값의 쌍
+- **표현 / 미디어 유형**: 자원의 어느 시점 상태를 전하는 데이터와 그 메타데이터 / `유형/세부유형` 꼴의 형식 이름
+- **내용 코딩**: 표현의 데이터에 적용한 압축 같은 변환. `Content-Encoding`으로 알린다
+- **내용 협상 / q값**: 클라이언트의 선호를 참고해 서버가 표현을 고르는 것 / 0부터 1까지의 선호 정도
+- **쿠키 / 세션 쿠키**: 서버가 맡겨 사용자 에이전트가 저장했다 다시 싣는 값 / 만료 시각 없이 세션이 끝나면 사라지는 쿠키
+- **출처 / 사이트**: 스킴, 호스트, 포트의 조합 / 스킴과 등록 가능한 도메인의 조합
+- **CSRF**: 다른 사이트가 사용자의 브라우저로 하여금 의도하지 않은 요청을 보내게 하는 공격
+- **개인 캐시 / 공용 캐시**: 한 사용자만 쓰는 캐시 / 여러 사용자의 요청을 받는 캐시
+- **유효 기간 / 나이**: 응답이 신선한 상태로 있는 기간 / 응답이 원 서버에서 만들어지거나 확인된 뒤 지난 시간
+- **신선 / 만료**: 나이가 유효 기간보다 작은 상태 / 그렇지 않은 상태
+- **무효화**: 저장한 응답을 지우거나, 다음에 쓰기 전에 반드시 확인하게 하는 것
+- **검증자**: 저장한 응답이 현재 표현과 같은지 확인하는 기준. ETag, Last-Modified
+- **강한 ETag / 약한 ETag**: 데이터가 바뀌면 반드시 바뀌는 값 / 뜻이 같다고 원 서버가 보는 표현에 같은 값을 줄 수 있는 값. `W/`로 시작한다
+- **조건부 요청**: `If-` 헤더로 조건을 걸어 보내는 요청
+- **Vary**: 표현 선택에 쓴 요청 헤더를 캐시에 알리는 응답 헤더
+- **CORS**: 다른 출처의 응답을 스크립트에 넘겨도 되는지 브라우저가 서버의 응답 헤더로 확인하는 규칙
 {{< /callout >}}
