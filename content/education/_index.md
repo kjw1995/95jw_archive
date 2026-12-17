@@ -45,7 +45,7 @@ cascade:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [Kotlin 기초](kotlin/basics/) | 변수, 자료형, Null 안전성 |
+| [Kotlin 기초](kotlin/basics/) | 변수, 자료형, Null 안전성, 함수와 람다식 |
 
 ### Spring
 
