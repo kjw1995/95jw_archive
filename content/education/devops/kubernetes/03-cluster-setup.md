@@ -4,118 +4,102 @@ date: 2026-04-23
 weight: 3
 ---
 
-[01. 입문](../01-introduction)에서 컨트롤 플레인과 워커의 역할을, [02. 핵심 개념](../02-core-concepts)에서 모든 컴포넌트가 API 서버 하나만 바라보며 각자 제 몫을 한다는 것을 봤다. 이 장은 그 구조를 실제 기계 위에 세우는 절차다. 원리는 셋이다. 첫째, **클러스터를 세운다는 것은 노드마다 런타임과 kubelet을 두고, 인증서와 kubeconfig로 API 서버에 등록시키는 일이다.** kubeadm의 init과 join은 그 절차의 자동화이고, 무슨 도구를 쓰든 결과물은 같다. PKI 디렉터리 하나, kubeconfig 몇 개, 정적 파드 매니페스트 네 개, 그리고 조인 토큰. 둘째, **고가용성은 상태와 결정을 따로 본다.** 상태는 etcd에 있고 과반수가 살아야 쓸 수 있다. 결정은 컨트롤러와 스케줄러가 하는데 리스로 한 대만 일한다. API 서버는 상태가 없어 몇 대를 두어도 상관없다. 셋째, **설치 방법의 선택은 "컨트롤 플레인을 누가 운영하는가"의 문제다.** 학습이면 컨테이너 하나가 컨트롤 플레인이고, 운영이면 kubeadm으로 세 대를 세우거나 클라우드에 맡긴다.
+이 장은 컨트롤 플레인과 워커 노드를 실제 머신 위에 세우는 과정을 본다. 원리는 셋이다. 첫째, **클러스터를 세운다는 것은 노드마다 런타임과 kubelet을 두고, 인증서와 kubeconfig로 API 서버에 등록시키는 일이다.** kubeadm의 init과 join은 이 절차를 자동화한 것이고, 결과물은 PKI 디렉터리, kubeconfig 파일들, 컨트롤 플레인 정적 파드 매니페스트, 노드를 붙이는 부트스트랩 토큰이다. 둘째, **고가용성은 상태, 결정, 요청 처리를 따로 본다.** 상태는 etcd에 있어 투표 멤버의 과반수가 서로 통신해야 쓸 수 있고, 결정은 컨트롤러 매니저와 스케줄러가 각자 Lease로 리더 한 대를 정해 맡으며, API 서버는 영속 상태를 etcd에 두므로 여러 대가 함께 요청을 받는다. 셋째, **설치 형태는 구성 요소를 어디에 두고 누가 운영하는가의 선택이다.** 한 머신에 띄운 클러스터도, 직접 세운 여러 대도, 클라우드가 맡는 관리형도 같은 쿠버네티스 API를 중심에 두고, 달라지는 것은 컨트롤 플레인의 배치와 etcd, 인증서, 업그레이드를 누가 책임지는가, 그리고 인프라와 어떻게 잇는가다.
 
 ---
 
 ## 1. 설치 방법 선택
 
-쿠버네티스에는 "설치 방법"이 하나가 아니다. 컨트롤 플레인을 어디에 두고 누가 운영하는가에 따라 도구가 갈린다. 01장 끝에서 미뤄 둔 "무엇으로 시작할까"의 답이 이 절이다.
+설치 방법은 컨트롤 플레인을 어디에 두고 누가 운영하는가에 따라 갈린다.
 
-### 1.1 배포 환경 분류
+### 1.1 배포 형태 분류
 
-```text
-┌─────────────┬─────────────────┐
-│  로컬/학습  │   프로덕션      │
-├─────────────┼─────────────────┤
-│ Minikube    │ kubeadm         │
-│ kind        │ Kops (AWS)      │
-│ k3s         │ Rancher/RKE2    │
-│ Docker      │ OpenShift       │
-│  Desktop    ├─────────────────┤
-│ kubeadm     │ 관리형 서비스    │
-│  (1노드)    │ GKE / EKS / AKS │
-└─────────────┴─────────────────┘
-```
+| 축 | 선택지 | 무엇이 갈리나 | 왜 |
+|:---|:------|:-----------|:---|
+| 배치 규모 | 한 머신, 여러 머신 | 노드와 컨트롤 플레인을 몇 대의 머신에 나눠 두는가 | 한 머신은 구성과 제거가 단순하고, 여러 머신은 구성 요소를 나눠 두어 장애에 대비할 수 있다 |
+| 운영 책임 | 직접 운영, 관리형 | 컨트롤 플레인과 etcd, 인증서, 업그레이드를 누가 맡는가 | 관리형에서는 컨트롤 플레인의 가용성을 제공자가 책임진다 |
 
-왼쪽은 컨트롤 플레인이 내 노트북 안에 있고, 오른쪽은 여러 대의 기계 또는 클라우드에 있다. 셋째 원리대로 갈린 것이다. 같은 kubeadm이 양쪽에 다 있는 이유는, 노드 한 대로 세우면 학습용이고 세 대로 세우면 운영용이기 때문이다.
+두 축은 서로 독립이고, 셋째 원리대로 갈린 것이다. 같은 부트스트랩 도구로 한 대를 세울 수도 세 대를 세울 수도 있으므로, 형태를 가르는 것은 도구가 아니라 컨트롤 플레인을 어디에 몇 대로 두고 누가 운영하는가다.
 
-### 1.2 경량 배포 도구 비교
+### 1.2 경량 배포의 방식
 
-| 도구 | 어떻게 동작하나 | 노드 | 왜 고르나 |
-|:-----|:---------------|:-----|:---------|
-| **Minikube** | VM 또는 Docker 드라이버 위에 노드 하나 | 단일(다중 가능) | 공식 학습 도구, 애드온 명령이 많다 |
-| **kind** | Docker 컨테이너 하나가 노드 하나(Kubernetes IN Docker) | 단일/다중 | 노드 여러 개를 설정 파일 하나로, CI에서 쓰기 좋다 |
-| **k3s** | 컨트롤 플레인 전체가 바이너리 하나, 기본 저장소는 SQLite | 단일/다중 | 가장 가볍다. 서버 프로세스가 500MB 안팎, 에이전트는 200MB 아래로 돈다 |
-| **Docker Desktop** | 설정의 토글 하나로 켜는 단일 노드 | 단일 | 이미 Docker를 쓰면 설치가 없다 |
+한 머신에서 띄우는 배포는 몇 가지 방식을 쓴다. 앞의 둘은 구성 요소를 묶어 무게를 줄이는 방식이고, 뒤의 둘은 한 머신에서 여러 노드의 실행 환경을 나누는 방식이라 서로 겹쳐 쓸 수 있다.
 
-이 시리즈가 k3s를 고른 이유는 셋째 원리의 학습 쪽 극단이기 때문이다. 컨테이너 하나가 노드 하나여서 `docker run` 두 번이면 2노드 클러스터가 되고, `docker stop`으로 노드 장애를 흉내 낼 수 있다. 서버 컨테이너 하나가 십여 초 만에 Ready가 되고, 에이전트 노드는 이미지만 있으면 몇 초 만에 붙는다. 무엇을 골라도 결과물은 첫째 원리의 그것이다. kubeconfig 하나를 받아 `kubectl`이 붙으면 그 뒤의 장들은 도구와 무관하다.
+| 방식 | 어떻게 | 왜 |
+|:-----|:------|:---|
+| 한 프로세스로 묶기 | API 서버, 스케줄러, 컨트롤러 매니저, kubelet을 하나의 프로세스에서 실행한다 | 프로세스마다 겹치던 런타임과 메모리가 준다 |
+| etcd 호환 저장소 | etcd 대신 다른 데이터베이스에 etcd 호환 인터페이스를 씌워 저장소로 쓴다 | 별도의 etcd 멤버를 운영하지 않는다 |
+| 노드를 컨테이너로 | 컨테이너 하나를 노드 하나로 쓴다 | 노드 여러 개를 한 머신에서 만들고 지운다 |
+| 노드를 VM으로 | VM 하나에 노드 하나를 띄운다 | 노드마다 커널까지 분리된 실행 환경을 한 머신에서 얻는다 |
 
-### 1.3 자체 운영 vs 관리형
+어느 방식이든 kubeconfig로 접근하는 쿠버네티스 API로 워크로드를 등록하고 상태를 조회한다. 쓸 수 있는 기능과 스토리지, 네트워크, 로드밸런서 같은 인프라 연동은 구성에 따라 달라진다.
 
-| 항목 | 직접 운영(kubeadm, Kops, RKE2) | 관리형(GKE/EKS/AKS) | 왜 갈리나 |
-|:-----|:-----------------------------|:-------------------|:---------|
-| 컨트롤 플레인 운영 | 직접 | 프로바이더 | etcd 백업과 API 서버 가용성의 책임이 어디 있나 |
-| 업그레이드 | 수동([10](../10-cluster-maintenance)장) | 자동 또는 원클릭 | 버전 스큐(10장) 관리를 누가 하나 |
-| 보안 패치 | 직접 | 프로바이더 | 컨트롤 플레인 OS와 바이너리를 누가 갱신하나 |
-| 비용 | 인프라만 | 인프라 + 관리 요금 | 운영 인력 대신 요금을 낸다 |
-| 유연성 | 높음(플래그·버전 자유) | 지원 범위 안에서만 | 프로바이더가 보증하는 조합만 허용한다 |
-| 요구 전문성 | 높음 | 낮음 | 장애 때 etcd와 인증서를 직접 다룰 수 있어야 한다 |
+### 1.3 자체 운영과 관리형
 
-관리형이라도 워커 노드와 그 위의 워크로드는 내 것이다. 이 장의 12절까지가 다루는 것은 "컨트롤 플레인 세 대를 어떻게 세우고 지키는가"이고, 관리형은 바로 그 부분을 사 오는 것이다.
+| 항목 | 직접 운영 | 관리형 | 왜 |
+|:-----|:---------|:------|:---|
+| 컨트롤 플레인 운영 | 사용자 | 제공자 | etcd 백업과 API 서버 가용성의 책임이 어디 있나 |
+| 업그레이드 | 사용자가 정해진 순서대로 | 제공자가 마련한 절차로, 시점은 사용자가 고르기도 한다 | 버전 스큐를 누가 맞추나 |
+| 보안 패치 | 사용자 | 제공자 | 컨트롤 플레인의 OS와 바이너리를 누가 갱신하나 |
+| 설정의 자유 | 플래그와 버전을 고른다 | 제공자가 지원하는 범위 안에서 | 제공자는 보증하는 조합만 연다 |
 
-### 1.4 클라우드 프로바이더
+관리형에서 제공자가 맡는 범위는 서비스마다 다르다. 워커 노드를 사용자가 맡는 구성이 있고, 노드의 준비와 패치까지 제공자가 맡는 구성도 있다. 이 장의 2절부터 12절까지가 다루는 일 가운데 컨트롤 플레인을 세우고 지키는 부분을 관리형이 대신 맡는다. 워커의 준비와 파드 네트워크는 서비스에 따라 사용자의 몫으로 남는다.
 
-| 프로바이더 | 서비스 | 강점 | 왜/주의 |
-|:----------|:------|:-----|:-------|
-| **GCP** | GKE | 가장 오래됐고 Autopilot은 노드까지 맡는다 | 쿠버네티스의 출신지라 새 기능 반영이 빠르다 |
-| **AWS** | EKS | IAM, VPC 등 AWS 서비스와 통합 | VPC CNI 등 네트워킹 선택지가 많아 복잡하다 |
-| **Azure** | AKS | Entra ID(AD) 통합, 무료 티어 | 리전마다 기능 편차가 있다 |
-| **Oracle** | OKE | 비용 | 점유율과 자료가 적다 |
-| **온프레미스** | kubeadm, RKE2, OpenShift | 완전한 제어 | 운영 부담이 전부 내 것이다 |
+### 1.4 관리형이 맡는 범위
 
-요금과 무료 티어는 자주 바뀌므로 표를 믿지 말고 요금표를 본다.
+관리형에서는 제공자가 컨트롤 플레인을 운영한다. 그 밖의 영역을 어디까지 맡는지는 서비스의 구성에 따라 달라진다.
 
-### 1.5 선택 가이드
+| 영역 | 관리형에서 | 왜 |
+|:-----|:---------|:---|
+| 컨트롤 플레인 | 제공자가 운영하고 사용자에게는 API 엔드포인트를 연다 | 사용자는 etcd와 컨트롤 플레인 인증서를 만지지 않는다 |
+| 노드 | 사용자가 노드 그룹을 두거나, 제공자가 노드까지 맡는다 | 노드 운영 책임의 경계가 서비스마다 다르다 |
+| 인증 | 클라우드의 계정 체계를 API 서버 인증과 잇는 서비스가 있다 | 사람과 워크로드의 신원을 클라우드와 맞춘다 |
+| 네트워크 | 파드에 클라우드 네트워크의 주소를 주는 CNI를 쓰는 서비스가 있다 | 파드가 클라우드 네트워크에서 직접 보인다 |
+| 로드밸런서 | LoadBalancer Service를 클라우드 로드밸런서로 만들 수 있다 | 클라우드 연동 컨트롤러가 둘을 잇는다 |
 
-```text
-목적?
- ├─ 학습 ─► Docker Desktop
- │          Minikube / kind / k3s
- ├─ 개발 ─► kind / k3s
- │          kubeadm 1~3노드
- └─ 운영
-     ├─ 운영 역량 ─► kubeadm HA
-     │               RKE2 / Kops
-     └─ 빠른 시작 ─► GKE / EKS / AKS
-```
+### 1.5 인프라의 자리와 운영 주체
 
-{{< callout type="info" >}}
-초보자는 **Docker Desktop 또는 Minikube**로 시작하고, 팀 개발은 **kind나 k3s**, 프로덕션은 **관리형 서비스**를 기본값으로 놓고 이유가 있을 때만 직접 운영을 택한다. kubeadm은 "언제든 손으로 풀어쓸 수 있어야 하는" CKA 관점의 학습에 가장 맞는데, 이 장의 2~9절이 바로 그 절차다.
-{{< /callout >}}
+인프라를 어디에 두는가와 컨트롤 플레인을 누가 운영하는가는 별개의 선택이다.
+
+| 인프라 | 컨트롤 플레인 운영 | 왜 |
+|:------|:----------------|:---|
+| 사용자의 데이터센터 | 사용자 | 머신, 네트워크, 로드밸런서까지 사용자가 마련한다 |
+| 클라우드의 VM | 사용자 | 인프라는 빌리고, 그 위의 컨트롤 플레인은 직접 세우고 운영한다 |
+| 클라우드 | 제공자 | 컨트롤 플레인 운영까지 관리형 서비스에 맡긴다 |
+
+컨트롤 플레인 장애를 견뎌야 한다면 어느 경우든 컨트롤 플레인이 여러 대여야 한다. 한 대는 단일 장애점이기 때문이다(10절).
 
 ---
 
 ## 2. kubeadm 개요
 
-**kubeadm**은 공식 부트스트랩 도구다. 하는 일은 첫째 원리 그대로다. 인증서를 만들고, kubeconfig를 만들고, 컨트롤 플레인을 정적 파드로 띄우고, 조인 토큰을 발급한다. 하지 않는 일도 분명하다. kubelet과 런타임 설치, CNI, 로드밸런서, 노드 프로비저닝은 kubeadm 밖이다. 노드 OS마다 패키지가 다르고, 네트워크는 선택지이며, 로드밸런서는 인프라의 것이기 때문이다.
+**kubeadm**은 쿠버네티스가 제공하는 클러스터 부트스트랩 도구다. 하는 일은 첫째 원리 그대로다. 인증서를 만들고, kubeconfig를 만들고, 컨트롤 플레인을 정적 파드로 띄우고, 노드를 붙일 토큰을 발급한다. 하지 않는 일도 분명하다. 머신 준비, 컨테이너 런타임과 kubelet 설치, 파드 네트워크 구현(CNI)의 설치, API 서버 앞의 로드밸런서는 kubeadm 밖이다. 노드의 OS마다 패키지 방식이 다르고, 네트워크 구현은 고를 대상이며, 로드밸런서는 인프라에 속하기 때문이다. kubeadm은 파드 대역 같은 네트워크 설정값을 구성 요소에 넘기고 클러스터 DNS와 kube-proxy 같은 기본 애드온을 설치하지만, 파드 네트워크 구현은 따로 구성한다.
 
 ### 2.1 수동 설치와의 차이
 
-| 작업 | 수동 설치 | kubeadm | 왜 kubeadm이 쉬운가 |
-|:-----|:---------|:--------|:------------------|
-| 바이너리 배치 | 컴포넌트별로 받아 systemd 유닛 작성 | 패키지 셋(kubeadm, kubelet, kubectl)과 컨테이너 이미지 | 컨트롤 플레인은 이미지로 받는다(2.3) |
-| 설정 파일 | 플래그 수십 개를 직접 | `kubeadm config print init-defaults`로 기본값 생성 | 검증된 기본값에서 바꿀 것만 바꾼다 |
-| PKI 인증서 | CA, 서버, 클라이언트를 손으로 | `certs` 단계가 15개 파일을 만든다 | 이름, SAN, 만료를 규칙대로 |
-| 컴포넌트 기동 | systemd 유닛 4개 | 정적 파드 매니페스트 4개를 kubelet이 띄운다 | 서비스는 kubelet 하나면 되고 나머지는 파드다 |
-| 검증 | 없음 | preflight 검사 | 스왑, 포트, cgroup, 커널 모듈을 먼저 본다 |
+| 작업 | 직접 할 때 | kubeadm이 할 때 | 왜 |
+|:-----|:---------|:--------------|:---|
+| 구성 요소 배치 | 구성 요소마다 바이너리와 서비스 정의를 둔다 | 노드에는 런타임과 kubelet만 서비스로 두고, 컨트롤 플레인은 이미지로 받아 정적 파드로 띄운다 | 나머지는 kubelet이 파드로 띄운다 |
+| 설정 | 플래그를 하나씩 정한다 | 기본 설정의 구조와 값을 출력해(`kubeadm config print init-defaults`) 필요한 항목만 지정한다 | 검증된 기본값에서 출발한다 |
+| 인증서 | CA, 서버, 클라이언트 인증서를 손으로 만든다 | `certs` 단계가 규칙대로 만든다 | 이름, SAN, 만료가 일관된다 |
+| 사전 검사 | 사람이 확인한다 | `preflight` 단계가 먼저 확인한다 | 포트 사용, 스왑, 런타임 접근 같은 호스트 조건을 시작 전에 보고, 결과를 진행을 막는 오류와 경고로 나눈다 |
 
 ### 2.2 설치 흐름
 
 ```text
 ┌──────────────────────────┐
-│ 1. 사전 준비             │
+│ 1. 노드 준비             │
 │    (스왑·모듈·포트)      │
 └────────────┬─────────────┘
              ▼
 ┌──────────────────────────┐
 │ 2. 컨테이너 런타임       │
-│    (containerd)          │
+│    (CRI 구현)            │
 └────────────┬─────────────┘
              ▼
 ┌──────────────────────────┐
-│ 3. kubeadm, kubelet,     │
-│    kubectl (모든 노드)   │
+│ 3. kubeadm, kubelet      │
+│    (모든 노드)           │
 └────────────┬─────────────┘
              ▼
 ┌──────────────────────────┐
@@ -125,7 +109,6 @@ weight: 3
              ▼
 ┌──────────────────────────┐
 │ 5. CNI 플러그인          │
-│    (Flannel/Calico/Cilium)│
 └────────────┬─────────────┘
              ▼
 ┌──────────────────────────┐
@@ -137,21 +120,21 @@ weight: 3
 └──────────────────────────┘
 ```
 
-순서에 이유가 있다. kubelet은 런타임이 있어야 컨테이너를 띄우고(2), kubeadm은 kubelet이 있어야 정적 파드를 맡길 수 있고(3→4), CNI가 있어야 노드가 Ready가 되고(5), 노드가 Ready여야 워커를 붙일 의미가 있다(6). 3절부터 9절이 이 상자 하나씩이다.
+순서에는 이유가 있다. kubelet은 런타임이 있어야 컨테이너를 띄울 수 있고(2), kubeadm은 kubelet이 있어야 정적 파드를 맡길 수 있으며(3, 4), 노드는 파드 네트워크가 준비되어야 Ready가 되며(5), 워커는 API 서버가 응답해야 붙을 수 있다(6). 노드 등록은 호스트 네트워크로 API 서버에 닿으면 되므로 5와 6은 순서를 바꿔도 된다. 네트워크 구현을 노드마다 하나씩 뜨는 DaemonSet으로 배포하는 구성이라면, 먼저 붙은 워커에도 네트워크가 깔릴 때 에이전트가 떠 함께 Ready가 된다. 3절부터 9절이 이 상자를 하나씩 다룬다.
 
-### 2.3 kubeadm이 가져오는 것
+### 2.3 컨트롤 플레인 이미지
 
-kubeadm은 클러스터 없이도 많은 단계를 실행할 수 있다. `kubeadm config images list`가 보여 주는 것은 컨트롤 플레인이 "이미지 일곱 개"라는 사실이다(v1.34 기준).
+kubeadm은 컨트롤 플레인을 패키지가 아니라 컨테이너 이미지로 받는다. 받는 이미지는 컨트롤 플레인, 로컬 etcd, 기본 애드온, 파드 샌드박스의 넷으로 나뉜다.
 
-| 이미지 | 태그(v1.34) | 왜 필요한가 |
-|:------|:----------|:-----------|
-| kube-apiserver, kube-controller-manager, kube-scheduler | v1.34.11 | 컨트롤 플레인 세 개는 정적 파드로 뜬다 |
-| kube-proxy | v1.34.11 | 노드마다 DaemonSet으로 뜬다(02장) |
-| coredns/coredns | v1.12.1 | 클러스터 DNS 애드온 |
-| pause | 3.10.1 | 파드의 네트워크 네임스페이스를 잡아 두는 샌드박스 컨테이너(02장) |
-| etcd | 3.6.4-0 | 스택 토폴로지의 로컬 etcd(10장) |
+| 이미지 | 어떻게 뜨나 | 왜 |
+|:------|:----------|:---|
+| kube-apiserver, kube-controller-manager, kube-scheduler | 컨트롤 플레인 노드의 정적 파드 | 컨트롤 플레인의 세 구성 요소다 |
+| etcd | 컨트롤 플레인 노드의 정적 파드 | 노드마다 etcd를 함께 두는 토폴로지(10.4)의 저장소다. etcd를 밖에 두면 받지 않는다 |
+| kube-proxy | 노드마다 하나씩 뜨는 DaemonSet(애드온) | Service의 가상 IP를 노드의 규칙으로 만든다 |
+| 클러스터 DNS | Deployment(애드온) | Service 이름을 주소로 풀어 준다 |
+| pause | 파드마다 런타임이 만드는 샌드박스 | 파드의 네트워크 네임스페이스를 붙들어 둔다 |
 
-kubeadm 바이너리가 v1.34.1이어도 이미지 태그가 v1.34.11처럼 더 높을 수 있는 이유가 있다. `--kubernetes-version`을 주지 않으면 kubeadm은 그 마이너의 최신 패치를 온라인으로 물어본다. 그래서 오프라인 설치는 버전을 반드시 고정해야 하고, `init-defaults`가 찍어 준 `kubernetesVersion: 1.34.0`은 조회에 실패했을 때의 정적 기본값일 뿐이다.
+컨트롤 플레인 구성 요소와 kube-proxy의 이미지 태그는 목표 쿠버네티스 버전을 따르고, etcd, 클러스터 DNS, pause의 태그는 kubeadm이 그 버전에 맞춰 정해 둔 호환 버전이나 별도 설정을 따른다. 버전을 지정하지 않으면 kubeadm은 온라인으로 안정 릴리스를 조회하되 자신이 다룰 수 있는 마이너를 넘지 않는 버전으로 목표를 정하고, 조회에 실패하면 kubeadm 자신의 버전을 쓴다. `--kubernetes-version`으로 목표 버전을 정하면 온라인 조회 결과에 따라 설치할 쿠버네티스 버전이 달라지는 일이 없다. 같은 kubeadm과 같은 이미지 설정을 쓰면 필요한 이미지 목록도 일정하게 정해진다.
 
 ---
 
@@ -159,161 +142,104 @@ kubeadm 바이너리가 v1.34.1이어도 이미지 태그가 v1.34.11처럼 더 
 
 ### 3.1 하드웨어
 
-| 역할 | 공식 최소 | 현실적 권장 | 왜 |
-|:-----|:---------|:-----------|:---|
-| 컨트롤 플레인 | 2 CPU, 2GB | 4 CPU, 8GB, SSD | etcd가 디스크 fsync 지연에 민감하고(11절), API 서버 부하는 노드와 파드 수에 비례한다 |
-| 워커 | 2GB(그보다 적으면 앱 자리가 없다) | 워크로드에 따라 | kubelet, kube-proxy, 런타임이 먼저 수백 MB를 쓴다 |
+| 역할 | kubeadm의 요구 | 왜 |
+|:-----|:-------------|:---|
+| 컨트롤 플레인 | CPU 2개 이상, 메모리 2GB 이상 | 관리하는 오브젝트 수와 변경량이 늘면 API 서버와 etcd의 부담도 커진다 |
+| 워커 | 메모리 2GB 이상 | kubelet, kube-proxy, 런타임이 먼저 자원을 쓰고 나머지가 파드의 몫이다 |
 
-공식 문서의 최소값은 "2GB 이상, 컨트롤 플레인은 2 CPU 이상"이다. 실제로는 훨씬 아래에서도 돈다. k3s 서버 프로세스는 파드 몇 개를 얹은 채 500MiB 안팎, 에이전트는 200MiB 아래, 3대 HA의 서버들도 각 500MiB 아래에서 돈다. k3s가 컴포넌트를 한 프로세스에 묶고 저장소를 내장한 결과지 kubeadm 클러스터의 수치는 아니다. 사이징의 나머지는 13절에서 본다.
+이 값은 kubeadm이 제시하는 기본 요구이고, 실제 필요한 크기는 워크로드와 관리하는 오브젝트 수, 변경량에 따라 달라진다(13절). 컨트롤 플레인에서는 디스크도 중요하다. etcd는 쓰기를 확정하기 전에 로그를 디스크에 동기화(fsync)하므로, 디스크 동기화가 늦어지면 쓰기 확정이 늦어지고, 지연이 길어지면 리더의 하트비트 처리에도 영향을 줄 수 있다(11절).
 
 ### 3.2 노드 요구사항
 
-| 항목 | 확인 | 왜 |
-|:-----|:-----|:---|
-| 고유 hostname | `hostname` | 노드 객체의 이름이고 kubelet 인증서의 CN(`system:node:<이름>`)이다 |
-| 고유 MAC 주소 | `ip link` | VM을 복제하면 겹치기 쉽고, 일부 CNI와 DHCP가 MAC으로 노드를 구분한다 |
-| 고유 product_uuid | `sudo cat /sys/class/dmi/id/product_uuid` | 복제 VM 판별용. 일부 클라우드 컨트롤러가 노드 식별에 쓴다 |
-| 포트 개방 | 3.3 표 | 컴포넌트 사이의 모든 통신이 TCP 포트다 |
-| 스왑 | `swapon --show` | kubelet 기본값 `failSwapOn: true`라 스왑이 있으면 시작을 거부한다 |
+| 항목 | 어디에 쓰이나 | 왜 |
+|:-----|:-----------|:---|
+| 고유한 노드 이름 | 노드 오브젝트의 이름(따로 정하지 않으면 hostname), kubelet 인증서의 CN(`system:node:<이름>`) | 겹치면 두 kubelet이 한 노드 오브젝트를 다툰다 |
+| 고유한 MAC 주소와 product_uuid | 노드의 식별. kubelet은 product_uuid를 노드의 `systemUUID`로 보고한다 | 쿠버네티스가 이 값으로 노드를 구분하므로, VM을 복제해 값이 겹치면 설치가 실패할 수 있다 |
+| 포트 | 3.3의 표 | 노드 사이의 통신이 정해진 포트로 오간다 |
+| 스왑 | kubelet 설정의 `failSwapOn` | 기본값에서는 스왑이 켜져 있으면 kubelet이 시작하지 않는다 |
 
-스왑은 원문의 "반드시 비활성화"에서 한 발 물러났다. 왜 원래 금지였는지부터 보자. 스케줄러는 메모리 requests로 배치를 정하고 kubelet은 limits를 넘긴 컨테이너를 OOM으로 죽이는데, 스왑이 끼면 "메모리가 모자란다"는 신호가 늦어져 그 계산이 어긋난다. 그래서 kubelet은 스왑을 보면 시작하지 않는 것이 기본값이다. 다만 1.22에 알파로 들어온 NodeSwap이 1.34에서 GA가 되어, cgroup v2 노드에서는 `failSwapOn: false`와 `swapBehavior: LimitedSwap`을 주고 스왑을 쓰는 것이 공식 지원이 됐다. 기본값 `NoSwap`은 kubelet은 뜨되 파드는 스왑을 못 쓰게 한다. k3s는 kubelet 설정에 `failSwapOn: false`를 넣어 두기 때문에 스왑이 있는 호스트에서도 그대로 뜬다. kubeadm 클러스터라면 3.4의 `swapoff`를 하거나 kubelet 설정을 바꿔야 한다.
+스왑이 기본으로 막혀 있는 이유는 메모리를 다루는 장치들의 전제 때문이다. 스케줄러는 메모리 요청량으로 파드를 놓고, kubelet은 노드의 메모리가 부족해지면 파드를 내보내며, 커널은 cgroup의 메모리 한도를 집행해, 한도 안에서 메모리를 회수하지 못하면 프로세스를 종료한다. 스왑이 끼면 메모리 압박이 늦게 드러나고 응답 시간이 예측하기 어려워져, 이 장치들이 기대하는 메모리 동작과 어긋난다. kubelet 설정에서 `failSwapOn: false`를 주면 스왑이 있는 노드에서도 kubelet이 뜬다. 이때 `swapBehavior`의 기본값 `NoSwap`은 파드가 스왑을 쓰지 않게 하고, cgroup v2 노드에서 `LimitedSwap`을 주면 조건을 갖춘 Burstable 등급 파드의 컨테이너가 메모리 요청량에 비례한 한도 안에서 스왑을 쓸 수 있다.
 
 ### 3.3 필수 포트
 
 **컨트롤 플레인**
 
-| 포트 | 용도 | 누가 접속하나 | 왜 열어야 하나 |
+| 포트 | 용도 | 누가 접속하나 | 왜 |
 |:-----|:-----|:------------|:-------------|
-| 6443 | kube-apiserver | 모두 | 모든 컴포넌트와 kubectl이 여기로만 말한다 |
-| 2379-2380 | etcd 클라이언트 / 피어 | kube-apiserver, etcd | 2379는 API 서버가, 2380은 etcd 멤버끼리 Raft를 위해 |
-| 10250 | kubelet API | 자기 자신, 컨트롤 플레인 | `kubectl logs`, `exec`가 API 서버를 거쳐 kubelet으로 간다 |
-| 10257 | kube-controller-manager | 자기 자신 | 헬스체크와 메트릭 |
-| 10259 | kube-scheduler | 자기 자신 | 헬스체크와 메트릭 |
+| 6443 | kube-apiserver | 모두 | 구성 요소와 kubectl이 API 서버에 닿는 포트다 |
+| 2379 | etcd 클라이언트 | kube-apiserver 같은 etcd 클라이언트 | 저장된 상태를 읽고 바꾼다 |
+| 2380 | etcd 피어 | 다른 etcd 멤버 | 멤버끼리 Raft로 복제하고 합의한다 |
+| 10250 | kubelet API | 자기 자신, 컨트롤 플레인 | 로그 조회와 컨테이너 접속이 API 서버를 거쳐 kubelet으로 간다 |
+| 10257 | kube-controller-manager | 자기 자신 | 상태 확인과 메트릭 |
+| 10259 | kube-scheduler | 자기 자신 | 상태 확인과 메트릭 |
 
 **워커**
 
-| 포트 | 용도 | 누가 접속하나 | 왜 열어야 하나 |
+| 포트 | 용도 | 누가 접속하나 | 왜 |
 |:-----|:-----|:------------|:-------------|
-| 10250 | kubelet API | 자기 자신, 컨트롤 플레인 | 로그, exec, 메트릭 |
-| 10256 | kube-proxy 헬스체크 | 자기 자신, 로드밸런서 | 외부 LB가 노드의 건강을 묻는다 |
-| 30000-32767 | NodePort(TCP/UDP) | 모두 | 서비스를 노드 포트로 노출할 때 |
+| 10250 | kubelet API | 자기 자신, 컨트롤 플레인 | 로그, 컨테이너 접속, 메트릭 |
+| 10256 | kube-proxy 상태 확인 | 자기 자신, 로드밸런서 | 외부 로드밸런서가 노드의 상태를 묻는다 |
+| 30000-32767 | NodePort(TCP/UDP) | 모두 | Service를 노드 포트로 열 때 쓰는 기본 범위다 |
 
-여기에 CNI가 쓰는 포트가 더해진다. Flannel과 Cilium의 VXLAN은 UDP 8472, Calico의 BGP는 TCP 179다. 기본 포트는 전부 바꿀 수 있고, API 서버 앞에 443으로 듣는 로드밸런서를 두는 구성도 흔하다.
+표는 구성 요소가 받는 기본 포트와 그 포트에 닿는 상대를 나타낸다. NodePort 범위를 뺀 표의 포트는 모두 TCP다. 상대가 자기 자신뿐인 포트는 다른 노드에서 닿을 필요가 없고, 표가 모든 포트를 바깥에 열라는 뜻도 아니다. kubelet과 런타임은 같은 노드 안의 유닉스 소켓으로 말하므로 포트가 필요 없다. 여기에 네트워크 구현이 쓰는 통신이 더해진다. 예를 들어 VXLAN은 UDP로 파드 패킷을 감싸 보내고, BGP는 TCP 179로 경로 정보를 주고받는다. 캡슐화 방식과 경로를 알리는 방식은 따로 고르는 것이라 둘을 함께 쓰는 구현도 있다. 기본 포트는 바꿀 수 있고, API 서버 앞의 로드밸런서가 다른 포트로 받아 6443으로 넘기는 구성도 있다.
 
-k3s 노드에서 LISTEN 상태의 TCP 포트를 `/proc/net/tcp`로 읽어 보면 표와 맞는다.
+### 3.4 커널 설정
 
-| 노드 | LISTEN 포트 | 뜻 |
-|:-----|:---------------|:---|
-| k3s 서버(단일) | 6443, 10250, 10257, 10259, 10256, 10248, 10249, 10010, 6444 | API 서버, kubelet, controller-manager, scheduler, kube-proxy 헬스체크, kubelet 헬스체크, kube-proxy 메트릭, containerd 스트리밍, k3s 내부 포트 |
-| k3s 에이전트 | 10250, 10256, 10248, 10249, 10010, 6444 | 컨트롤 플레인 포트가 하나도 없다 |
-| k3s HA 서버 | 위에 2379, 2380과 메트릭 포트 두 개 추가 | 내장 etcd |
+다음 설정은 모든 노드에 공통인 조건이 아니라, 그 기능을 쓰는 구성에서 필요한 커널 기능이다.
 
-단일 서버 k3s에 2379가 없는 이유는 02장에서 봤다. etcd 대신 SQLite를 kine으로 감싸 쓰기 때문이고, 3대로 세우면 내장 etcd가 켜져 2379/2380이 나타난다.
-
-### 3.4 사전 설정 스크립트
-
-```bash
-# 모든 노드에서
-# 1. 스왑 끄기 (failSwapOn 기본값용)
-sudo swapoff -a
-sudo sed -i '/ swap / s/^/#/' \
-  /etc/fstab
-
-# 2. 커널 모듈
-cat <<EOF | sudo tee \
-  /etc/modules-load.d/k8s.conf
+```text
+# 커널 모듈
 overlay
 br_netfilter
-EOF
-sudo modprobe overlay
-sudo modprobe br_netfilter
 
-# 3. 커널 파라미터
-cat <<EOF | sudo tee \
-  /etc/sysctl.d/k8s.conf
-net.bridge.bridge-nf-call-iptables  = 1
-net.bridge.bridge-nf-call-ip6tables = 1
-net.ipv4.ip_forward                 = 1
-EOF
-sudo sysctl --system
+# 커널 파라미터
+net.bridge.bridge-nf-call-iptables = 1
+net.ipv4.ip_forward = 1
 ```
 
 | 설정 | 왜 |
 |:-----|:---|
-| `overlay` | containerd가 이미지 레이어를 겹치는 overlayfs 스냅샷터를 쓴다 |
-| `br_netfilter` + `bridge-nf-call-iptables=1` | 같은 노드의 파드끼리 브리지(Flannel의 `cni0`)로 오가는 트래픽도 iptables를 지나야 kube-proxy 규칙과 NetworkPolicy가 먹는다 |
-| `ip_forward=1` | 노드가 파드의 veth와 바깥 NIC 사이에서 패킷을 중계하는 라우터다 |
+| `ip_forward = 1` | 노드가 커널의 IPv4 라우팅 경로로 파드의 가상 인터페이스와 바깥 네트워크 사이에서 패킷을 중계하는 구성에서, 노드가 라우터 역할을 하게 한다 |
+| `br_netfilter`와 `bridge-nf-call-iptables = 1` | 리눅스 브리지로 파드를 잇고 그 트래픽에 iptables 규칙을 적용하는 구성에서, 같은 노드의 파드끼리 브리지로 오가는 트래픽도 iptables를 지나야 kube-proxy의 규칙과 iptables 기반 정책이 적용된다 |
+| `overlay` | 런타임이 overlayfs로 이미지 레이어를 겹쳐 컨테이너의 파일 시스템을 만들 때 쓰는 커널 기능이다. 커널에 내장되어 있으면 모듈로 올릴 필요가 없다 |
 
-많은 배포판 커널이 `ip_forward`를 기본으로 켜 두지만 전제하지 말고 위처럼 명시한다. 어느 쪽이든 없으면 파드 통신이 끊긴다.
+IPv6 경로로 중계하는 클러스터에는 같은 뜻의 IPv6 파라미터가 따로 있다. overlayfs를 쓰는 런타임에 그 커널 기능이 없으면 컨테이너를 만들지 못하고, 나머지가 필요한 구성에서 빠지면 컨테이너는 뜨는데 파드 통신이나 Service가 끊기는 식으로 드러난다.
 
 ---
 
-## 4. Container Runtime 설치
+## 4. 컨테이너 런타임
 
-01장 4절에서 봤듯 1.24부터 dockershim이 빠져 kubelet은 CRI로 런타임과 말하고, 사실상의 표준은 containerd다. Docker Desktop과 k3s가 내장한 containerd도 2.x다. 2.x가 이제 보통이라는 뜻이고, 설정 파일의 키 이름이 1.x와 다르다는 뜻이기도 하다.
+kubelet은 CRI로 런타임에 요청하므로, 노드에는 CRI를 구현한 런타임(containerd, CRI-O 등)이 있어야 한다. kubelet은 런타임이 여는 CRI 소켓으로 파드 샌드박스와 컨테이너의 생성, 이미지 관리를 요청한다. 런타임은 runc나 crun 같은 OCI 런타임으로 격리와 자원 설정을 적용해 컨테이너 프로세스를 띄운다. 이미지를 빌드하는 도구는 노드에 없어도 된다.
 
-### 4.1 containerd 설치 (Ubuntu)
+### 4.1 런타임과 CRI 소켓
 
-```bash
-sudo apt-get update
-sudo apt-get install -y \
-  ca-certificates curl gnupg
-sudo install -m 0755 -d \
-  /etc/apt/keyrings
-U=https://download.docker.com
-K=/etc/apt/keyrings/docker.gpg
-L=/etc/apt/sources.list.d
-curl -fsSL $U/linux/ubuntu/gpg \
-  | sudo gpg --dearmor -o $K
+| 런타임 | CRI 소켓(기본 경로) | 왜 |
+|:------|:-----------------|:---|
+| containerd | `unix:///var/run/containerd/containerd.sock` | kubelet과 kubeadm이 이 소켓으로 런타임에 요청한다 |
+| CRI-O | `unix:///var/run/crio/crio.sock` | 같은 CRI를 다른 구현이 제공한다 |
 
-A=$(dpkg --print-architecture)
-. /etc/os-release
-C=$VERSION_CODENAME
-echo "deb [arch=$A signed-by=$K] \
-  $U/linux/ubuntu $C stable" \
-  | sudo tee $L/docker.list
-sudo apt-get update
-sudo apt-get install -y containerd.io
-```
+kubeadm은 알려진 경로에서 CRI 소켓을 찾아, 하나만 있으면 그것을 쓰고 여럿이면 `--cri-socket`으로 고르게 한다. 런타임 설정에는 파드 샌드박스에 쓸 pause 이미지가 들어 있다. kubeadm이 쓰는 pause 이미지와 런타임 설정의 이미지가 다르면 kubeadm이 경고를 남기는데, 파드는 런타임 설정의 이미지로 샌드박스를 만든다.
 
-Docker 저장소의 `containerd.io` 패키지를 쓰는 이유는 배포판 패키지보다 최신 2.x가 오기 때문이다. Docker 엔진 자체는 설치하지 않는다. kubelet에게 필요한 것은 CRI 소켓 `/run/containerd/containerd.sock` 하나다.
+### 4.2 cgroup 드라이버
 
-### 4.2 cgroup 드라이버와 SystemdCgroup
+cgroup 드라이버는 "누가 cgroup 트리를 관리하는가"의 선택이다.
 
-```bash
-sudo mkdir -p /etc/containerd
-containerd config default \
-  | sudo tee /etc/containerd/config.toml
-sudo sed -i \
-  '/SystemdCgroup/s/false/true/' \
-  /etc/containerd/config.toml
-sudo systemctl restart containerd
-sudo systemctl enable containerd
-```
+| 드라이버 | 누가 관리하나 | 어떤 호스트에 맞나 | 왜 |
+|:--------|:------------|:----------------|:---|
+| systemd | systemd가 슬라이스와 스코프로 cgroup을 만든다 | systemd로 부팅한 호스트 | 호스트의 cgroup 관리자인 systemd를 거쳐 만들면 관리자가 하나로 남는다 |
+| cgroupfs | kubelet과 런타임이 cgroup 파일 시스템에 직접 쓴다 | init이 systemd가 아닌 호스트 | 다른 관리자가 그 cgroup 계층을 관리하지 않는 환경이라면 직접 다뤄도 부딪히지 않는다 |
+
+systemd로 부팅한 호스트에서는 systemd가 이미 cgroup 트리를 관리한다. 여기서 kubelet이나 런타임이 cgroupfs로 트리를 따로 만지면 관리자가 둘이 되어 자원 계산이 어긋나고, 자원이 부족할 때 노드가 불안정해질 수 있다. 그래서 systemd 호스트에서는 kubelet과 런타임 모두 systemd 드라이버를 쓴다. kubeadm은 kubelet 설정의 `cgroupDriver`를 `systemd`로 두고, containerd에서는 runc 옵션의 `SystemdCgroup`이 같은 선택이다.
 
 ```toml
-# containerd 2.x: version = 3
-# plugins.'io.containerd.cri.v1.images'
-#   .pinned_images 아래
-sandbox = 'registry.k8s.io/pause:3.10.1'
-# plugins.'io.containerd.cri.v1.runtime'
-#   .containerd.runtimes.runc.options
+# containerd 설정, runc 런타임 옵션
 SystemdCgroup = true
 ```
 
-| 항목 | containerd 1.x | containerd 2.x | 왜 |
-|:-----|:--------------|:--------------|:---|
-| 설정 버전 | `version = 2` | `version = 3` | 플러그인 이름 체계가 바뀌었다 |
-| CRI 플러그인 키 | `plugins."io.containerd.grpc.v1.cri"` | `plugins.'io.containerd.cri.v1.runtime'`와 `...cri.v1.images` | 런타임 설정과 이미지 설정이 갈라졌다 |
-| 샌드박스 이미지 | `sandbox_image = "registry.k8s.io/pause:3.9"` | `pinned_images` 아래 `sandbox = '...pause:3.10.1'` | kubeadm 1.34가 쓰는 pause와 맞추면 경고가 사라진다 |
-| cgroup 드라이버 | runc options의 `SystemdCgroup` | 같은 키, 위치만 다름 | 아래 설명 |
-
-cgroup 드라이버는 "누가 cgroup 트리를 관리하나"의 문제다. systemd로 부팅한 호스트는 systemd가 cgroup을 관리하므로 kubelet과 런타임도 systemd 드라이버를 써야 자원 계산이 한 곳에서 이뤄진다. 공식 문서는 systemd 호스트에서 둘을 cgroupfs로 두면 부하 상황에서 노드가 불안정해진다고 적는다. 그런데 containerd의 기본 설정은 아직 `SystemdCgroup = false`다. containerd 2.x에 `containerd config default`를 시키면 `version = 3`, `sandbox = 'registry.k8s.io/pause:3.10.1'`, 그리고 `SystemdCgroup = false`가 나온다. 위 `sed`가 그 줄을 바꾼다. 빌드에 따라 그 줄을 아예 찍지 않는 경우도 있으므로, 없으면 직접 넣는다.
-
-kubelet 쪽은 사정이 바뀌었다. kubeadm은 1.22부터 kubelet 기본값을 `cgroupDriver: systemd`로 두었고, 1.31부터는(1.34에서 GA) kubelet이 CRI의 RuntimeConfig 호출로 런타임에게 드라이버를 물어보고 그것을 따른다. 그래서 containerd 2.x와 1.34 이상의 조합에서는 "둘이 어긋나서 kubelet이 죽는" 옛 사고가 구조적으로 사라졌다. systemd가 없는 환경(컨테이너 안에서 도는 k3s 노드 같은)에서는 둘 다 cgroupfs가 된다. containerd의 `config.toml`에 `SystemdCgroup = false`, kubelet 설정에 `cgroupDriver: cgroupfs`, `crictl info`에도 `"SystemdCgroup": false`. 어느 쪽이든 짝이 맞는 것이 요점이다.
+런타임이 CRI로 자기 cgroup 드라이버를 알려 주면 kubelet은 그것을 따른다. 이때 둘은 저절로 맞지만, systemd 호스트에서 런타임이 cgroupfs로 설정되어 있으면 kubelet도 cgroupfs를 따라가 관리자가 둘인 문제가 그대로 남는다. 그래서 실제 선택은 런타임 설정(`SystemdCgroup`)에서 한다. 자동 감지 대신 kubelet 자신의 설정값(`cgroupDriver`)을 쓰는 구성에서는 그 값이 런타임 설정과 같아야 한다.
 
 {{< callout type="warning" >}}
-containerd 1.x처럼 RuntimeConfig를 지원하지 않는 런타임에서는 kubelet이 자기 설정값(kubeadm 기본 systemd)을 쓰므로, 런타임이 `SystemdCgroup = false`면 여전히 어긋난다. 증상은 kubelet 시작 실패나 파드가 뜨자마자 죽는 반복이다. systemd 호스트에서는 `SystemdCgroup = true`로 바꾸고 `systemctl restart containerd`를 한 뒤에 kubeadm을 돌린다. 이미 도는 노드의 드라이버를 바꾸는 것은 노드를 비우고(10장) 다시 조인하는 일이다.
+kubelet과 런타임의 cgroup 드라이버가 어긋나면 kubelet이 시작하지 못하거나 파드 샌드박스를 만들지 못하는 식으로 드러난다. 이미 파드가 돌던 노드에서 드라이버를 바꾸면, 이전 방식으로 만든 파드 샌드박스와 cgroup 계층이 새 설정과 충돌할 수 있다. 그래서 기존 노드의 드라이버 변경은 설정값 하나를 고치는 일이 아니라, 실행 중인 파드와 기존 cgroup 계층을 함께 정리하는 전환 작업이 된다.
 {{< /callout >}}
 
 ---
@@ -322,84 +248,48 @@ containerd 1.x처럼 RuntimeConfig를 지원하지 않는 런타임에서는 kub
 
 | 패키지 | 무엇 | 어디에 | 왜 |
 |:------|:-----|:------|:---|
-| kubeadm | 부트스트랩 CLI | 모든 노드 | init, join, upgrade가 그 노드 위에서 실행된다 |
-| kubelet | 노드 에이전트(systemd 서비스) | 모든 노드 | 파드로 돌 수 없다(02장). init 전에는 설정이 없어 몇 초마다 재시작하며 kubeadm을 기다린다 |
-| kubectl | 클라이언트 | 컨트롤 플레인 또는 작업 PC | 워커에는 필요 없다. 서버와 마이너 버전 ±1 안에서만 지원 |
+| kubeadm | 부트스트랩 도구 | 모든 노드 | init, join, upgrade가 그 노드 위에서 실행된다 |
+| kubelet | 노드 에이전트(시스템 서비스) | 모든 노드 | 정적 파드를 포함한 파드를 kubelet이 띄우므로, 파드보다 먼저 돌아야 한다 |
+| kubectl | API 클라이언트 | API 서버에 닿는 곳 | 워커 노드에는 없어도 된다 |
 
-02장에서 "kubelet은 노드마다 패키지로 먼저 설치해야 한다"고 미뤄 둔 이유가 여기 있다. kubeadm은 kubelet을 설치하지 않고, 설치된 kubelet에게 설정을 써 주고 재시작시킬 뿐이다.
+kubeadm은 kubelet을 설치하지 않는다. 설치된 kubelet에 설정 파일을 써 주고 재시작할 뿐이다. 그래서 kubelet과 런타임은 kubeadm을 실행하기 전에 노드에 있어야 한다.
 
-### 5.1 Ubuntu/Debian
+### 5.1 패키지 저장소와 버전 고정
 
-```bash
-sudo apt-get update
-sudo apt-get install -y \
-  apt-transport-https ca-certificates \
-  curl gpg
+쿠버네티스의 공식 패키지 저장소는 마이너 버전마다 따로 있다. 저장소 주소에 마이너 버전이 들어가므로, 다른 마이너로 올라가려면 저장소 주소부터 새 마이너로 바꾼다.
 
-V=v1.34   # 설치할 마이너 버전
-R=https://pkgs.k8s.io/core:/stable:/$V
-K=/etc/apt/keyrings/k8s.gpg
-L=/etc/apt/sources.list.d
-sudo mkdir -p /etc/apt/keyrings
-curl -fsSL $R/deb/Release.key \
-  | sudo gpg --dearmor -o $K
-echo "deb [signed-by=$K] $R/deb/ /" \
-  | sudo tee $L/kubernetes.list
-
-sudo apt-get update
-sudo apt-get install -y \
-  kubelet kubeadm kubectl
-sudo apt-mark hold \
-  kubelet kubeadm kubectl
-sudo systemctl enable --now kubelet
+```text
+pkgs.k8s.io/core:/stable:/v<마이너>/
+  deb/   deb 패키지 저장소
+  rpm/   rpm 패키지 저장소
 ```
 
-저장소 주소에 마이너 버전이 들어가는 이유는 pkgs.k8s.io가 마이너마다 별도 저장소이기 때문이다. 다른 마이너로 올라가려면 이 주소부터 바꿔야 하고, 그래서 `apt-mark hold`로 세 패키지를 자동 업그레이드에서 뺀다. 쿠버네티스 업그레이드는 순서가 있는 일이지 `apt upgrade`가 할 일이 아니다(10장). 이 글의 예시는 v1.34이고 공식 문서의 현재 버전은 v1.37이다. 주소의 버전은 "설치하려는 마이너"로 고른다.
+저장소를 마이너마다 나눠도 같은 마이너 안의 패치는 갱신될 수 있다. 쿠버네티스 업그레이드는 컨트롤 플레인부터 정해진 순서로 해야 하는데(5.3), 패키지 관리자의 일괄 업그레이드는 그 순서를 모른다. 세 패키지의 버전을 고정하는 것은 구성 요소가 그 순서와 무관하게 바뀌는 것을 막기 위해서다.
 
-`systemctl enable --now kubelet` 직후 kubelet은 몇 초마다 죽고 다시 뜬다. 정상이다. `/var/lib/kubelet/config.yaml`이 아직 없어서 kubeadm이 써 줄 때까지 기다리는 것이고, 6절의 `kubelet-start` 단계가 그 파일을 만든다.
+### 5.2 init 전의 kubelet
 
-### 5.2 CentOS/RHEL
-
-```bash
-# SELinux permissive
-sudo setenforce 0
-sudo sed -i \
-  's/=enforcing$/=permissive/' \
-  /etc/selinux/config
-
-V=v1.34
-R=https://pkgs.k8s.io/core:/stable:/$V
-sudo tee /etc/yum.repos.d/k8s.repo <<EOF
-[kubernetes]
-name=Kubernetes
-baseurl=$R/rpm/
-enabled=1
-gpgcheck=1
-gpgkey=$R/rpm/repodata/repomd.xml.key
-exclude=kubelet kubeadm kubectl
-EOF
-sudo yum install -y \
-  kubelet kubeadm kubectl \
-  --disableexcludes=kubernetes
-sudo systemctl enable --now kubelet
-```
-
-`exclude=`가 apt의 hold와 같은 역할이다. 공식 문서는 `cri-tools`와 `kubernetes-cni`까지 같은 줄에 넣는다. SELinux를 permissive로 두는 이유는 컨테이너가 호스트 파일 시스템에 닿을 때(볼륨, CNI 설정) 정책이 막는 경우가 있어서인데, 정책을 제대로 쓰는 환경이면 enforcing으로 되돌린다.
+init이나 join 전에 kubelet을 서비스로 켜 두면, kubelet은 읽을 설정 파일(`/var/lib/kubelet/config.yaml`)이 없어 기동에 실패한다. 서비스 관리자의 재시작 정책이 있으면 실패와 재시작이 되풀이되고, init이나 join의 `kubelet-start` 단계가 이 파일을 써 주면 kubelet이 설정을 읽고 기동한다. 이 반복은 설정 파일이 없어서 생기는 것이므로, 파일이 생긴 뒤에도 되풀이된다면 다른 원인이 있다.
 
 ### 5.3 버전 스큐
 
-kubectl은 서버와 마이너 버전 하나까지만 차이를 지원한다. 예를 들어 kubectl이 1.36이고 서버가 1.34이면 명령마다 경고가 붙는다.
+구성 요소 사이에 허용되는 마이너 버전 차이는 정해져 있다.
 
-```text
-Client Version: v1.36.1
-Server Version: v1.34.1+k3s1
-Warning: version difference between
-client (1.36) and server (1.34)
-exceeds the supported minor version
-skew of +/-1
-```
+| 구성 요소 | API 서버와의 허용 차이 | 왜 |
+|:---------|:-------------------|:---|
+| kubectl | 위아래로 마이너 하나 | 클라이언트가 양쪽 API를 다룰 수 있는 범위다 |
+| kube-controller-manager, kube-scheduler | API 서버보다 높으면 안 되고, 마이너 하나까지 낮아도 된다 | API 서버를 먼저 올리고 이들을 뒤따라 올린다 |
+| kubelet, kube-proxy | API 서버보다 높으면 안 되고, 마이너 셋까지 낮아도 된다. 같은 노드의 둘끼리는 위아래로 셋까지 | 노드는 컨트롤 플레인보다 늦게 올라가므로 한동안 뒤처진다 |
+| API 서버끼리(HA) | 마이너 하나 차이까지 | 한 대씩 올리는 동안 두 버전이 섞인다 |
 
-동작은 하지만 보증 밖이다. kubelet은 API 서버보다 세 마이너까지 낮아도 되고, 절대 높으면 안 된다. 규칙 전체는 [10](../10-cluster-maintenance)장 4절에서 본다.
+kubelet, kube-proxy, 컨트롤러 매니저, 스케줄러는 자신이 통신하는 API 서버보다 높은 마이너를 쓸 수 없으므로, 이들의 업그레이드는 API 서버가 먼저 올라가고 나머지가 뒤따르는 순서가 된다. API 서버가 여러 버전으로 섞여 있으면 다른 구성 요소는 통신하는 모든 API 서버에 대해 동시에 규칙을 지켜야 한다. 위로는 가장 낮은 API 서버가, 아래로는 가장 높은 API 서버가 범위를 제한하므로 허용 범위는 각 API 서버가 허용하는 범위의 교집합으로 좁아진다. API 서버가 마이너 `N`과 `N-1`로 섞여 있으면 이렇게 된다.
+
+| 구성 요소 | 허용 마이너 | 왜 |
+|:---------|:----------|:---|
+| kubectl | `N-1`, `N` | 두 API 서버와 각각 마이너 하나 이내여야 한다 |
+| kube-controller-manager, kube-scheduler | `N-1` | `N-1` 서버보다 높을 수 없고, `N` 서버보다 하나까지만 낮을 수 있다 |
+| kubelet, kube-proxy | `N-3`부터 `N-1` | `N-1` 서버보다 높을 수 없고, `N` 서버보다 셋까지 낮을 수 있다 |
+
+범위를 벗어나면 API와 기능의 호환성이 보장되지 않는다. kubeadm 자신에게도 규칙이 있다. kubeadm이 목표로 삼는 쿠버네티스 버전은 kubeadm과 같은 마이너이거나 하나 낮은 마이너이고, kubelet은 kubeadm보다 마이너 셋까지 낮을 수 있다.
 
 ---
 
@@ -408,56 +298,51 @@ skew of +/-1
 ### 6.1 단일 Control Plane
 
 ```bash
-# 단일 컨트롤 플레인
 sudo kubeadm init \
   --pod-network-cidr=10.244.0.0/16
-
-# NIC이 여럿이면 광고 주소를 지정
-sudo kubeadm init \
-  --pod-network-cidr=10.244.0.0/16 \
-  --apiserver-advertise-address \
-    10.0.0.10
 ```
+
+API 서버가 광고할 주소는 `--apiserver-advertise-address`로 정한다. 정하지 않으면 기본 경로가 향하는 인터페이스의 주소를 쓰므로, 그 주소가 다른 노드가 닿아야 할 주소와 다를 때 이 값을 준다.
 
 ### 6.2 주요 옵션
 
-`kubeadm config print init-defaults`가 찍어 준 기본값과 함께 본다.
-
 | 옵션 | 기본값 | 왜 |
-|:-----|:-----------|:---|
-| `--pod-network-cidr` | 없음(Flannel은 10.244.0.0/16을 기대) | 컨트롤러 매니저가 노드마다 /24를 잘라 주는 원본 대역. 7절에서 실물을 본다 |
-| `--service-cidr` | 10.96.0.0/12 | Service 가상 IP 대역. 첫 IP 10.96.0.1이 `kubernetes` Service다 |
-| `--apiserver-advertise-address` | 기본 라우트 NIC의 IP | 인증서 SAN과 etcd 광고 주소에 박힌다. NIC이 둘이면 반드시 지정 |
-| `--control-plane-endpoint` | 없음 | HA용 LB 주소. 나중에 붙일 수 없다(12절) |
-| `--upload-certs` | 꺼짐 | 다른 컨트롤 플레인이 CA 키를 받도록 Secret으로 올린다 |
-| `--kubernetes-version` | stable-1.34를 온라인 조회 | 오프라인이면 필수. 이미지 태그를 정한다 |
-| `--cri-socket` | `unix:///var/run/containerd/containerd.sock` | 런타임 소켓이 하나면 자동 감지 |
-| `--service-dns-domain` | cluster.local | Service DNS 접미사 |
-| `--image-repository` | registry.k8s.io | 사설 미러를 쓸 때 |
-| 토큰 TTL | 24h | 조인 토큰은 노드 등록용 임시 자격이다 |
+|:-----|:------|:---|
+| `--pod-network-cidr` | 없음 | 주면 컨트롤러 매니저가 이 대역을 노드마다 잘라 `podCIDR`로 주고, kube-proxy도 구성에 따라 이 대역으로 파드에서 출발한 트래픽을 가린다. 노드별 `podCIDR`을 쓰는 구성에서는 네트워크 구현의 주소 관리와 경로가 이 할당과 맞아야 한다(7절) |
+| `--service-cidr` | `10.96.0.0/12` | Service 가상 IP 대역. 첫 주소 `10.96.0.1`이 `kubernetes` Service의 주소가 된다 |
+| `--apiserver-advertise-address` | 기본 경로의 인터페이스 주소 | 인증서 SAN에 들어가고, 로컬 etcd를 쓰는 구성에서는 etcd의 광고 주소에도 쓰인다 |
+| `--control-plane-endpoint` | 없음 | 여러 API 서버가 함께 쓰는 접속 주소. 인증서와 kubeconfig에 들어가므로 처음에 정한다(12절) |
+| `--upload-certs` | 꺼짐 | 다른 컨트롤 플레인이 받아 가도록 공유 인증서와 키를 암호화해 클러스터에 잠시 올린다 |
+| `--kubernetes-version` | `stable-1`(온라인 조회) | 이미지 태그를 정한다(2.3) |
+| `--cri-socket` | 알려진 경로에서 찾는다 | 런타임 소켓이 여럿이면 고른다 |
+| `--service-dns-domain` | `cluster.local` | Service DNS 이름의 클러스터 도메인 |
+| `--image-repository` | `registry.k8s.io` | 이미지를 다른 레지스트리에서 받을 때 바꾼다 |
+| `--token-ttl` | 24시간 | 부트스트랩 토큰은 노드 등록용 임시 자격이다(8절) |
+
+광고 주소와 CRI 소켓처럼 노드를 살펴 정하는 값이 있고, Service 대역처럼 고정된 기본값이 있다. 노드 주소, 파드 대역, Service 대역은 서로 겹치면 안 된다. 노드 주소는 머신 사이의 통신에, 파드 주소는 워크로드를 가리키는 데, Service 주소는 파드가 바뀌어도 그대로인 가상 주소에 쓰이는데, 대역이 겹치면 패킷을 어느 쪽으로 보내야 할지 모호해진다.
 
 ### 6.3 init 내부 수행 단계
 
-`kubeadm init --help`가 보여 주는 실행 순서다.
+`kubeadm init`은 다음 단계를 차례로 실행한다.
 
 ```text
 preflight          사전 검사
 certs              PKI 인증서 생성
-kubeconfig         *.conf 5개
-etcd               etcd 정적 파드
-control-plane      정적 파드 3개
+kubeconfig         kubeconfig 파일 생성
+etcd               로컬 etcd 정적 파드
+control-plane      정적 파드 셋
 kubelet-start      kubelet 설정과 시작
 wait-control-plane 컨트롤 플레인 대기
-upload-config      설정 ConfigMap 저장
-upload-certs       인증서 Secret (HA)
-mark-control-plane 라벨·taint
-bootstrap-token    조인 토큰
-kubelet-finalize   kubelet 인증서 정리
-addon              CoreDNS, kube-proxy
+upload-config      설정을 ConfigMap에
+upload-certs       인증서 Secret(선택)
+mark-control-plane 라벨과 taint
+bootstrap-token    부트스트랩 토큰
+kubelet-finalize   kubelet 설정 마무리
+addon              DNS, kube-proxy
 show-join-command  join 명령 출력
 ```
 
-순서가 첫째 원리다. 인증서가 먼저고, 그것으로 kubeconfig를 만들고, 매니페스트를 쓴 다음에야 kubelet을 시작한다. 5절에서 재시작을 반복하던 kubelet은 이 `kubelet-start`에서 설정 파일을 받아 제대로 뜨고, `/etc/kubernetes/manifests`에 있는 정적 파드 매니페스트 네 개를 읽어 컨트롤 플레인을 띄운다. `certs`, `kubeconfig`, `control-plane`, `etcd` 단계를 따로 돌리면(`kubeadm init phase <단계>`) 다음 결과물이 남는다.
+순서가 첫째 원리다. 인증서가 먼저 있고, 그 인증서로 kubeconfig를 만들고, 정적 파드 매니페스트를 쓴 다음에야 kubelet을 시작한다. 5.2에서 설정 파일을 기다리던 kubelet은 `kubelet-start`에서 그 파일을 받아 기동하고, 매니페스트 디렉터리의 정적 파드 매니페스트를 읽어 컨트롤 플레인을 띄운다(etcd를 노드에 함께 두는 기본 토폴로지에서는 넷, etcd를 밖에 두면 셋). `upload-config`는 클러스터 공통 설정과 kubelet 공통 설정을 각각 `kube-system`의 ConfigMap에 저장해, join과 upgrade가 이를 읽어 그 노드의 구성을 만들게 하고, `kubelet-finalize`는 kubelet이 이후 자기 인증서를 스스로 갱신하는 경로로 넘어가게 마무리한다. 각 단계는 `kubeadm init phase <단계>`로 따로 실행할 수도 있다. 결과물은 다음 자리에 남는다.
 
 ```text
 /etc/kubernetes/manifests/
@@ -465,7 +350,7 @@ show-join-command  join 명령 출력
   kube-apiserver.yaml
   kube-controller-manager.yaml
   kube-scheduler.yaml
-  (전부 kind: Pod)
+  (모두 kind: Pod)
 
 /etc/kubernetes/
   admin.conf  super-admin.conf
@@ -473,102 +358,98 @@ show-join-command  join 명령 출력
   scheduler.conf
 ```
 
-정적 파드는 API 서버 없이 kubelet이 디렉터리를 보고 직접 띄우는 파드다([05](../05-scheduling)장 9절). API 서버 자신을 파드로 띄우려면 API 서버 없이도 뜨는 파드가 필요하고, 그것이 정적 파드인 것이다. 매니페스트 안의 플래그를 읽어 보면 API 서버는 `--etcd-servers=https://127.0.0.1:2379`로 같은 노드의 etcd를 보고, `--service-cluster-ip-range=10.96.0.0/12`, `--authorization-mode=Node,RBAC`, `--secure-port=6443`이 적혀 있다. 스케줄러에는 `--leader-elect=true`가 있다. 10절의 리더 선출이 기본으로 켜져 있다는 뜻이다.
+**정적 파드**는 API 서버 없이 kubelet이 디렉터리의 매니페스트를 보고 직접 띄우는 파드다. 첫 API 서버를 띄우는 때에는 파드를 받아 줄 API 서버가 없다. 그래서 kubeadm은 API 서버 없이도 뜨는 정적 파드로 컨트롤 플레인을 띄우고, kubelet은 API 서버가 뜬 뒤 그 파드를 보여 주는 거울(mirror) 파드를 API에 만든다. 컨트롤 플레인 정적 파드는 호스트 네트워크를 쓰므로 CNI가 준비되기 전에도 통신한다. API 서버 매니페스트에는 같은 노드의 etcd를 가리키는 `--etcd-servers=https://127.0.0.1:2379`(etcd를 노드에 함께 두는 경우), Service 대역인 `--service-cluster-ip-range`, 노드 인가와 RBAC를 켜는 `--authorization-mode=Node,RBAC`, 포트 `--secure-port=6443`이 들어 있다. 컨트롤러 매니저와 스케줄러 매니페스트에는 `--leader-elect=true`가 있어 리더 선출(10.3)이 기본으로 켜진다.
 
-인증서는 CA 셋과 잎 인증서들로 나뉜다.
+인증서는 CA 셋과 그 CA가 서명한 인증서들로 나뉜다.
 
 ```text
-pki/
-  ca.crt, ca.key         클러스터 CA
-  apiserver.crt          API 서버 서빙
-  apiserver-kubelet-client  kubelet 호출
-  front-proxy-ca, -client  집계 계층
-  etcd/ca, server, peer
+/etc/kubernetes/pki/
+  ca             클러스터 CA
+  apiserver      API 서버 서빙
+  apiserver-kubelet-client
+                 API 서버가 kubelet에
+  front-proxy-ca, front-proxy-client
+                 API 집계 계층
+  etcd/ca        etcd CA
+  etcd/server, etcd/peer
   etcd/healthcheck-client
   apiserver-etcd-client
-  sa.key, sa.pub         SA 토큰 서명 키
+                 API 서버가 etcd에
+  sa.key, sa.pub
+                 SA 토큰 서명 키 쌍
 ```
 
-| 인증서 | 만료 | 왜 |
-|:------|:----------|:---|
-| CA 셋(ca, etcd-ca, front-proxy-ca) | 10년 | 갈아 끼우려면 모든 노드의 신뢰를 바꿔야 하므로 길게 |
-| 잎 인증서 전부와 *.conf 안의 클라이언트 인증서 | 1년 | 유출 피해를 제한하고, `kubeadm upgrade`가 매년 자동 갱신한다(14절) |
+| 인증서 | 기본 수명 | 왜 |
+|:------|:---------|:---|
+| CA 셋(ca, etcd/ca, front-proxy-ca) | 10년 | 바꾸려면 그 CA를 신뢰하는 구성 요소의 신뢰 정보와 그 CA가 서명한 인증서를 함께 바꿔야 하므로 길게 둔다 |
+| CA가 서명한 인증서와 kubeconfig 안의 클라이언트 인증서 | 1년(설정으로 바꿀 수 있다) | 유출되었을 때의 피해 기간을 줄인다. 컨트롤 플레인 업그레이드는 그 노드에서 kubeadm이 관리하는, CA가 아닌 인증서를 기본으로 갱신한다. `kubelet.conf`의 클라이언트 인증서는 kubelet이 스스로 갱신한다(14.3) |
 
-`apiserver.crt`의 SAN에는 `kubernetes`, `kubernetes.default`, `kubernetes.default.svc`, `kubernetes.default.svc.cluster.local`, 노드 이름, 그리고 IP 10.96.0.1과 광고 주소가 들어 있다. 10.96.0.1이 있는 이유는 파드 안에서 API 서버를 부를 때 `kubernetes` Service의 ClusterIP로 가기 때문이다. 이름이 하나라도 빠지면 그 경로의 TLS가 깨진다.
+`apiserver` 인증서의 SAN에는 `kubernetes`, `kubernetes.default`, `kubernetes.default.svc`, `kubernetes.default.svc.cluster.local`, 노드 이름, `kubernetes` Service의 IP(`10.96.0.1`), 광고 주소가 들어가고, `--control-plane-endpoint`를 주면 그 이름도 들어간다. 클라이언트는 자기가 접속에 쓴 이름이나 주소가 SAN에 있는지 확인한다. 파드 안에서 API 서버를 부르면 `kubernetes` Service의 이름과 주소로 가므로 그것이 SAN에 있어야 하고, 접속에 쓴 이름이 SAN에 없으면 그 경로의 TLS 검증이 실패한다. `sa.key`와 `sa.pub`은 인증서가 아니라 서비스 계정 토큰에 서명하고 검증하는 키 쌍이다.
+
+이 장에 나오는 신뢰 자료를 역할로 나누면 다음과 같다. 8절과 12절이 이 표를 되짚는다.
+
+| 신뢰 자료 | 역할 | 왜 |
+|:---------|:-----|:---|
+| CA 인증서 | 상대 인증서의 서명을 검증한다 | 누가 발급한 인증서를 믿을지 정한다 |
+| CA 개인키 | 새 인증서에 서명한다 | 이것을 가진 쪽이 믿을 만한 신원을 발급한다 |
+| CA 공개키 해시 | 처음 접속한 상대가 기대한 CA를 쓰는지 확인한다 | 첫 접속의 신뢰 기준이 된다(8절) |
+| 부트스트랩 토큰 | 발견 정보의 서명 확인과 임시 인증 | 장기 인증서를 받기 전의 자격이다(8절) |
+| kubelet 클라이언트 인증서 | 노드의 신원을 증명한다 | 등록 뒤의 API 요청을 인증한다 |
+| 인증서 키 | 클러스터에 잠시 올린 공유 인증서와 키를 푼다 | 추가 컨트롤 플레인에 신뢰 자료를 넘긴다(12절) |
+| RBAC 바인딩 | 인증된 주체에 권한을 준다 | 신원과 허용 작업을 나눈다 |
 
 ### 6.4 kubectl 설정
 
-```bash
-# 일반 사용자
-mkdir -p $HOME/.kube
-sudo cp -i /etc/kubernetes/admin.conf \
-  $HOME/.kube/config
-sudo chown $(id -u):$(id -g) \
-  $HOME/.kube/config
+kubeconfig는 접속할 클러스터(API 서버 주소와 그 서버를 검증할 CA), 사용자 자격(클라이언트 인증서나 토큰), 둘을 묶는 컨텍스트를 담는 파일이다. kubectl은 기본으로 사용자 홈의 `.kube/config`를 읽고, 다른 파일을 지정할 수도 있다. `admin.conf`는 kubeadm이 만드는 관리자용 kubeconfig로, kubectl이 이 파일이나 그 복사본을 쓰면 관리자 자격으로 접속한다. 이 파일에 담긴 클라이언트 인증서의 주체는 `O=kubeadm:cluster-admins, CN=kubernetes-admin`이다. 사용자 `kubernetes-admin`이 그룹 `kubeadm:cluster-admins`에 속하고, 그 그룹은 ClusterRoleBinding으로 관리자 권한을 받는다. 강력한 관리자 자격이지만, 권한이 RBAC 바인딩에서 오므로 바인딩을 지우면 회수할 수 있다.
 
-# root는 파일을 그대로 가리킨다
-KUBECONFIG=/etc/kubernetes/admin.conf
-export KUBECONFIG
-```
-
-`admin.conf` 안의 클라이언트 인증서 주체는 `O=kubeadm:cluster-admins, CN=kubernetes-admin`이고, 옆에 `super-admin.conf`가 하나 더 있다. 1.29부터의 구조다. 일상용 admin은 ClusterRoleBinding으로 권한을 받는 보통 그룹이어서 필요하면 회수할 수 있고, `system:masters` 그룹인 super-admin은 RBAC로도 막을 수 없는 비상 열쇠라 따로 둔다. k3s의 `k3s.yaml`은 아직 `O=system:masters, CN=system:admin`이다. 인증서로 사람을 인증하는 이 방식은 [08](../08-security)장 2절에서 본다.
+옆의 `super-admin.conf`는 주체가 `O=system:masters, CN=kubernetes-super-admin`인 인증서를 담는다. `system:masters`는 RBAC 검사를 거치지 않는 그룹이라, 바인딩이 망가졌을 때도 쓸 수 있는 비상용 자격이다. 일상용과 비상용을 나눠 두는 이유가 이것이다.
 
 {{< callout type="warning" >}}
-`kubeadm init` 출력 끝의 **join 명령과 토큰은 안전한 곳에 보관**한다. 토큰 기본 수명은 24시간이고, 지나면 `kubeadm token create --print-join-command`로 새로 받는다. CA 해시는 바뀌지 않으므로 그대로 쓴다(8절).
+`kubeadm init` 출력 끝의 join 명령에는 부트스트랩 토큰이 들어 있다. 기본 조인 토큰이 유출되면, 토큰이 살아 있는 동안 그것을 얻은 쪽이 kubeadm이 연결해 둔 부트스트랩 권한과 자동 승인 규칙으로 노드 인증서를 받을 수 있다. 토큰의 기본 수명은 24시간이고, 만료된 토큰으로는 조인할 수 없어 새로 조인하려면 새 토큰이 필요하다. CA 공개키가 그대로면 CA 해시도 그대로다(8절).
 {{< /callout >}}
 
 ---
 
 ## 7. CNI 플러그인
 
-CNI를 깔기 전까지 노드는 **NotReady**고 CoreDNS는 Pending이다. kubelet은 런타임에 "네트워크 준비됐나"를 묻는데, `/etc/cni/net.d`에 설정이 없으면 NetworkReady가 false여서 노드 상태를 Ready로 올리지 않기 때문이다. CoreDNS는 파드 네트워크가 있어야 IP를 받을 수 있으니 그때까지 스케줄이 미뤄진다. 02장에서 CNI가 "파드가 생길 때 이 설정의 플러그인을 불러 네트워크를 붙여라"는 규격이라고 했다. 규격만 있고 구현이 없는 상태가 NotReady다.
+CNI를 설치하기 전에는 노드가 **NotReady**이고, 클러스터 DNS 파드는 Pending으로 남는다. kubelet은 런타임에 네트워크가 준비됐는지를 묻는데, 노드에 CNI 설정이 없으면 런타임이 네트워크가 준비되지 않았다고 답하고, kubelet은 노드를 Ready로 보고하지 않는다. Ready 조건이 False인 노드에는 `node.kubernetes.io/not-ready:NoSchedule` taint가 붙고, 클러스터 DNS 파드는 이 taint를 견디지 못하므로 배치할 수 있는 노드가 생길 때까지 Pending이다. CNI는 런타임이 플러그인에 파드의 네트워크 연결을 만들고 지우도록 요청하는 규격이다. 노드가 NotReady가 되는 원인은 여럿이지만, init을 마치고 파드 네트워크를 구성하기 전의 노드가 NotReady인 것은 런타임이 쓸 네트워크 설정과 그 규격의 구현이 준비되지 않았기 때문이다.
 
-### 7.1 주요 CNI 비교
+### 7.1 CNI 구현의 차이
 
-| CNI | 방식 | 기본 파드 CIDR | NetworkPolicy | 왜 고르나 |
-|:----|:-----|:-------------|:--------------|:---------|
-| **Calico** | BGP 또는 VXLAN/IPIP, 정책 엔진 | 192.168.0.0/16 | 지원 | 정책, 규모, 성숙도 |
-| **Flannel** | VXLAN 오버레이, 노드마다 /24 | 10.244.0.0/16 | 미지원 | 가장 단순하다. k3s의 기본값 |
-| **Cilium** | eBPF, kube-proxy 대체 가능, L7 정책 | 10.0.0.0/8 | 지원 | 관측성과 성능, 서비스 메시까지 |
-| **Weave Net** | (단종) | 10.32.0.0/12 | 지원 | 2024년 6월 저장소가 보관 상태가 됐다. 새 클러스터에는 쓰지 않는다 |
+CNI 구현은 몇 가지 축에서 갈린다.
 
-원문 표에 있던 Weave는 개발사 Weaveworks가 문을 닫으며 저장소가 읽기 전용이 됐다. 셋 중 무엇을 고르든 6.2의 `--pod-network-cidr`과 CNI의 대역이 같아야 한다. 따로 놀면 파드는 뜨는데 노드 사이 통신이 안 되는 식으로 조용히 깨진다.
+| 축 | 선택지 | 무엇이 달라지나 | 왜 |
+|:---|:------|:-------------|:---|
+| 노드 사이 전달 | 오버레이(VXLAN 등), 직접 라우팅 | 파드 패킷을 노드 패킷에 감싸 보내는지, 노드 네트워크에 파드 대역의 경로를 두는지 | 노드 네트워크가 파드 대역을 알아야 하는지가 갈린다. 경로는 BGP 같은 프로토콜로 알리거나 정적으로 넣는다 |
+| 패킷 처리 | 커널의 iptables 같은 규칙, eBPF 프로그램 | 패킷을 거르고 바꾸는 방식 | eBPF 구현은 kube-proxy의 일까지 대신하기도 한다 |
+| NetworkPolicy | 지원하는 구현, 지원하지 않는 구현 | 정책 오브젝트가 실제로 적용되는가 | 지원하지 않는 구현에서는 정책을 만들어도 효과가 없다 |
 
-### 7.2 Flannel이 만드는 것
+노드별 대역을 정하는 일, 파드에 주소를 주는 일, 노드 사이의 경로를 잇는 일은 서로 다른 역할이다. 노드별 CIDR 할당을 쓰는 구성에서는 컨트롤러 매니저가 노드마다 대역을 정하고, IPAM 플러그인이 그 대역에서 파드에 주소를 주며, 네트워크 구현이 노드 사이 경로를 만든다. 자체 주소 풀로 파드에 주소를 주는 구현도 있다. 노드별 `podCIDR`을 쓰는 구성에서는 컨트롤러 매니저가 할당한 대역과 네트워크 구현의 주소 관리, 경로 설정이 맞아야 한다. Node 오브젝트에서 대역을 직접 읽는 구현도 있고, 클러스터 대역을 따로 설정받는 구현이라면 그 값이 6.2의 `--pod-network-cidr`과 같아야 한다. 어긋나면 파드가 주소를 받아도 노드 사이 통신이나 Service가 깨질 수 있다.
 
-k3s가 Flannel을 VXLAN으로 깔아 준 2노드 클러스터를 예로 보면 이렇다.
+### 7.2 오버레이 CNI가 노드에 만드는 것
 
-| 항목 | 예 | 뜻 |
-|:---------|:---|:---|
-| 노드별 podCIDR | 서버 10.42.1.0/24, 에이전트 10.42.0.0/24 | 컨트롤러 매니저가 클러스터 대역 10.42.0.0/16을 노드마다 /24로 잘라 준다 |
-| 노드의 인터페이스 | `cni0`, `flannel.1`, veth 다섯 개 | 파드는 veth로 브리지 cni0에, 다른 노드행은 VXLAN 장치 flannel.1로 |
-| 파드 IP | 10.42.1.3 ~ 10.42.1.6(서버), 10.42.0.3 ~ 10.42.0.4(에이전트) | 어느 노드인지 IP만 봐도 안다 |
-| 노드 간 파드 통신 | 에이전트의 파드에서 서버의 파드 IP로 바로 HTTP가 된다 | 오버레이가 두 노드의 /24를 이어 준다 |
+`--pod-network-cidr`을 `10.244.0.0/16`으로 준 두 노드 클러스터에서, 리눅스 브리지와 터널 장치를 쓰는 오버레이 구현을 예로 들면 다음이 만들어진다.
 
-```text
-$ ip route  (k3s 서버 노드)
-10.42.0.0/24 via 10.42.0.0 dev flannel.1
-10.42.1.0/24 dev cni0 src 10.42.1.1
-```
+| 항목 | 예 | 무엇을 하나 | 왜 |
+|:-----|:---|:----------|:---|
+| 노드별 `podCIDR` | 노드 A `10.244.0.0/24`, 노드 B `10.244.1.0/24` | 컨트롤러 매니저가 클러스터 대역을 노드마다 잘라 노드 오브젝트에 적는다 | 노드마다 대역이 겹치지 않아야 파드 주소가 클러스터 안에서 하나로 정해진다 |
+| 노드의 장치 | 브리지 하나, 터널 장치 하나, 파드마다 veth 한 쌍 | 파드는 veth로 브리지에 붙고, 다른 노드로 가는 패킷은 터널 장치로 나간다 | 같은 노드 안의 전달과 노드 사이의 전달을 나눠 맡긴다 |
+| 파드 IP | 노드 A의 파드는 `10.244.0.x` | 노드의 대역에서 파드에 주소를 준다 | 파드 IP만 보고도 어느 노드로 보낼지 정할 수 있다 |
 
-라우팅 테이블이 CNI가 한 일의 전부를 말해 준다. 자기 /24는 브리지로, 남의 /24는 VXLAN으로. 이 대역이 `--pod-network-cidr`에서 나왔고, 3.4의 `ip_forward`가 이 두 줄을 실제로 작동하게 한다. 동작 원리는 [07](../07-networking)장 2절이다.
-
-### 7.3 설치와 확인
-
-Flannel은 릴리스마다 고정 주소 `https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml`을 `kubectl apply -f`로 적용하고, Calico는 `https://raw.githubusercontent.com/projectcalico/calico/<버전>/manifests/calico.yaml`의 버전을 골라 적용하거나 Tigera 오퍼레이터를 쓴다. 원문의 v3.26.1처럼 버전을 박아 두면 금방 낡으니 릴리스 페이지에서 고른다.
-
-```bash
-kubectl get pods -n kube-system
-kubectl get nodes
-```
+노드 A가 대역마다 패킷을 보내는 곳을 정리하면 이렇다.
 
 ```text
-NAME      STATUS ROLES          VERSION
-worker-1  Ready  <none>         v1.34.1
-cp-1      Ready  control-plane  v1.34.1
+노드 A의 전달 경로
+
+10.244.0.0/24  로컬 브리지
+10.244.1.0/24  노드 B로 가는 터널
 ```
 
-CNI 파드가 Running이 되면 몇 초 안에 노드가 Ready로 바뀌고 CoreDNS가 뜬다. k3s는 서버 노드에 taint를 걸지 않아 CoreDNS가 어느 노드로든 갈 수 있다.
+자기 노드의 대역은 브리지로, 다른 노드의 대역은 터널 장치로 보낸다. 터널 장치는 파드 패킷을 노드 사이에서 오갈 수 있는 패킷으로 감싸 보내고, 받는 노드가 바깥 헤더를 벗겨 대상 파드에 넘긴다. 이 대역이 `--pod-network-cidr`에서 나왔고, 3.4의 `ip_forward`가 노드를 거쳐 가는 이 전달을 가능하게 한다.
+
+### 7.3 CNI가 뜨면
+
+네트워크 구현을 노드마다 하나씩 뜨는 DaemonSet으로 배포하는 경우, 에이전트 파드의 명세에 호스트 네트워크와, `not-ready:NoSchedule`을 비롯해 대상 노드의 taint를 견디는 toleration을 넣어 두면 파드 네트워크가 준비되기 전에도 노드에 뜬다. 에이전트가 노드에 CNI 설정(`/etc/cni/net.d`)과 플러그인 바이너리를 놓으면 런타임이 네트워크가 준비됐다고 답하기 시작하고, 다른 준비 조건도 충족되어 있으면 kubelet이 노드를 Ready로 보고한다. not-ready taint가 풀리면 Pending이던 클러스터 DNS 파드가 노드를 받아 뜬다. 네트워크 파드가 Running이라는 것과 노드 사이에서 파드가 실제로 통신한다는 것은 따로 확인할 일이다(9절).
 
 ---
 
@@ -578,156 +459,91 @@ CNI 파드가 Running이 되면 몇 초 안에 노드가 Ready로 바뀌고 Core
 
 ```bash
 sudo kubeadm join 10.0.0.10:6443 \
-  --token abcdef.0123456789abcdef \
+  --token <토큰> \
   --discovery-token-ca-cert-hash \
-    sha256:778a57fa...
+    sha256:<CA 해시>
 ```
 
-join에는 비밀이 둘 들어간다. 각각 방향이 다르다.
+join은 두 단계로 나뉜다. 첫 단계는 발견(discovery)이다. 새 노드는 접속할 클러스터를 찾고, 그 클러스터가 기대한 CA를 쓰는지 확인한다. 다음 단계는 TLS 부트스트랩이다. kubelet이 임시 자격으로 인증서를 요청하고, 발급받은 노드 자격으로 API 서버에 접속한다. 명령에 들어가는 두 값은 성질과 믿음의 방향이 다르다. 토큰은 비밀이고, CA 해시는 공개해도 되는 검증값이다.
 
 | 값 | 누가 누구를 믿게 하나 | 왜 |
 |:---|:-------------------|:---|
-| `--token` | 클러스터가 새 노드를 | 부트스트랩 토큰은 `system:bootstrappers` 그룹으로 인증되어 인증서 서명 요청(CSR)을 낼 권한만 있다. 24시간 뒤 사라지는 임시 자격 |
-| `--discovery-token-ca-cert-hash` | 새 노드가 클러스터를 | 노드는 `kube-public`의 cluster-info를 인증 없이 받아 오는데, 그 안의 CA 공개키 해시가 이 값과 다르면 가짜 API 서버다 |
+| `--token` | 클러스터가 새 노드를 | 부트스트랩 토큰은 사용자 `system:bootstrap:<ID>`, 그룹 `system:bootstrappers`로 인증되는 임시 자격이다. kubeadm의 기본 조인 토큰에는 추가 그룹이 붙고, kubeadm은 그 그룹에 인증서 서명 요청(CSR)을 내고 자동 승인을 받는 데 필요한 권한을 연결한다 |
+| `--discovery-token-ca-cert-hash` | 새 노드가 클러스터를 | 노드는 `kube-public`의 `cluster-info`를 인증 없이 받아 와 토큰으로 그 서명을 확인하고, 그 안의 CA 공개키 해시를 이 값과 맞춘다. 다르면 기대한 클러스터의 신뢰 정보를 확인할 수 없으므로 조인을 멈춘다 |
 
-토큰 형식은 `[a-z0-9]{6}.[a-z0-9]{16}`이고, `kubeadm token generate`는 `wx01fj.x5ok8u84w5u7dcf6` 같은 값을 만든다. 앞 여섯 자는 토큰 ID로 공개되고 뒤 열여섯 자가 비밀이다. 조인이 끝나면 kubelet은 토큰으로 CSR을 내고, 컨트롤러 매니저의 승인 컨트롤러가 자동 승인하며, `O=system:nodes, CN=system:node:<이름>`인 1년짜리 클라이언트 인증서를 받아 그 뒤로는 인증서로만 말한다. kubeadm이 만든 `kubelet.conf` 안의 인증서 주체가 정확히 그것이다. `kubeadm join --help`의 단계는 다섯 개다. preflight, control-plane-prepare, kubelet-start, control-plane-join, wait-control-plane. 워커는 이 중 preflight와 kubelet-start만 지난다.
+토큰은 `<ID>.<비밀>` 형식이고, ID는 소문자와 숫자 6자, 비밀은 16자다. ID는 공개되는 식별자이고 비밀이 자격이다. 토큰은 `kube-system`의 `bootstrap-token-<ID>` Secret(유형 `bootstrap.kubernetes.io/token`)으로 저장된다.
 
-k3s도 같은 두 가지를 한 문자열에 담는다. 서버의 `/var/lib/rancher/k3s/server/node-token`의 구조가 이렇다.
+TLS 부트스트랩에서 kubelet은 키 쌍을 만들고 토큰으로 인증해 CSR을 낸다. kubeadm 기본 구성의 승인 규칙에 맞는 요청이므로 컨트롤러 매니저의 승인 컨트롤러가 자동으로 승인하고, 서명 컨트롤러가 클러스터 CA로 인증서를 발급한다. kubelet은 주체가 `O=system:nodes, CN=system:node:<노드 이름>`인 클라이언트 인증서를 받고, 그 뒤로는 토큰이 아니라 이 인증서로 API 서버에 말하고, 만료 전에 새 인증서를 스스로 요청한다. 이어서 kubelet이 노드 오브젝트를 등록하고 메모리, 디스크, PID 압박과 Ready 같은 조건을 보고하며, 컨트롤러 매니저의 Node 컨트롤러가 그 노드를 관리하기 시작한다. 노드 등록에서도 각 구성 요소는 API 서버의 오브젝트를 거쳐 이어진다.
 
-```text
-K10<sha256(server-ca.crt)>::server:<pw>
-```
-
-`K10` 뒤 64자는 서버 CA 인증서 파일의 SHA-256이다. 이름만 다를 뿐 kubeadm의 CA 해시와 같은 물건이다. 이 토큰으로 에이전트를 띄우면 몇 초 뒤 두 노드가 Ready가 되고, 에이전트 노드의 이벤트가 순서대로 남는다.
-
-```text
-Starting → NodeHasSufficientMemory
-→ NodeHasNoDiskPressure
-→ NodeHasSufficientPID
-→ NodeAllocatableEnforced
-→ NodeReady → RegisteredNode
-```
-
-앞의 것들은 kubelet이 자기 노드에 대해 쓴 것이고, 마지막 RegisteredNode는 컨트롤러 매니저의 노드 컨트롤러가 쓴 것이다. 02장의 "모두 API 서버만 본다"가 노드 등록에서도 그대로다.
+워커의 join은 사전 검사, 발견, kubelet 설정과 시작, TLS 부트스트랩이 끝나기를 기다리는 일로 이뤄진다. `--control-plane`을 주면 인증서와 매니페스트 준비, Stacked 구성의 로컬 etcd 가입, 컨트롤 플레인 표시와 기동 확인이 더해진다(12.2).
 
 ### 8.2 토큰 관리
 
-```bash
-kubeadm token list
-kubeadm token create \
-  --print-join-command
+토큰은 만료되거나 지워지면 그것으로 새 노드를 붙일 수 없고, 필요할 때 새 토큰을 발급한다. 이미 붙은 노드는 토큰이 아니라 자기 인증서로 API 서버에 접속하므로, 토큰이 사라져도 영향을 받지 않는다. 새 토큰을 발급해도 CA 해시는 그대로다.
 
-# CA 해시 직접 계산 (RSA CA)
-openssl x509 -pubkey \
-  -in /etc/kubernetes/pki/ca.crt \
-  | openssl rsa -pubin -outform der \
-  | openssl dgst -sha256 -hex \
-  | sed 's/^.* //'
-```
-
-해시는 CA 인증서가 아니라 **CA 공개키의 DER 인코딩**을 SHA-256한 값이다. 그래서 인증서를 갱신해도 키가 같으면 해시가 같다. kubeadm의 CA는 RSA라 `openssl rsa`가 맞지만, k3s처럼 EC 키(`id-ecPublicKey`)면 `openssl pkey -pubin -outform der`를 쓴다.
+CA 해시는 CA 인증서 파일이 아니라 **CA 공개키**(DER 인코딩한 SubjectPublicKeyInfo)의 SHA-256 값이다. 그래서 CA 인증서를 같은 키로 다시 발급해도 해시는 그대로이고, 키를 바꿔야 해시가 바뀐다. 공개키의 해시라 비밀이 아니고, 신뢰할 수 있는 경로로 전달받기만 하면 된다.
 
 ### 8.3 라벨과 taint
 
-```bash
-kubectl label node worker1 \
-  node-role.kubernetes.io/worker=worker
-kubectl get nodes
-```
+`kubectl get nodes`의 `ROLES` 열은 노드의 `node-role.kubernetes.io/<역할>` 라벨을 보여 주는 것이다. kubeadm은 `mark-control-plane` 단계에서 컨트롤 플레인 노드에 `node-role.kubernetes.io/control-plane` 라벨과 `node-role.kubernetes.io/control-plane:NoSchedule` taint를 붙인다. 이 taint를 견디지 못하는 파드는 컨트롤 플레인 노드에 새로 놓이지 않으므로, 컨트롤 플레인의 자원이 etcd와 API 서버에 남는다.
 
-`ROLES` 열은 `node-role.kubernetes.io/<역할>` 라벨을 보여 주는 것뿐이다. kubeadm은 `mark-control-plane` 단계에서 컨트롤 플레인 노드에 라벨과 함께 `node-role.kubernetes.io/control-plane:NoSchedule` taint를 걸어 워크로드가 올라가지 못하게 한다. 컨트롤 플레인의 CPU를 etcd와 API 서버에 남겨 두려는 것이다(taint는 02장 8절, [05](../05-scheduling)장 3절). 워커에는 아무 라벨이 없어 `<none>`으로 보이고, 위 명령은 보기 좋게 이름을 붙이는 관례다. k3s는 반대다. 서버 노드에 taint가 없어서 보통 파드도 서버 노드에 올라간다. 한 대짜리 클러스터가 기본 시나리오라서다.
+워커에는 운영체제, 아키텍처, 호스트 이름 같은 라벨은 있지만 역할 라벨이 없어 `ROLES`가 `<none>`으로 보인다. 역할 라벨이 없어도 워커로 동작하는 데는 문제가 없고, 붙이려면 권한을 가진 관리자가 붙인다. kubelet은 NodeRestriction 어드미션이 정한 범위의 라벨만 자기 노드에 붙일 수 있어, `node-role.kubernetes.io/` 라벨을 스스로 붙이지 못한다. 침해된 노드가 자기를 컨트롤 플레인이라고 꾸미지 못하게 하려는 제한이다.
 
 ---
 
 ## 9. 설치 검증
 
-```bash
-kubectl cluster-info
-kubectl get nodes -o wide
-kubectl get pods -n kube-system
-kubectl get --raw /healthz
-kubectl get --raw '/readyz?verbose'
+| 확인 | 무엇을 보나 | 왜 |
+|:-----|:--------------|:---|
+| API 서버의 `/livez`, `/readyz` | API 서버가 살아 있고(`livez`) 요청을 받을 준비가 됐는지(`readyz`) | `readyz`에는 etcd 연결 검사가 들어 있다 |
+| 노드 목록 | 노드가 모두 Ready이고 버전과 런타임이 기대한 값인지 | Ready는 kubelet이 노드의 실행 조건과 런타임의 네트워크 준비를 정상으로 판단했다는 뜻이고, 노드 사이 통신까지 보증하지는 않는다 |
+| Deployment와 NodePort | 스케줄러, kubelet, Service 규칙이 함께 동작하는지 | 클러스터 전체의 엔드포인트를 쓰는 기본 트래픽 정책에서는 파드가 없는 노드의 노드 포트로 보낸 요청도 파드에 닿는다 |
+| 노드 사이 파드 통신 | CNI가 노드 사이 경로를 이었는지 | 한 노드의 파드에서 다른 노드의 파드 IP로 요청이 닿는다 |
+| DNS | 클러스터 DNS가 Service 이름을 주소로 푸는지 | `kubernetes.default`가 `kubernetes` Service의 주소로 풀린다. 이름 풀이는 그 Service로의 전달까지 확인하지 않는다 |
 
-kubectl create deployment web \
-  --image=nginx:1.27-alpine
-kubectl expose deployment web \
-  --port=80 --type=NodePort
-kubectl get svc web
-
-kubectl run dns --image=busybox:1.36 \
-  --restart=Never -- \
-  nslookup kubernetes.default
-```
-
-| 확인 | 무엇을 증명하나 | 정상이면 |
-|:-----|:--------------|:----------|
-| `/healthz`, `/livez`, `/readyz` | API 서버가 살아 있고(livez) 요청을 받을 준비가 됐나(readyz). readyz에는 etcd 검사가 들어 있다 | 셋 다 `ok`, `readyz?verbose`에 `[+]etcd ok` |
-| `get nodes -o wide` | 노드 전부 Ready, 버전과 런타임 | 모든 노드 Ready, 버전과 런타임이 기대한 값 |
-| 배포 + NodePort | 스케줄러, kubelet, kube-proxy가 모두 돈다 | 파드가 한 노드에만 있어도 **파드가 없는 노드**의 30080으로 요청해 응답을 받는다 |
-| 노드 간 파드 통신 | CNI | 한 노드의 파드에서 다른 노드의 파드 IP로 HTTP가 된다 |
-| DNS | CoreDNS와 Service | `kubernetes.default`가 API 서버의 ClusterIP로 풀린다 |
-
-파드가 없는 노드의 NodePort가 응답하는 것이 kube-proxy의 증명이다. 노드마다 같은 규칙이 있어 어느 노드로 들어와도 파드가 있는 노드로 보내 준다([07](../07-networking)장 5절). `kubectl get nodes`가 나오면 API 서버와 etcd가, 노드가 Ready면 kubelet과 CNI가, NodePort가 답하면 kube-proxy가, DNS가 풀리면 CoreDNS가 정상이다. 2절의 상자 일곱 개가 이 표 한 장으로 검증된다.
+파드가 없는 노드의 노드 포트가 응답한다는 것은, 그 노드의 Service 전달 규칙(kube-proxy나 그것을 대신하는 구현이 만든다)이 요청을 다른 노드의 파드로 보낸다는 뜻이다. 각 확인은 그 요청이 지난 계층만 보여 준다. 노드 목록은 API 서버가 Node 정보를 돌려주는지를, Ready는 kubelet과 런타임의 네트워크 준비를, 노드 포트의 응답은 Service 규칙을, 이름 풀이는 클러스터 DNS를 확인한다. 이름이 풀리는 것과 그 Service로 실제 통신이 되는 것도 따로 확인할 일이다.
 
 ---
 
 ## 10. HA 토폴로지
 
-컨트롤 플레인이 한 대면 단일 장애점이다. 죽으면 kubectl, 새 파드, 스케일링, 자동 복구가 전부 멈춘다. 기존 파드는 계속 돈다. kubelet은 API 서버가 없어도 이미 받은 파드를 지키기 때문이다(01장). 둘째 원리대로 컴포넌트마다 "여러 대를 어떻게 두는가"의 답이 다르다.
+컨트롤 플레인이 한 대면 그 머신이 단일 장애점이다. 그 머신이 멈추면 kubectl 요청, 새 파드의 생성과 배치, 스케일링, 다른 노드로의 파드 교체처럼 클러스터 차원의 조정이 멈춘다. 정상인 노드의 kubelet은 이미 받은 파드 명세대로 컨테이너를 계속 관리하고 재시작한다. 다만 API에 기대는 애플리케이션이나 자격 증명 갱신은 영향을 받을 수 있다. 둘째 원리대로 구성 요소마다 "여러 대를 어떻게 두는가"의 답이 다르다.
 
 ### 10.1 컴포넌트별 HA 전략
 
-| 컴포넌트 | 모드 | 왜 |
-|:--------|:-----|:---|
-| **kube-apiserver** | Active-Active | 상태가 없다. 모든 상태는 etcd에 있으므로 몇 대가 동시에 응답해도 된다 |
-| **controller-manager** | Active-Standby | 같은 Deployment를 두 대가 조정하면 파드가 두 배로 생긴다 |
-| **scheduler** | Active-Standby | 같은 파드를 두 노드에 배치하는 사고를 막는다 |
-| **etcd** | Raft 다수결 | 쓰기는 과반수 동의로만 커밋된다(11절) |
+| 구성 요소 | 방식 | 왜 |
+|:---------|:-----|:---|
+| **kube-apiserver** | 여러 대가 함께 응답(Active-Active) | 영속 상태를 etcd에 두므로 여러 대가 동시에 요청을 받아도 된다 |
+| **kube-controller-manager** | 리더 한 대만 일한다(Active-Standby) | 두 대가 같은 오브젝트를 동시에 조정하면 같은 일을 두 번 하거나 서로 엇갈린 결정을 내릴 수 있다 |
+| **kube-scheduler** | 리더 한 대만 일한다(Active-Standby) | 두 대가 같은 노드의 남은 자원을 각자 계산해 배치하면 그 노드에 자원을 넘치게 배정할 수 있다 |
+| **etcd** | Raft 과반수 합의 | 쓰기는 과반수가 받아들여야 확정된다(11절) |
 
-3대 클러스터에서 `kubernetes` Service의 EndpointSlice를 보면 API 서버 IP 세 개가 다 들어 있다. 세 대가 동시에 활성이라는 뜻이다. 반면 컨트롤러와 스케줄러는 리스가 하나씩뿐이다.
+API 서버는 저마다 자기 주소를 `kubernetes` Service의 엔드포인트에 올리므로, 이 Service의 EndpointSlice에는 API 서버들이 등록한 주소가 들어간다. 주소 목록의 갱신과 그 서버가 실제로 요청을 처리할 수 있는지는 별개다. 컨트롤러 매니저와 스케줄러는 각자 자기 Lease를 두고 선출해, 여러 인스턴스 가운데 Lease를 쥔 하나가 리더 작업을 맡게 한다.
 
 ### 10.2 API Server Load Balancing
 
 ```text
-          kubectl
+         클라이언트
              │
              ▼
-     ┌───────────────┐
-     │ Load Balancer │
-     │ HAProxy :6443 │
-     └───────┬───────┘
+   ┌───────────────────┐
+   │ 로드밸런서 :6443  │
+   └─────────┬─────────┘
       ┌──────┼──────┐
       ▼      ▼      ▼
    ┌─────┐┌─────┐┌─────┐
    │ API ││ API ││ API │
    │:6443││:6443││:6443│
    └─────┘└─────┘└─────┘
-    cp1    cp2    cp3
+     cp1    cp2    cp3
 ```
 
-```text
-frontend k8s-api
-    bind *:6443
-    mode tcp
-    default_backend control-plane
-
-backend control-plane
-    mode tcp
-    balance roundrobin
-    option tcp-check
-    option redispatch
-    retries 3
-    server cp1 10.0.0.11:6443 check
-    server cp2 10.0.0.12:6443 check
-    server cp3 10.0.0.13:6443 check
-```
-
-TCP 모드인 이유는 TLS를 API 서버가 직접 끝내야 하기 때문이다. 클라이언트 인증서로 사람과 kubelet을 인증하는데(8절, 08장) LB가 TLS를 풀면 그 인증서가 API 서버에 닿지 않는다. 헬스체크는 6443 TCP 연결 확인으로 충분하고, `redispatch`와 `retries`가 있으면 방금 죽은 서버로 배정된 연결을 다른 서버로 다시 보낸다. HAProxy 뒤의 서버 하나를 갑자기 내려도 kubectl은 실패하지 않고, HAProxy 로그에는 "Server control-plane/cp1 is DOWN, reason: Layer4 timeout"이 검사 두 번 뒤에 찍힌다.
+로드밸런서는 TCP 수준에서 연결을 그대로 넘긴다. 그러면 클라이언트와 API 서버 사이의 TLS 연결이 이어지므로, API 서버가 클라이언트 인증서로 사람과 kubelet을 직접 인증할 수 있다(8절). 로드밸런서는 API 서버의 상태를 보고 준비되지 않은 서버를 대상에서 뺀다. TCP 연결 확인은 포트가 연결을 받는지만 보므로, etcd와 끊겨 요청을 처리하지 못하는 API 서버까지 가려내려면 `/readyz` 같은 상태 경로를 묻는다. 서버가 멈추면 그 서버에 맺혀 있던 연결은 끊기고, 로드밸런서가 상태 확인으로 그 서버를 대상에서 뺀 뒤부터 새 연결이 남은 서버로 간다. 로드밸런서 자신이 한 대면 그것이 새 단일 장애점이므로, 로드밸런서의 가용성은 공통 접속 주소를 어떤 장애 전환 방식으로 여러 대에 잇는가에 달려 있다.
 
 ### 10.3 Leader Election
 
 ```yaml
-# kube-controller-manager.yaml
+# kube-controller-manager.yaml 일부
 spec:
   containers:
   - command:
@@ -738,31 +554,22 @@ spec:
     - --leader-elect-retry-period=2s
 ```
 
-컨트롤러 매니저와 스케줄러는 `kube-system`의 Lease 객체 하나를 두고 다툰다. 리더는 2초마다 갱신을 시도하고, 10초 안에 갱신하지 못하면 스스로 리더를 포기하고 프로세스를 끝낸다. 다른 인스턴스는 리스가 15초 동안 갱신되지 않은 것을 보고 인수한다. 리더가 "포기하면서 죽는" 이유는 둘이 동시에 리더라고 믿는 순간을 없애기 위해서다. 정적 파드라면 kubelet이 곧 다시 띄우고, 새 프로세스는 후보로 돌아간다.
+컨트롤러 매니저의 인스턴스들은 `kube-system`의 Lease `kube-controller-manager`를, 스케줄러의 인스턴스들은 별도의 Lease `kube-scheduler`를 두고 각자 리더를 정한다. 리더 선출이 켜져 있으면 인스턴스가 하나뿐이어도 그 인스턴스가 Lease를 얻고 갱신한다. 위 값은 기본값이다. 재시도 간격은 2초, 리더의 갱신 기한은 10초, 후보가 기존 리더의 갱신을 기다리는 기간은 15초다. 리더는 2초 간격으로 Lease 갱신을 시도하고, 10초 안에 갱신하지 못하면 리더 작업을 멈추고 프로세스를 끝낸다. 후보는 재시도 간격을 기준으로 Lease를 확인하고(실제 간격에는 무작위 지연이 더해진다), 관찰한 리더 정보가 15초 동안 갱신되지 않으면 획득을 시도한다. 실제 인수 시점은 재시도 시점과 API 요청 지연에 따라 달라진다. 갱신 기한(10초)이 기다리는 기간(15초)보다 짧으므로, 이전 리더가 먼저 물러날 여유가 생긴다. 이 방식은 두 대가 동시에 리더로 일하는 구간을 줄이지만, 모든 장애에서 완전히 막아 주지는 않는다. 컨트롤러 매니저가 정적 파드라면 kubelet이 재시작 정책에 따라 다시 띄우고, 새 프로세스는 후보로 돌아간다.
 
-3대 클러스터에서 리스의 주인이 어떻게 움직이는지를 예로 보면 이렇다.
-
-| 리스(kube-system) | 3대 정상 | cp1 정지 뒤 | 뜻 |
-|:-----------------|:--------|:-----------|:---|
-| kube-controller-manager | cp1 | cp3 | 컨트롤러는 언제나 한 대 |
-| kube-scheduler | cp1 | cp2 | 스케줄러도 한 대. 컨트롤러와 같은 노드일 필요는 없다 |
-| k3s, k3s-etcd, k3s-cloud-controller-manager | cp1 | cp2, cp3, cp3 | k3s 자체 컨트롤러들도 같은 장치를 쓴다 |
-| apiserver-… 세 개 | 각자 | 각자 | API 서버는 선출이 없다. 존재를 알리는 신원 리스다 |
-
-첫 서버가 처음엔 전부 쥐고 있다가 죽으면 리스가 남은 두 대로 흩어진다. 단일 서버 k3s에는 kube-controller-manager와 kube-scheduler 리스가 아예 없다. 후보가 하나면 선출을 생략하기 때문이고, 3대가 되면 나타난다. 리더 인수가 실제로 뜻하는 것은 12절에서 보듯 한 대가 죽은 뒤에도 새 Deployment가 정상 배포된다는 것이다. 반대 방향도 있다. etcd 쿼럼이 사라지면 리더였던 컨트롤러 매니저는 갱신에 실패하고, 로그에 `failed to renew lease kube-system/kube-controller-manager`와 `leaderelection lost`를 남기며 renew-deadline 10초 남짓 뒤 종료한다.
+API 서버도 `kube-system`에 저마다 Lease를 갱신하지만, 이것은 선출이 아니라 "이 API 서버 인스턴스가 있다"는 신원 표시다. API 서버는 여러 대가 동시에 요청을 처리한다. etcd가 과반수를 잃으면 리더는 Lease를 갱신하지 못해 물러나고, 후보도 Lease를 얻지 못한 채 기다린다.
 
 ### 10.4 etcd 토폴로지
 
-**Stacked(통합형)**: 컨트롤 플레인 노드마다 etcd를 함께 둔다.
+**Stacked(통합형)**: 컨트롤 플레인 노드마다 etcd 멤버를 함께 둔다.
 
 ```text
 ┌── cp1 ───┐┌── cp2 ───┐┌── cp3 ───┐
 │API/CM/Sch││API/CM/Sch││API/CM/Sch│
-│  etcd ◄──┼┼─► etcd ◄─┼┼─► etcd   │
+│  etcd ◀──┼┼─▶ etcd ◀─┼┼─▶ etcd   │
 └──────────┘└──────────┘└──────────┘
 ```
 
-**External(분리형)**: etcd 클러스터를 따로 운영한다.
+**External(분리형)**: etcd 클러스터를 별도의 머신에 둔다.
 
 ```text
 ┌─ cp1 ─┐ ┌─ cp2 ─┐ ┌─ cp3 ─┐
@@ -778,118 +585,99 @@ spec:
 
 | 항목 | Stacked | External | 왜 |
 |:-----|:--------|:---------|:---|
-| 기계 수 | 컨트롤 플레인 3대 | 컨트롤 플레인 3대 + etcd 3대 | External은 두 클러스터를 운영하는 것이다 |
-| 장애 결합 | 노드 하나가 죽으면 API 서버와 etcd 멤버가 같이 준다 | API 서버 장애가 etcd 쿼럼에 영향 없음 | 장애 범위를 분리하는 대가가 기계 3대 |
-| 설정 | kubeadm 기본. `--etcd-servers=https://127.0.0.1:2379` | API 서버에 외부 주소 셋과 클라이언트 인증서 | 아래 플래그 |
-| 용도 | 소규모, 기본 선택 | 대규모, etcd를 따로 튠하고 싶을 때 | etcd 디스크를 전용으로 줄 수 있다 |
+| 머신 수 | 컨트롤 플레인과 etcd를 각각 셋으로 두는 예에서 3대 | 같은 예에서 컨트롤 플레인 3대와 etcd 3대 | External은 etcd 멤버를 별도 머신에 두므로 머신이 늘고, 두 그룹의 수를 따로 정할 수 있다 |
+| 장애의 결합 | 머신 하나가 멈추면 API 서버와 etcd 멤버를 함께 잃는다 | 컨트롤 플레인 머신이 멈춰도 etcd 멤버 수는 그대로다 | 장애 범위를 나누는 대가로 머신이 늘어난다 |
+| 설정 | kubeadm의 기본. API 서버는 `https://127.0.0.1:2379`의 같은 노드 etcd를 본다 | API 서버에 외부 etcd 주소들과 그 신뢰 자료를 준다 | 엔드포인트와 신뢰 자료가 달라진다 |
+| 자원 | etcd가 컨트롤 플레인과 디스크와 CPU를 나눠 쓴다 | etcd의 디스크와 자원을 컨트롤 플레인과 따로 구성할 수 있다 | etcd는 디스크 지연에 민감하다 |
 
-kubeadm이 만든 `etcd.yaml`에는 `--listen-client-urls=https://127.0.0.1:2379,https://<노드IP>:2379`와 `--initial-cluster=<호스트>=https://<노드IP>:2380`이 있고, API 서버는 `127.0.0.1:2379`의 자기 옆 etcd만 본다. k3s를 3대로 세워도 서버마다 내장 etcd가 떠서 2379/2380이 열리고 데이터는 `/var/lib/rancher/k3s/server/db/etcd`에 놓인다.
-
-External이면 API 서버 플래그가 이렇게 바뀐다.
-
-```text
-kube-apiserver
-  --etcd-servers=https://etcd1:2379,
-                 https://etcd2:2379,
-                 https://etcd3:2379
-  --etcd-cafile=pki/etcd/ca.crt
-  --etcd-certfile=
-      pki/apiserver-etcd-client.crt
-  --etcd-keyfile=
-      pki/apiserver-etcd-client.key
-```
-
-`apiserver-etcd-client`가 6.3의 인증서 목록에 있던 이유다. API 서버가 etcd에 대해서는 클라이언트고, etcd의 CA가 따로 있다.
+Stacked에서 kubeadm이 만든 `etcd.yaml`은 클라이언트 요청을 `127.0.0.1`과 노드 주소의 2379에서 받고, 피어 통신을 노드 주소의 2380에서 한다. 어느 토폴로지든 API 서버는 etcd의 클라이언트다. `--etcd-servers`에는 접속할 etcd 엔드포인트 목록이 들어가고, `--etcd-cafile`은 etcd 서버를 검증하는 데, `--etcd-certfile`과 `--etcd-keyfile`은 API 서버가 자신을 인증하는 데 쓰인다(6.3의 `apiserver-etcd-client`). External에서 달라지는 것은 엔드포인트가 별도 etcd 클러스터를 가리키고, 그 신뢰 자료를 밖에서 준비해 준다는 점이다.
 
 ---
 
 ## 11. etcd 쿼럼과 노드 수
 
-etcd는 **Raft**로 합의한다. 쓰기는 리더가 받아 로그에 적고 팔로워에게 복제해, 과반수가 받았다고 답한 순간 커밋된다. 그래서 과반수가 살아 있어야 쓸 수 있고, 과반수가 죽으면 읽기만 남는다.
+etcd는 **Raft**로 합의한다. 쓰기는 리더가 받아 자기 로그에 적고 팔로워들에게 복제한다. 리더가 현재 임기에 적은 항목이 리더를 포함한 과반수의 로그에 저장되면 그 위치까지 확정(커밋)되고, 리더는 커밋한 변경을 적용한 뒤 클라이언트에 응답한다. 그래서 투표 멤버의 과반수가 서로 통신해야 쓸 수 있다.
 
 ### 11.1 Write 처리 흐름
 
 ```text
-Client ─► put foo=bar
+클라이언트: put foo=bar
             │
-       ┌────▼───┐
-       │ Leader │  로그에 기록
-       └──┬─┬───┘
-   복제   │ │   복제
-   ┌──────┘ └──────┐
-   ▼               ▼
-┌──────┐        ┌──────┐
-│ Flw1 │ ACK    │ Flw2 │ 느림
-└──────┘        └──────┘
-과반수(리더+Flw1) ACK → 커밋 → 응답
+            ▼
+       ┌────────┐
+       │  리더  │ 로그에 기록
+       └──┬──┬──┘
+     복제 │  │ 복제
+     ┌────┘  └─────┐
+     ▼             ▼
+┌─────────┐   ┌─────────┐
+│ 팔로워1 │   │ 팔로워2 │
+│  응답   │   │  늦음   │
+└─────────┘   └─────────┘
+리더와 팔로워1이 과반수
+커밋한 뒤 클라이언트에 응답
 ```
 
-3멤버 etcd 클러스터의 멤버를 하나씩 내리면 이렇게 된다.
+멤버가 셋인 etcd에서 멤버를 하나씩 잃으면 이렇게 된다. 표는 세 투표 멤버가 서로 통신할 수 있는 그룹으로 나뉜 상황을 가정하고, 멤버 수는 요청을 받은 쪽 그룹에 속한 투표 멤버의 수다. 과반수 그룹은 리더를 유지하거나 다시 뽑아 요청을 처리한다. 세 멤버가 모두 돌고 있어도, 소수 쪽 그룹의 멤버에 닿은 요청은 쓰기와 선형 읽기를 처리하지 못한다.
 
-| 단계 | 살아 있는 멤버 | put | 선형(기본) get | 직렬화 get | 리더 / term |
-|:-----|:-------------|:----|:-------------|:----------|:-----------|
-| 시작 | 3/3 | OK | OK | OK | etcd1, term 2 |
-| 리더 정지 | 2/3 | OK | OK | OK | 몇 초 안에 새 리더, term 3 |
-| 하나 더 정지 | 1/3 | 실패(`context deadline exceeded`) | 실패 | 마지막 값 반환 | 리더 없음 |
-| 하나 복구 | 2/3 | OK | OK | OK | term 4 |
+| 통신하는 멤버 | 쓰기 | 선형 읽기(기본) | 직렬화 읽기 | 왜 |
+|:-------------|:-----|:-------------|:----------|:---|
+| 3/3 | 된다 | 된다 | 된다 | 과반수가 있다 |
+| 2/3 | 리더가 멈췄다면 새 리더를 뽑은 뒤 된다 | 쓰기와 같다 | 된다 | 남은 둘이 과반수다 |
+| 1/3 | 안 된다 | 안 된다 | 그 멤버가 가진 값을 돌려준다 | 과반수가 없어 리더를 세우지 못한다 |
+| 다시 2/3 | 된다 | 된다 | 된다 | 과반수를 되찾아 리더를 뽑는다 |
 
-기본 `get`이 1/3에서 실패한 이유는 etcd가 읽기도 기본으로 선형화(linearizable)하기 때문이다. "내가 진짜 리더인가"를 과반수에게 확인한 뒤 답하므로 쿼럼이 없으면 못 답한다. `--consistency=s`(serializable)는 그 확인을 건너뛰고 자기 복제본을 그대로 주니 값이 나오지만 낡았을 수 있다. term이 한 번 죽을 때마다 하나씩 오르는 것은 선출이 한 번씩 일어났다는 기록이다. 리더가 죽은 뒤 새 리더가 서기까지 걸리는 시간은 하트비트 100ms와 선출 타임아웃 1000ms(기본값)로 정해지고, 디스크 fsync가 느려 하트비트를 놓치면 멀쩡한 클러스터에서도 리더가 바뀐다. 3.1에서 SSD를 권한 이유다.
+etcd의 읽기는 기본으로 선형화(linearizable)된다. 읽기 전에 완료된 쓰기가 반영된 상태를 돌려줘야 하므로, 리더가 여전히 리더인지 과반수에게 확인하고 그 시점까지 커밋된 변경이 적용되기를 기다린 뒤 답한다. 그래서 과반수가 없으면 읽기도 답하지 못한다. 직렬화(serializable) 읽기는 그 확인을 건너뛰고 응답하는 멤버의 복제본을 그대로 주므로, 값이 나오지만 낡았을 수 있다.
+
+Raft의 term은 선거 임기를 나타내는 번호로, 선거가 시작될 때마다 하나씩 오른다. 선거가 실패해 다시 하면 또 오르므로, term은 리더가 바뀐 횟수와 같지 않다. 리더는 하트비트를 기본 100ms 간격으로 보내고, 팔로워는 선출 제한 시간(기본 1000ms) 동안 리더의 메시지를 받지 못하면 선거를 시작한다. 여러 팔로워가 한꺼번에 선거를 시작하지 않도록 제한 시간에는 무작위 값이 더해진다. 디스크 동기화나 프로세스 실행이 늦어 리더의 메시지가 선출 제한 시간 안에 닿지 않으면, 멤버가 모두 살아 있어도 새 선거가 시작될 수 있다. 3.1에서 디스크 지연을 따진 이유다.
 
 ### 11.2 쿼럼 공식
 
-`Quorum = floor(N / 2) + 1`
+`쿼럼 = floor(N / 2) + 1`
 
-| 멤버 수 | 쿼럼 | 허용 장애 | 왜 |
-|:-------|:-----|:---------|:---|
-| 1 | 1 | 0 | HA 아님. 단일 서버 k3s와 kubeadm 기본이 이것 |
-| 2 | 2 | 0 | 하나 죽으면 쿼럼을 잃는다. 1대보다 나은 게 없다 |
-| **3** | **2** | **1** | 최소 HA. 1대 정지는 정상, 2대 정지는 쓰기 불가 |
-| 4 | 3 | 1 | 3과 같은 허용치에 복제 비용만 늘어난다 |
-| **5** | **3** | **2** | 운영 권장. 하나가 유지보수 중일 때 하나가 더 죽어도 된다 |
-| 6 | 4 | 2 | 5와 같다 |
-| **7** | **4** | **3** | etcd가 권하는 상한. 그 이상은 복제 지연으로 쓰기가 느려진다 |
+N은 등록된 투표 멤버의 수다. 멤버가 멈춰도 N은 그대로이고, 남은 멤버로 쿼럼을 다시 계산하지 않는다. 과반수로 이루어진 두 집합은 적어도 한 멤버를 공유한다. 그래서 새 리더를 뽑는 과반수 안에는 이미 커밋된 변경을 가진 멤버가 적어도 하나 있다. 투표하는 멤버는 후보의 로그가 자기 로그보다 뒤처지지 않을 때만 표를 주므로, 이 규칙과 과반수의 교집합이 맞물려 새 리더가 커밋된 변경을 잃지 않는다.
+
+| 멤버 수 | 쿼럼 | 견디는 장애 | 왜 |
+|:-------|:-----|:----------|:---|
+| 1 | 1 | 0 | 멤버 하나가 곧 전체다 |
+| 2 | 2 | 0 | 복제본은 둘이지만 둘 다 있어야 쓸 수 있어, 견디는 장애는 1대와 같다 |
+| **3** | **2** | **1** | 장애를 견디는 가장 작은 구성이다 |
+| 4 | 3 | 1 | 견디는 장애는 3과 같은데 쿼럼과 복제 대상이 함께 커진다 |
+| **5** | **3** | **2** | 하나를 유지보수로 내린 동안에도 하나의 장애를 더 견딘다 |
+| 6 | 4 | 2 | 견디는 장애는 5와 같다 |
+| **7** | **4** | **3** | 멤버가 늘면 복제와 합의 부담이 커져 쓰기 지연에 영향을 줄 수 있다 |
 
 ### 11.3 왜 홀수인가
 
-짝수 하나를 더하면 허용 장애 수는 그대로인데 쿼럼만 커진다. 네트워크가 갈릴 때 차이가 난다.
+짝수로 하나를 늘리면 견디는 장애 수는 그대로인데 쿼럼만 커진다. 네트워크가 갈라질 때 차이가 드러난다.
 
 ```text
-[6노드가 3:3으로 갈릴 때]
-A: 3노드, 필요 4 → 쓰기 불가
-B: 3노드, 필요 4 → 쓰기 불가
+6멤버가 3:3으로 갈릴 때
+  A쪽 3멤버: 쿼럼 4 없음, 쓰기 불가
+  B쪽 3멤버: 쿼럼 4 없음, 쓰기 불가
 
-[5노드가 3:2로 갈릴 때]
-A: 3노드, 필요 3 → 정상
-B: 2노드, 필요 3 → 읽기(직렬화)만
+5멤버가 3:2로 갈릴 때
+  A쪽 3멤버: 쿼럼 3, 쓰기 가능
+  B쪽 2멤버: 쿼럼 3 없음, 쓰기 불가
 ```
 
 {{< callout type="warning" >}}
-**etcd 멤버는 홀수(3 또는 5)** 로 둔다. 짝수는 허용 장애 수가 같으면서 정확히 반으로 갈릴 때 양쪽 다 멈출 위험만 더한다. 4대가 3대보다 나쁘다는 것이 직관에 어긋나지만 표를 보면 그 이유가 보인다. 그리고 "2대가 죽어도 된다"는 5대의 이야기다. 3대 클러스터에서 한 대를 업그레이드로 내렸다면 그동안은 장애 허용치가 0이다.
+홀수 구성은 같은 장애 수를 견디는 다음 짝수 구성보다 적은 멤버로 합의한다. 짝수는 견디는 장애 수가 한 대 적은 홀수와 같으면서, 정확히 반으로 갈리면 어느 쪽도 쿼럼을 얻지 못해 양쪽 모두 쓰기와 선형 읽기를 처리하지 못한다. "두 대가 멈춰도 된다"는 다섯 대의 이야기다. 세 대 가운데 한 대를 유지보수로 내리면, 그동안 견딜 수 있는 장애는 0이다.
 {{< /callout >}}
 
-### 11.4 etcdctl 운영 명령
+### 11.4 etcd 상태 확인
 
-```bash
-export ETCDCTL_API=3
-E=/etc/kubernetes/pki/etcd
-etcdctl \
-  --endpoints=https://127.0.0.1:2379 \
-  --cacert=$E/ca.crt \
-  --cert=$E/server.crt \
-  --key=$E/server.key \
-  endpoint health
+etcd의 상태는 etcd의 클라이언트인 `etcdctl`로 본다. kubeadm의 로컬 etcd 기본 구성은 상호 TLS를 쓰므로, etcdctl은 etcd CA로 서버를 검증하고 허용된 클라이언트 인증서로 자신을 인증한다. 이 구성에서는 `/etc/kubernetes/pki/etcd/`의 CA와, kubeadm이 상태 확인용으로 만들어 둔 클라이언트 인증서(`healthcheck-client`)와 그 개인키를 주고 `https://127.0.0.1:2379`에 접속한다.
 
-# 멤버와 리더 (같은 인증 옵션 생략)
-etcdctl member list -w table
-etcdctl endpoint status -w table
-etcdctl endpoint health --cluster
+| 보는 것 | 알 수 있는 것 | 왜 |
+|:-------|:------------|:---|
+| `member list` | 등록된 멤버의 ID, 이름, 피어와 클라이언트 주소 | 응답 여부가 아니라 등록된 구성을 보여 주므로, 구성이 의도와 같은지 본다 |
+| `endpoint status` | 멤버마다 리더 여부, Raft term, Raft index와 적용된 index, DB 크기 | term이 계속 오르면 선거가 되풀이되는 것이고, 두 index의 차이는 적용이 밀린 정도다 |
+| `endpoint health` | 엔드포인트를 거친 선형 읽기가 처리되는지와 켜진 경보 | 선형 읽기는 쿼럼이 있어야 답하므로 쿼럼 도달을 보여 주지만, 쿼럼이 있어도 NOSPACE 같은 경보가 켜져 있으면 비정상으로 판정된다 |
+| `alarm list` | 저장 공간 부족(NOSPACE) 같은 경보 | 백엔드 데이터베이스가 공간 할당량을 넘으면 경보가 켜지고, 경보를 풀 때까지 etcd가 읽기와 삭제만 받는다. 쿼럼이 있어도 쓰기가 막힐 수 있다 |
+| `snapshot save` | 한 시점의 etcd 저장 상태 | Secret과 ConfigMap을 포함해 그 시점에 etcd에 저장된 API 오브젝트의 상태가 담기므로, Secret에 든 인증서와 키 같은 민감한 자료도 함께 들어간다. 노드의 로컬 인증서 파일과 정적 파드 매니페스트, 외부 볼륨의 데이터는 들어 있지 않다(15절) |
 
-# 알람(디스크 부족 등)·성능
-etcdctl alarm list
-etcdctl check perf
-```
-
-`endpoint status -w table`이 보여 주는 열은 엔드포인트, 멤버 ID, 버전, DB 크기, 리더 여부, Raft term, Raft index다. 리더가 한 번 바뀔 때마다 term이 하나씩 오르므로, 운영에서 term이 이유 없이 오르면 네트워크나 디스크를 의심한다. kubeadm 클러스터에서 인증서 경로는 위와 같고, 백업과 복원은 [10](../10-cluster-maintenance)장 11절에서 본다.
+멤버가 모두 돌고 있는데 term이 되풀이해 오른다면 선거가 반복된다는 단서이고, 네트워크와 디스크 처리 지연은 그 원인 후보다.
 
 ---
 
@@ -898,7 +686,6 @@ etcdctl check perf
 ### 12.1 첫 Control Plane 초기화
 
 ```bash
-# 첫 컨트롤 플레인
 sudo kubeadm init \
   --control-plane-endpoint \
     lb.example.com:6443 \
@@ -906,61 +693,45 @@ sudo kubeadm init \
   --pod-network-cidr=10.244.0.0/16
 ```
 
-`--control-plane-endpoint`는 반드시 로드밸런서의 주소여야 하고 노드 하나의 IP면 안 된다. 이 값이 API 서버 인증서의 SAN과 모든 kubeconfig의 서버 주소에 박히기 때문에, 나중에 노드가 바뀌어도 이름은 그대로여야 한다. IP보다 DNS 이름을 권하는 이유도 그것이다. `--upload-certs`는 CA 키들을 `kubeadm-certs` Secret에 암호화해 올린다. 다른 컨트롤 플레인이 같은 CA로 인증서를 만들려면 키가 필요한데, 파일을 scp로 옮기는 대신 클러스터 안에 잠깐 두는 것이다. 암호화 키(`--certificate-key`)와 Secret은 **2시간** 뒤 사라진다.
+`--control-plane-endpoint`는 여러 API 서버가 함께 쓰는 안정된 접속 주소이고, HA에서는 API 서버 앞의 로드밸런서를 가리킨다. 이 값의 이름이나 주소는 API 서버 인증서의 SAN에, 포트까지 포함한 주소는 관리자와 노드가 쓰는 kubeconfig의 서버 주소에 들어가므로 컨트롤 플레인 머신이 바뀌어도 그대로여야 한다. DNS 이름으로 두면 처음에는 첫 노드를 가리키다가 나중에 로드밸런서로 바꿀 수 있고, 로드밸런서의 IP가 바뀌어도 인증서와 kubeconfig를 그대로 쓴다. kubeadm은 이 값 없이 만든 단일 컨트롤 플레인 클러스터를 HA 구성으로 바꾸는 절차를 지원하지 않는다.
+
+`--upload-certs`는 CA 키와 서비스 계정 서명 키를 포함한 공유 인증서와 키를 암호화해 `kube-system`의 `kubeadm-certs` Secret에 올린다. 다른 컨트롤 플레인이 같은 CA로 자기 인증서를 만들려면 CA 키가 필요한데, 파일을 머신 사이에 복사하는 대신 클러스터 안에 잠시 두는 것이다. 이것을 푸는 대칭키(`--certificate-key`)는 init 출력에 나오고 클러스터에 저장되지 않는다. Secret은 기본 2시간 뒤 지워지고, 그 뒤로는 키가 있어도 받을 자료가 없다.
 
 ### 12.2 추가 Control Plane 조인
 
 ```bash
-# 추가 컨트롤 플레인 (2시간 안에)
 sudo kubeadm join lb.example.com:6443 \
-  --token <token> \
+  --token <토큰> \
   --discovery-token-ca-cert-hash \
-    sha256:<hash> \
+    sha256:<CA 해시> \
   --control-plane \
-  --certificate-key <key>
-
-# 인증서 키가 만료됐으면 다시 올린다
-sudo kubeadm init phase upload-certs \
-  --upload-certs
+  --certificate-key <인증서 키>
 ```
 
-`--control-plane`이 붙으면 8절의 다섯 단계 중 control-plane-prepare와 control-plane-join이 실행된다. 인증서를 내려받아 자기 것을 만들고, 정적 파드 매니페스트를 쓰고, 로컬 etcd를 기존 클러스터에 멤버로 추가한다. 이 마지막 단계가 Stacked 토폴로지가 자동으로 만들어지는 지점이다.
+`--control-plane`은 새 노드를 컨트롤 플레인으로 합류시킨다. 위처럼 `--certificate-key`를 함께 주면 `kubeadm-certs` Secret에서 공유 인증서와 키를 내려받아 풀고, 자기 노드의 인증서와 정적 파드 매니페스트를 만든다. 공유 자료를 다른 경로로 미리 옮겨 두는 구성도 있다. Stacked 토폴로지라면 로컬 etcd를 기존 etcd 클러스터의 멤버로 더하고, External이라면 기존 외부 etcd에 클라이언트로 접속할 뿐 etcd 멤버 수는 그대로다. Stacked 구성에서 kubeadm은 새 etcd 멤버를 투표하지 않는 learner로 먼저 넣어 기존 로그를 따라잡게 한 뒤 투표 멤버로 올린다. learner는 승격 전까지 쿼럼 계산에 들지 않으므로, 따라잡는 동안 쿼럼이 커져 가용성이 떨어지지 않는다. Secret이 이미 지워졌으면, 공유 인증서와 키를 가진 기존 컨트롤 플레인에서 다시 올리고 새로 만든 인증서 키를 쓴다.
 
 ### 12.3 Worker 조인
 
 ```bash
 sudo kubeadm join lb.example.com:6443 \
-  --token <token> \
+  --token <토큰> \
   --discovery-token-ca-cert-hash \
-    sha256:<hash>
+    sha256:<CA 해시>
 ```
 
-워커의 join 주소도 LB다. kubelet이 API 서버에 말하는 경로가 노드 하나에 묶이면 그 노드가 죽을 때 워커가 전부 NotReady가 된다.
+워커가 붙는 주소도 공유 엔드포인트다. kubelet이 API 서버에 닿는 경로가 컨트롤 플레인 한 대에 묶이면, 그 한 대가 멈출 때 그 경로를 쓰는 워커가 상태 보고와 Lease 갱신을 하지 못한다. 공유 엔드포인트는 다른 API 서버로 다시 연결할 길을 준다.
 
 ### 12.4 3대 클러스터가 죽고 살아나는 순서
 
-kubeadm이 아니어도 같은 구조를 k3s로 만들 수 있다. 첫 서버를 `--cluster-init`으로, 나머지 둘을 첫 서버의 토큰으로 붙이면 내장 etcd 3대의 Stacked 클러스터가 되고, 앞에 HAProxy를 둔다. 이 구성에서 서버를 하나씩 내렸다 올리면 다음 순서로 일이 벌어진다.
+Stacked 토폴로지로 컨트롤 플레인 세 대를 둔 클러스터에서 머신을 하나씩 잃고 되찾으면 다음 일이 일어난다.
 
-```bash
-# k3s로 같은 것을 만들면
-k3s server --cluster-init        # cp1
-k3s server --server https://cp1:6443 \
-  --token <node-token>    # cp2, cp3
-```
+| 상황 | 살아 있는 컨트롤 플레인 | 일어나는 일 | 왜 |
+|:-----|:-------------------|:----------|:---|
+| 한 대 정지 | 2/3 | 로드밸런서가 요청을 남은 두 대로 보내고 쓰기가 된다. etcd가 리더를 다시 뽑거나 연결을 다시 맺는 동안 잠시 실패하는 요청은 있을 수 있다. 멈춘 머신이 Lease를 쥔 리더였다면 남은 머신의 후보가 Lease를 가져간다. 멈춘 노드는 Node 컨트롤러가 일정 시간 뒤 Ready 조건을 Unknown으로 바꾼다(목록에는 NotReady로 보인다) | etcd의 과반수가 남아 있다 |
+| 두 대 정지 | 1/3 | etcd에 기대는 쓰기와 선형 읽기, Lease 갱신이 실패한다. 리더였던 컨트롤러 매니저와 스케줄러는 Lease를 갱신하지 못해 물러나고, 후보는 Lease를 얻지 못한 채 기다린다 | etcd가 과반수를 잃었다 |
+| 한 대 복구 | 2/3 | etcd가 리더를 다시 뽑고, API 서버의 `readyz`가 돌아오며, 리더가 된 컨트롤러가 그동안 밀린 차이를 줄인다 | 과반수를 되찾았다 |
 
-| 단계 | 한 일 | 일어나는 일 |
-|:-----|:-----|:----------|
-| 준비 | cp1 기동 | 수십 초 뒤 토큰 발급 |
-| | cp2, cp3 조인, HAProxy 기동 | 1분 안에 3대 Ready(`control-plane,etcd`) |
-| | Deployment 3개 배포 | 노드마다 하나씩 |
-| A | cp1 정지(2/3) | kubectl은 실패하지 않고 `readyz`의 etcd는 ok. 40초 남짓 뒤 cp1이 NotReady. 리스는 cp2, cp3로 이동. 새 Deployment가 cp2, cp3에 정상 배포. `kubernetes` 엔드포인트가 3개에서 2개로 |
-| B | cp2 정지(1/3) | kubectl은 연결이 끊긴다. LB 뒤에 남은 cp3는 응답하지 못한다. 리더였던 cp3의 컨트롤러 매니저는 리스 갱신에 실패해 10초 남짓 뒤 `leaderelection lost`로 종료 |
-| B' | 리스를 cp1이 쥔 상태에서 cp1, cp2를 연달아 정지 | cp3는 후보라 종료하지 않고 선출을 반복 |
-| C | cp2를 다시 기동(2/3) | 수십 초 뒤 API 응답, 두 노드 Ready, `readyz`의 etcd ok |
-
-한 대가 죽었을 때와 두 대가 죽었을 때의 차이가 둘째 원리다. 2/3에서는 etcd가 쓸 수 있으니 컨트롤러가 새 파드를 만들고 스케줄러가 배치해 아무 일도 없던 것처럼 돈다. 1/3에서는 API 서버가 답을 못 하고, 리더였던 컨트롤러 매니저는 자기 리스를 못 갱신해 물러난다. 복구는 쿼럼을 되찾는 순간부터 시작되고, etcd 멤버 재합류와 API 서버의 readyz가 돌아오는 데 수십 초가 든다. B와 B'에서 cp3의 운명이 갈리는 것도 그 원리다. 리더는 "갱신 못 하면 물러난다"는 규칙이 있어 죽고, 후보는 기다리는 것이 일이라 살아 있다.
-
-k3s는 컴포넌트가 한 프로세스라 컨트롤러 매니저가 물러나면 서버 프로세스 전체가 내려가고, 실제 기계에서는 systemd가 그것을 다시 올리며 containerd 아래의 파드는 그대로 돈다. kubeadm 클러스터라면 컨트롤러 매니저 정적 파드 하나만 재시작 루프에 들어가고 API 서버 파드는 남는다.
+한 대를 잃었을 때와 두 대를 잃었을 때의 차이가 둘째 원리다. 2/3에서는 etcd에 쓸 수 있으므로 컨트롤러가 새 파드를 만들고 스케줄러가 배치해 클러스터가 계속 돈다. 1/3에서는 쓰기가 막히고, 리더는 "갱신하지 못하면 물러난다"는 규칙에 따라 내려온다. 그동안에도 정상인 워커의 kubelet은 이미 받은 파드 명세에 따라 컨테이너를 관리하고 재시작한다. 멈추는 것은 새 파드의 배치와 다른 노드로의 대체처럼 클러스터 상태를 바꿔야 하는 일이다.
 
 ---
 
@@ -968,154 +739,111 @@ k3s는 컴포넌트가 한 프로세스라 컨트롤러 매니저가 물러나�
 
 ### 13.1 Kubernetes 최대 규모
 
-| 항목 | 공식 상한(v1.37 문서) | 현실 | 왜 |
-|:-----|:-------------------|:-----|:---|
-| 노드 수 | 5,000 | 1,000 미만이 보통 | 노드마다 kubelet이 API 서버에 상태를 보고하고 리스를 갱신한다 |
-| 전체 파드 | 150,000 | | etcd 크기와 watch 이벤트 양 |
-| 전체 컨테이너 | 300,000 | | |
-| 노드당 파드 | 110 | 30~50 | kubelet의 `maxPods` 기본값이 110이고, 노드의 allocatable pods에 그대로 보인다 |
+쿠버네티스는 다음 조건을 모두 만족하는 구성을 대상으로 설계된다.
 
-노드당 파드 수는 파드마다 IP가 필요하다는 사실과도 묶여 있다. 7.2의 노드당 /24는 주소 254개이고, 그중 110개를 파드가 쓰는 계산이다. 상한은 "이 조건을 전부 만족하는 구성을 지원한다"는 뜻이지 "여기까지 빠르다"는 뜻이 아니다. 문서는 큰 클러스터에서 컨트롤 플레인을 장애 영역마다 한두 대씩 두고 먼저 수직으로 키우라고 권하며, Event 객체를 별도 etcd로 빼는 방법을 소개한다.
+| 항목 | 상한 | 왜 |
+|:-----|:-----|:---|
+| 노드 수 | 5,000 | 노드마다 kubelet이 상태를 보고하고 Lease를 갱신해 API 서버와 etcd의 부하가 노드 수를 따라 커진다 |
+| 전체 파드 | 150,000 | 오브젝트 수가 etcd의 크기와 watch로 퍼지는 변경량을 정한다 |
+| 전체 컨테이너 | 300,000 | kubelet과 런타임이 보고하는 상태의 양이 컨테이너 수를 따른다 |
+| 노드당 파드 | 110 | kubelet의 `maxPods` 기본값이고, 노드의 할당 가능한 파드 수로 보인다 |
 
-### 13.2 규모별 사이징
+노드가 실제로 받을 수 있는 파드 수는 `maxPods`, 노드의 자원, 파드에 줄 수 있는 IP 수가 함께 정한다. IPv4 노드별 CIDR의 기본 마스크는 `/24`로 주소가 256개다. 이 가운데 파드에 줄 수 있는 수는 IPAM의 예약과 할당 방식에 따라 달라지고, `maxPods`와는 별개의 제약이다. 상한은 설계 기준이고, 강제로 막는 한도도, 그 안에서의 성능을 보장하는 값도 아니다.
 
-경험적인 기준이지 공식 표가 아니다.
+### 13.2 규모를 키우는 요인
 
-| 클러스터 규모 | 컨트롤 플레인 노드 스펙 | 용도 | 왜 |
-|:-----------|:-------------------|:-----|:---|
-| 1~5 노드 | 2 CPU, 4GB | 학습, 개인 | 3.1의 공식 최소값 위로 약간의 여유 |
-| 6~100 노드 | 4 CPU, 16GB | 팀, 중소 서비스 | API 서버의 watch 캐시와 etcd가 메모리를 먹는다 |
-| 101~500 노드 | 8 CPU, 32GB | 중대형 | 컨트롤러 매니저의 조정 루프가 객체 수에 비례 |
-| 500+ 노드 | 16+ CPU, 64GB+ | 엔터프라이즈 | 여기부터 External etcd와 전용 디스크를 고려 |
+컨트롤 플레인이 감당해야 할 일은 다음 요인에 따라 늘어난다.
 
-### 13.3 프로덕션 체크리스트
+| 요인 | 무엇이 늘어나나 | 왜 |
+|:-----|:-------------|:---|
+| 노드 수 | kubelet의 상태 보고와 Lease 갱신 요청 | 노드마다 주기적으로 API 서버에 쓴다 |
+| 오브젝트 수 | etcd의 데이터 크기, API 서버의 watch 캐시 메모리 | API 서버는 오브젝트를 메모리에 캐시해 watch와 목록 요청에 답한다 |
+| 변경 빈도 | watch 이벤트, 컨트롤러의 조정 작업 | 변경 하나가 그것을 지켜보는 모든 클라이언트에게 퍼진다 |
+| watch 연결 수 | API 서버가 유지하는 연결과 보내는 이벤트 | 클라이언트마다 지켜보는 대상의 변경을 받아 간다 |
+| Event 오브젝트 | 짧게 살며 많이 쓰이는 오브젝트 | Event를 별도의 etcd에 나눠 저장하는 구성이 있다 |
 
-| 항목 | 최소 | 권장 | 왜 |
-|:-----|:-----|:-----|:---|
-| 컨트롤 플레인 | 3 노드 | 3 노드 | 11절의 쿼럼. 3이면 유지보수 중 장애 허용이 0이니 5도 고려 |
-| etcd | 3 멤버 | 5 멤버, 필요하면 External | 두 대 장애 허용 |
-| 워커 | 2 노드 | 3+ 노드 | 노드 하나를 비워도(10장) 나머지가 파드를 받아야 한다 |
-| 로드밸런서 | 1대 | 2대(VIP나 DNS 페일오버) | 12절의 LB가 단일 장애점이 되면 컨트롤 플레인 3대가 무의미하다 |
+API 서버는 쿼럼이 없어 대수를 늘리면 요청을 나눠 받을 수 있지만, etcd는 멤버가 늘수록 합의 비용이 커진다. 두 구성 요소는 규모에 따라 서로 다른 방식으로 부담이 커진다.
+
+### 13.3 장애 허용 계산
+
+| 구성 요소 | 대수 | 견디는 장애 | 왜 |
+|:---------|:-----|:----------|:---|
+| 컨트롤 플레인(Stacked) | 3대 | 1대 | etcd 멤버 셋의 쿼럼이 2다 |
+| API 서버(External) | 2대 이상 | 한 대만 남아도 요청을 처리한다 | API 서버에는 쿼럼이 없어, etcd에 닿는 인스턴스가 하나라도 있으면 요청을 받는다. 남은 한 대의 처리 용량은 별개의 문제다 |
+| etcd | 5멤버 | 2멤버 | 쿼럼이 3이다(11.2) |
+| 워커 | N대 | 남은 노드가 파드를 받아 줄 수 있는 만큼 | 노드에 `not-ready`나 `unreachable`의 `NoExecute` taint가 붙으면, 파드는 자기 toleration이 허용하는 기간(일반 파드의 기본 300초) 동안 남았다가 API에서 축출된다. 복제 수를 유지하는 컨트롤러가 대체 파드를 만들고, 스케줄러가 배치 조건을 만족하는 노드를 찾는다. 통신이 끊긴 머신에서 기존 컨테이너가 실제로 멈추는지는 별개다 |
+| API 서버 앞 로드밸런서 | 1대 | 0 | 공통 접속 경로가 로드밸런서 한 대에 기대면, API 서버가 여러 대여도 그 경로에는 단일 장애점이 남는다 |
+
+여러 대를 두어도 같은 전원, 같은 네트워크 장비, 같은 호스트에 함께 기대면 한 번의 장애로 함께 멈춘다. 하나의 원인으로 함께 영향을 받는 범위를 장애 영역이라고 하고, 컨트롤 플레인과 etcd 멤버가 서로 다른 장애 영역에 나뉘어 있을 때 대수가 장애 허용으로 이어진다.
 
 ---
 
 ## 14. 트러블슈팅
 
-### 14.1 자주 겪는 증상
+### 14.1 증상과 원인
 
-| 증상 | 원인 | 왜 그렇게 되나 | 해결 |
-|:-----|:-----|:-------------|:-----|
-| kubelet이 안 뜬다, `kubeadm init` preflight 실패 | 스왑 켜짐 | `failSwapOn` 기본값 true(3.2) | `swapoff -a` 또는 kubelet 설정에 `failSwapOn: false` |
-| kubelet 반복 재시작(init 전) | 정상 | 설정 파일이 없어 kubeadm을 기다린다(5절) | 그냥 init |
-| kubelet 반복 재시작(init 후), 파드가 뜨자마자 죽음 | cgroup 드라이버 불일치 | containerd 1.x 등 RuntimeConfig 미지원 런타임(4.2) | containerd `SystemdCgroup = true` |
-| 노드 NotReady, CoreDNS Pending | CNI 미설치 | NetworkReady가 false(7절) | CNI 매니페스트 적용 |
-| 파드끼리 통신 안 됨 | 파드 CIDR 불일치, `ip_forward` 0 | CNI와 `--pod-network-cidr`이 다르거나 커널이 중계를 안 한다(3.4, 7.1) | 대역 통일, sysctl |
-| join 실패 | 토큰 만료(24h), 해시 불일치, 6443 차단 | 8절의 두 비밀 중 하나가 틀렸다 | `token create --print-join-command`, 방화벽 |
-| 1년 뒤 갑자기 `x509: certificate has expired` | 잎 인증서 만료 | 6.3의 1년 수명. 업그레이드를 1년 넘게 안 했다 | 14.3 |
-| API 서버 접근 불가(HA) | LB 장애, 인증서 SAN에 LB 이름 없음 | 12.1의 endpoint를 뒤늦게 바꿨다 | LB 이중화, 인증서 재발급 |
-| etcd 쓰기 실패, API 서버 503/EOF | 쿼럼 손실 | 11절. 과반수가 죽었다 | 멤버 복구. 쿼럼이 돌아오면 수십 초 안에 API도 돌아온다 |
-| 리더가 자주 바뀐다 | 네트워크 지연, 디스크 fsync 지연 | 하트비트 100ms를 놓친다(11.1) | SSD, `--heartbeat-interval`과 `--election-timeout` 조정 |
+같은 증상도 여러 계층에서 생긴다. 증상은 원인을 확정하는 답이 아니라, 실패한 단계와 확인할 범위를 좁히는 단서다.
+
+| 증상 | 먼저 볼 원인 | 왜 |
+|:-----|:-----------|:---|
+| kubelet이 시작하지 않는다 | 스왑이 켜져 있다 | `failSwapOn`의 기본값에서 kubelet이 스왑을 거부한다(3.2) |
+| init 전에 kubelet이 재시작을 되풀이한다 | 설정 파일이 만들어지기 전이다 | init이나 join이 `config.yaml`을 쓰기 전에는 kubelet이 기동하지 못한다(5.2) |
+| init 뒤에도 kubelet이 재시작을 되풀이하거나, 파드 샌드박스가 만들어지지 않는다 | cgroup 드라이버 불일치 | kubelet과 런타임이 서로 다른 방식으로 cgroup을 다룬다(4.2) |
+| 노드가 NotReady이고 클러스터 DNS가 Pending이다 | 파드 네트워크 구현이 없거나 초기화에 실패했다 | 런타임이 네트워크가 준비되지 않았다고 답한다(7절) |
+| 파드끼리 통신하지 못한다 | 파드 대역 불일치, `ip_forward`가 꺼져 있다 | 네트워크 구현의 대역이 노드에 할당된 대역과 다르거나, 중계가 필요한 구성에서 노드가 패킷을 중계하지 않는다(3.4, 7.1) |
+| join이 실패한다 | 토큰 만료, CA 해시 불일치, 6443 포트 차단, CSR 처리 실패 | 발견과 TLS 부트스트랩의 어느 단계가 막혔다(8절) |
+| TLS 인증서의 유효기간 검증이 실패한다 | 사용 중인 인증서의 기한 경과 | CA가 서명한 인증서의 기본 수명은 1년이고, 갱신 범위 밖의 인증서나 복사본이 기한을 넘겼을 수 있다(6.3, 14.3) |
+| HA 클러스터에서 API 서버에 닿지 못한다 | 로드밸런서 장애, 인증서 SAN에 엔드포인트 이름이 없다 | 로드밸런서가 단일 장애점이거나, 엔드포인트를 나중에 바꿨다(12.1) |
+| API 서버가 쓰기 요청에 실패한다 | etcd 쿼럼 손실, etcd 공간 경보 | 투표 멤버의 과반수와 통신이 끊겼거나, NOSPACE 경보로 쓰기가 막혔다(11절, 11.4) |
+| 멤버가 모두 돌고 있는데 etcd 리더가 바뀐다 | 네트워크 지연, 디스크 동기화 지연, 프로세스 실행 지연 | 리더의 메시지가 선출 제한 시간 안에 닿지 않아 선거가 반복된다(11.1) |
 
 ### 14.2 로그 및 디버깅
 
-```bash
-# kubelet (systemd)
-sudo journalctl -u kubelet -f
-
-# 컨테이너 (CRI)
-sudo crictl ps -a
-sudo crictl logs <container-id>
-
-# 컨트롤 플레인 파드
-kubectl -n kube-system logs \
-  kube-apiserver-cp1
-kubectl -n kube-system get pods -o wide
-
-# 이벤트 전체
-kubectl get events -A \
-  --sort-by=.lastTimestamp
-```
-
-kubelet 로그가 첫째인 이유는 첫째 원리다. 컨트롤 플레인 파드를 띄우는 것이 kubelet이므로 API 서버가 안 뜨는 상황에서 `kubectl logs`는 쓸 수 없고, kubelet 로그와 `crictl`만 남는다. 진단 순서 전체는 [14](../14-troubleshooting)장 8절과 9절에서 본다.
+API 서버에 닿지 못하면 API를 거치는 상태 조회와 로그 확인을 쓸 수 없다. 스케줄러나 컨트롤러 매니저가 멈춰도 API 서버가 응답하면 API로 볼 수 있으므로, 이 구분은 API 서버의 응답 여부에 달려 있다. API 서버가 응답하지 않아도 노드에는 API 서버를 거치지 않는 관찰 경로가 남는다. 컨트롤 플레인 파드를 띄우는 것이 kubelet이고, kubelet이 시스템 서비스로 돌면 그 로그는 호스트의 서비스 로그에 있다. 런타임도 직접 관찰할 수 있다. CRI 클라이언트인 `crictl`은 API 서버 없이 런타임에 직접 요청하므로, 멈춘 컨테이너까지 포함한 컨테이너 상태와 로그를 볼 수 있다. 정적 파드 매니페스트와 노드에 남는 컨테이너 로그 파일도 API 서버 없이 볼 수 있다. API 서버가 응답하면 컨트롤 플레인 파드의 로그와 이벤트를 API로 본다.
 
 ### 14.3 인증서 관리
 
-```bash
-kubeadm certs check-expiration
-sudo kubeadm certs renew all
-# 정적 파드는 매니페스트를 옮겨 재시작
-M=/etc/kubernetes/manifests
-sudo mkdir -p /root/m
-sudo mv $M/*.yaml /root/m/
-sleep 20   # kubelet이 파드를 내린다
-sudo mv /root/m/*.yaml $M/
-```
+`kubeadm certs check-expiration`은 그 노드에서 kubeadm이 관리하는 인증서와 kubeconfig 안의 인증서마다 만료 시점과 남은 기간을 보여 준다. `kubeadm certs renew`는 기존 인증서의 주체와 SAN을 그대로 두고 기존 CA로 새 기한의 인증서를 서명한다. 접속 주소가 바뀌어 SAN을 바꾸는 일은 갱신과 다른 작업이다. `kubeadm upgrade`는 기본으로 업그레이드하는 그 컨트롤 플레인 노드에서 kubeadm이 관리하는, CA가 아닌 인증서를 함께 갱신한다. CA 자신, 외부 CA가 관리하는 인증서, 따로 복사해 둔 kubeconfig는 이 갱신의 범위 밖이어서, 업그레이드를 거쳐도 기한을 넘길 수 있다.
 
-갓 만든 클러스터에서 `check-expiration`을 돌리면 잎 인증서 열한 개(admin.conf, apiserver, apiserver-etcd-client, apiserver-kubelet-client, controller-manager.conf, etcd-healthcheck-client, etcd-peer, etcd-server, front-proxy-client, scheduler.conf, super-admin.conf)가 전부 `364d`, CA 셋이 `9y`로 나온다. `renew apiserver`를 하면 만료일이 그날부터 1년으로 다시 찍힌다. `kubeadm upgrade`가 매번 갱신해 주므로 1년 안에 한 번은 업그레이드하는 클러스터에서는 만료를 볼 일이 없고, 그러지 못한 클러스터가 1년째 되는 날 깨진다. 갱신 뒤 컨트롤 플레인 파드를 다시 띄워야 하는 이유는 프로세스가 인증서 파일을 시작할 때만 읽기 때문이다. 정적 파드는 `kubectl delete`로 지울 수 없어 매니페스트를 잠시 치우는 방법을 쓴다. kubelet 자신의 클라이언트 인증서는 이 목록에 없다. kubelet은 만료 전에 스스로 CSR을 내 갱신한다(`rotateCertificates`).
+컨트롤 플레인 구성 요소가 쓰는 인증서를 갱신하면, 새 인증서를 반영하려고 그 구성 요소를 다시 띄워야 할 수 있다. 모든 구성 요소가 바뀐 인증서를 실행 중에 다시 읽지는 않기 때문이다. API에 보이는 정적 파드는 kubelet이 만든 거울(mirror) 파드라서, 그것을 지워도 실제 컨테이너는 다시 시작되지 않는다. 정적 파드는 매니페스트 파일로 관리되므로, 다시 띄우는 일도 매니페스트를 거친다. 매니페스트가 디렉터리에서 사라지면 kubelet이 파드를 내리고, 돌아오면 새로 띄운다. Stacked 구성에서 로컬 etcd를 포함한 매니페스트가 한꺼번에 사라지면 그 노드의 API 서버와 etcd 멤버가 함께 멈춰, 그동안 그 노드의 컨트롤 플레인이 통째로 빠진다. `admin.conf`의 클라이언트 인증서를 갱신해도, 이전에 복사해 둔 kubeconfig에는 기존 인증서가 남으므로 그 복사본에는 갱신된 자격을 따로 반영해야 한다. kubelet 자신의 클라이언트 인증서는 이 목록과 따로, 회전이 켜져 있으면 만료가 다가올 때 kubelet이 스스로 CSR을 내고, 승인과 서명을 거쳐 새 인증서로 바꾼다. kubelet이 서버로서 쓰는 서빙 인증서는 이것과 별도로 관리된다.
 
 ### 14.4 클러스터 리셋
 
-```bash
-sudo kubeadm reset
-# reset이 지우지 않는 것들
-sudo rm -rf /etc/cni/net.d
-rm -rf $HOME/.kube/config
-sudo iptables -F
-sudo iptables -t nat -F
-sudo iptables -t mangle -F
-sudo iptables -X
-sudo crictl rm -af
-sudo crictl rmi -a
-```
+`kubeadm reset`은 그 노드에서 init이나 join이 만든 상태를 할 수 있는 만큼 되돌린다. 단계는 preflight, remove-etcd-member, cleanup-node다. Stacked 구성의 컨트롤 플레인이라면 로컬 etcd 멤버를 etcd 클러스터에서 빼고 그 데이터를 정리한다. 노드 정리 단계는 `/etc/kubernetes`의 매니페스트, 인증서, kubeconfig와 `/var/lib/kubelet`의 로컬 상태를 할 수 있는 만큼 정리한다. 외부 etcd의 데이터는 건드리지 않는다.
 
-`kubeadm reset`의 단계는 preflight, remove-etcd-member, cleanup-node 셋이다. 컨트롤 플레인이면 로컬 etcd를 클러스터에서 탈퇴시키고, 매니페스트와 `/var/lib/kubelet`, `/etc/kubernetes`를 지운다. CNI 설정과 iptables 규칙은 kubeadm이 만든 것이 아니라서 남는다. 워커를 지울 때는 먼저 `kubectl drain`으로 파드를 옮기고 `kubectl delete node`를 한 뒤 그 노드에서 reset한다. `drain`을 하면 그 노드의 파드가 다른 노드로 옮겨 가고 노드는 `Ready,SchedulingDisabled`가 되며, `delete node`를 하면 목록에서 사라지지만 노드 위의 kubelet 프로세스는 그대로 돈다. 노드 객체 삭제는 등록 해제일 뿐 기계를 끄는 것이 아니다. 절차 전체는 [10](../10-cluster-maintenance)장 2절이다.
+| reset이 남기는 것 | 왜 |
+|:----------------|:---|
+| CNI 설정(`/etc/cni/net.d`) | CNI가 놓은 것이라 kubeadm이 지우지 않는다 |
+| iptables, nftables, IPVS 규칙 | kube-proxy와 CNI가 만든 규칙이다 |
+| 사용자의 kubeconfig | 사용자가 복사해 둔 파일이다 |
+| 외부 etcd의 데이터 | 노드 밖의 저장소다 |
+
+남는 것마다 만든 주체가 다르므로, 정리할 때도 그 주체의 방식으로 따로 정리한다. 호스트의 방화벽 규칙을 통째로 지우면 쿠버네티스와 관계없는 규칙까지 사라질 수 있다.
+
+노드를 클러스터에서 빼는 순서는 이렇다. 먼저 노드를 비운다(drain). drain은 노드에 새 파드가 놓이지 않게 하고 파드의 퇴거를 요청할 뿐, 파드를 옮기지는 않는다. 복제 수를 유지하는 컨트롤러는 축출된 파드를 대신할 새 파드를 만들고, 스케줄러가 배치 조건을 만족하는 다른 노드를 찾는다. 노드마다 하나씩 뜨는 DaemonSet 파드는 다른 노드로 옮길 대상이 아니어서 drain이 따로 다룬다. 다음에 그 노드에서 reset해 kubelet의 설정과 인증서를 지운다. 마지막으로 노드 오브젝트를 지운다(`kubectl delete node`). 노드 오브젝트를 지우는 것은 API에서 등록을 지우는 일일 뿐이어서, 머신 쪽을 정리하지 않은 채 지우면 그 머신의 kubelet은 그대로 돌고, 설정과 유효한 자격이 남아 있으므로 다시 시작할 때 노드를 다시 등록한다.
 
 ---
 
-## 15. 명령어 요약
+## 15. 구성 상태가 남는 자리
 
-```bash
-# 사전 설정
-sudo swapoff -a
-sudo modprobe overlay br_netfilter
+클러스터의 구성 상태는 노드의 로컬 파일과 네트워크 설정, API로 다루는 오브젝트, 클라이언트가 가진 자격에 걸쳐 있고, API 오브젝트의 영속 상태는 etcd에 저장된다. 하나의 명령이 이 모두를 바꾸지 않는다. 14.3의 갱신과 14.4의 reset이 각각 일부만 건드리는 이유다. 첫째 원리의 결과물을 자리별로 모으면 다음과 같다.
 
-# 부트스트랩
-kubeadm config images pull
-kubeadm init --pod-network-cidr=...
-kubeadm init --control-plane-endpoint \
-  LB:6443 --upload-certs
-kubeadm join LB:6443 --token T \
-  --discovery-token-ca-cert-hash \
-    sha256:H
-kubeadm token create \
-  --print-join-command
-kubeadm reset
-
-# kubectl
-mkdir -p $HOME/.kube
-sudo cp /etc/kubernetes/admin.conf \
-  $HOME/.kube/config
-
-# 상태
-kubectl cluster-info
-kubectl get nodes -o wide
-kubectl get pods -n kube-system
-kubectl get --raw '/readyz?verbose'
-
-# HA 상태
-kubectl -n kube-system get lease
-kubectl -n kube-system get lease \
-  kube-controller-manager
-
-# etcd
-etcdctl endpoint health --cluster
-etcdctl member list -w table
-etcdctl endpoint status -w table
-
-# 인증서
-kubeadm certs check-expiration
-kubeadm certs renew all
-```
+| 결과물 | 자리 | 왜 |
+|:------|:----|:---|
+| PKI | `/etc/kubernetes/pki` | 구성 요소 사이의 TLS와 클라이언트 인증의 근거다 |
+| kubeconfig | `/etc/kubernetes/*.conf` | 관리자, kubelet, 컨트롤러 매니저, 스케줄러가 API 서버에 접속하는 자격이다 |
+| 정적 파드 매니페스트 | `/etc/kubernetes/manifests` | kubelet이 API 서버 없이 컨트롤 플레인을 띄운다 |
+| kubelet 설정 | `/var/lib/kubelet/config.yaml` | kubelet이 시작할 때 읽는다 |
+| kubeadm 설정 | `kube-system`의 `kubeadm-config` ConfigMap | join과 upgrade가 클러스터 공통 설정을 읽는다 |
+| kubelet 공통 설정 | `kube-system`의 `kubelet-config` ConfigMap | 노드들이 공유하는 kubelet 설정의 기준이고, 노드마다 실행 환경에 맞는 값이 더해진다 |
+| 부트스트랩 토큰 | `kube-system`의 `bootstrap-token-<ID>` Secret | 새 노드가 처음 인증하는 자격이다 |
+| `cluster-info` | `kube-public`의 ConfigMap | 새 노드가 인증 없이 CA와 API 서버 주소를 받아 간다 |
+| kubelet 클라이언트 인증서 | `/var/lib/kubelet/pki` | 회전된 노드 자격이 여기에 남는다 |
+| 공유 인증서와 키 | `kube-system`의 `kubeadm-certs` Secret | 추가 컨트롤 플레인이 받아 가도록 잠시만 남는다 |
+| CNI 설정 | `/etc/cni/net.d` | 런타임이 파드를 이을 네트워크 구성을 정한다 |
+| Service 전달 규칙 | 노드의 커널 네트워크 상태 | kube-proxy나 그것을 대신하는 구현이 Service 요청을 엔드포인트로 보낸다 |
+| 사용자 kubeconfig | 클라이언트가 쓰는 설정 파일 | `admin.conf`를 복사해 쓰면 원본과 따로 관리자 자격의 복사본이 남는다 |
+| etcd 데이터 | `/var/lib/etcd` | Stacked 토폴로지에서 컨트롤 플레인 노드에 남는 클러스터 상태다 |
 
 ---
 
@@ -1123,30 +851,37 @@ kubeadm certs renew all
 
 | 개념 | 설명 | 왜 |
 |:-----|:-----|:---|
-| 설치 선택 | 학습은 Docker Desktop, Minikube, kind, k3s. 팀은 kind나 k3s. 운영은 관리형 또는 kubeadm HA | 컨트롤 플레인을 누가 운영하는가의 문제다 |
-| kubeadm | 인증서, kubeconfig, 정적 파드, 토큰을 만드는 부트스트랩 도구 | kubelet, 런타임, CNI, LB는 밖이다 |
-| 사전 준비 | 스왑(기본값은 off), `overlay`와 `br_netfilter`, `ip_forward=1`, 포트 | kubelet이 거부하거나 파드 통신이 끊긴다 |
-| 런타임 | containerd 2.x, systemd 호스트면 `SystemdCgroup = true` | 1.34부터 kubelet이 런타임의 드라이버를 따라가지만 짝은 맞아야 한다 |
-| init 순서 | certs → kubeconfig → 매니페스트 → kubelet-start → 토큰 → 애드온 | 인증서가 있어야 나머지가 있다 |
-| CNI | 설치 전까지 NotReady. `--pod-network-cidr`과 대역을 맞춘다 | 노드마다 /24를 잘라 주고 그 사이를 이어 주는 것이 CNI다 |
-| join | 토큰(24h)은 클러스터가 노드를, CA 해시는 노드가 클러스터를 믿게 한다 | 두 방향의 신뢰 |
-| HA | API 서버는 LB 뒤에 여러 대, 컨트롤러와 스케줄러는 리스로 한 대, etcd는 과반수 | 상태와 결정을 따로 본다 |
-| etcd 쿼럼 | `floor(N/2)+1`, 홀수 3 또는 5. 2/3은 정상, 1/3은 쓰기 불가 | 과반수가 살아야 쓴다 |
-| 인증서 | 잎 1년, CA 10년. 업그레이드가 갱신한다 | 1년 넘게 방치한 클러스터가 깨지는 이유 |
+| 설치 형태 | 배치 규모(한 머신, 여러 머신)와 운영 책임(직접 운영, 관리형) | 컨트롤 플레인을 어디에 몇 대로 두고 누가 운영하는가의 선택이다 |
+| kubeadm | 인증서, kubeconfig, 정적 파드, 토큰을 만드는 부트스트랩 도구 | 머신, 런타임, kubelet 설치, CNI, 로드밸런서는 밖이다 |
+| 노드 준비 | 스왑 설정과 통신 경로, 런타임과 네트워크 구현이 쓰는 커널 기능 | 쓰는 기능이 구성마다 달라 필요한 커널 설정도 달라진다 |
+| 런타임 | CRI 소켓, systemd 호스트에서는 systemd cgroup 드라이버 | kubelet과 런타임의 cgroup 관리자가 하나여야 한다 |
+| 버전 스큐 | kubectl은 위아래 하나, kubelet과 kube-proxy와 컨트롤러 매니저와 스케줄러는 API 서버보다 높지 않게. 통신하는 모든 API 서버와 함께 맞춘다 | HA에서는 서로 다른 버전의 API 서버가 함께 돌 수 있다 |
+| init 순서 | 인증서, kubeconfig, 매니페스트, kubelet 시작, 토큰, 애드온 | 인증서가 있어야 나머지가 있다 |
+| CNI | 런타임이 파드 네트워크 연결을 요청하는 규격. 구현이 없으면 노드가 Ready가 되지 않는다 | 노드별 대역, 파드 주소, 노드 사이 경로는 서로 다른 역할이고, 맡는 주체는 구현에 따라 다르다 |
+| join | 발견에서 CA 해시로 클러스터를 확인하고, TLS 부트스트랩에서 토큰으로 노드 인증서를 받는다 | 두 방향의 신뢰 |
+| HA | API 서버는 로드밸런서 뒤에 여러 대, 컨트롤러와 스케줄러는 Lease로 한 대, etcd는 과반수 | 상태와 결정과 요청 처리를 따로 본다 |
+| etcd 쿼럼 | `floor(N/2)+1`, N은 등록된 투표 멤버 수. 과반수가 통신해야 쓰고 선형 읽기를 한다 | 홀수에서 다음 짝수로 늘려도 견디는 장애 수는 같다 |
+| 인증서 | 기본 CA 10년, CA가 아닌 인증서 1년. 컨트롤 플레인 업그레이드가 그 노드에서 kubeadm이 관리하는 CA가 아닌 인증서를 갱신한다 | 갱신 범위 밖의 인증서와 복사본은 따로 기한을 넘길 수 있다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **kubeadm**: 공식 클러스터 부트스트랩 CLI. init, join, upgrade, reset, certs, token
-- **Control Plane**: API 서버, 스케줄러, 컨트롤러 매니저, etcd. 옛 이름 Master
-- **정적 파드(Static Pod)**: API 서버 없이 kubelet이 매니페스트 디렉터리를 보고 띄우는 파드. 컨트롤 플레인이 이것이다
-- **부트스트랩 토큰**: `id.secret` 형식의 24시간짜리 조인 자격. `system:bootstrappers` 그룹
-- **CA 해시(discovery-token-ca-cert-hash)**: 새 노드가 클러스터의 CA 공개키를 확인하는 SHA-256 값
-- **CNI**: 파드에 네트워크를 붙이는 플러그인 규격. Flannel, Calico, Cilium
+- **kubeadm**: 쿠버네티스가 제공하는 클러스터 부트스트랩 도구. init, join, upgrade, reset, certs, token
+- **정적 파드**: API 서버 없이 kubelet이 매니페스트 디렉터리를 보고 띄우는 파드. kubeadm은 컨트롤 플레인을 이것으로 띄운다
+- **거울 파드**: kubelet이 정적 파드를 API에 보여 주려고 만드는 파드 오브젝트
+- **부트스트랩 토큰**: `<ID>.<비밀>` 형식의 조인용 임시 자격. `system:bootstrappers` 그룹으로 인증된다
+- **CA 해시**: 새 노드가 클러스터의 CA 공개키를 확인하는 SHA-256 값
+- **TLS 부트스트랩**: kubelet이 토큰으로 인증해 CSR을 내고 자기 클라이언트 인증서를 받는 과정
+- **CRI**: kubelet이 런타임에 파드와 컨테이너를 요청하는 인터페이스
+- **OCI 런타임**: 격리와 자원 설정을 적용해 컨테이너 프로세스를 띄우는 실행기. runc, crun
 - **cgroup 드라이버**: kubelet과 런타임이 cgroup을 다루는 방식. systemd 또는 cgroupfs
-- **Stacked etcd**: 컨트롤 플레인 노드에 etcd를 함께 두는 토폴로지. kubeadm 기본
-- **External etcd**: etcd 클러스터를 따로 운영하는 토폴로지
-- **Quorum**: Raft 합의에 필요한 과반수, `floor(N/2)+1`
-- **Lease**: 컨트롤러 매니저와 스케줄러가 리더 한 대를 정하는 객체. 15초 수명, 10초 갱신 기한
-- **Managed Kubernetes**: 클라우드가 컨트롤 플레인을 운영하는 서비스(GKE, EKS, AKS)
-- **Turnkey**: 직접 설치하고 운영하는 방식(kubeadm, Kops, RKE2, OpenShift)
+- **SAN**: 인증서가 유효한 이름과 주소의 목록
+- **IPAM**: 파드에 IP 주소를 나눠 주는 일, 또는 그 일을 하는 플러그인
+- **버전 스큐**: 구성 요소 사이에 허용되는 버전 차이
+- **Stacked etcd**: 컨트롤 플레인 노드에 etcd 멤버를 함께 두는 토폴로지. kubeadm의 기본
+- **External etcd**: etcd 클러스터를 별도의 머신에 두는 토폴로지
+- **쿼럼**: Raft 합의에 필요한 투표 멤버의 과반수, `floor(N/2)+1`
+- **learner**: 투표하지 않고 로그만 따라잡는 etcd 멤버. 쿼럼 계산에 들지 않는다
+- **Lease**: 주체가 자기 활동을 기록하고 갱신하는 오브젝트. 리더 선출, 노드 하트비트, API 서버 신원 표시에 쓰인다
+- **장애 영역**: 하나의 원인으로 함께 영향을 받는 범위
+- **관리형 쿠버네티스**: 클라우드 제공자가 컨트롤 플레인을 운영하는 서비스
 {{< /callout >}}
