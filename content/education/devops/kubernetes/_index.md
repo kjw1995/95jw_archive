@@ -12,7 +12,7 @@ sidebar:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [입문](01-introduction) | 컨테이너의 발전과 쿠버네티스 등장 배경 |
+| [입문](01-introduction) | 컨테이너와 런타임, 클러스터 구조와 제어 루프 |
 | [핵심 개념](02-core-concepts) | 컴포넌트, 파드, 워크로드, 네임스페이스 |
 | [클러스터 구성](03-cluster-setup) | kubeadm 설치, HA 설계, etcd 클러스터링 |
 | [워크로드 관리](04-workloads) | Deployment, ConfigMap, Secret, 롤링 업데이트 |
