@@ -24,6 +24,6 @@ sidebar:
 | [클러스터 유지보수](10-cluster-maintenance) | 노드 유지보수, 업그레이드, etcd 백업·복원 |
 | [Helm](11-helm) | 패키지 매니저, Chart 구조, 템플릿 |
 | [Kustomize](12-kustomize) | Base/Overlay, Transformers, Patches |
-| [CI/CD](13-cicd) | Jenkins, ArgoCD, GitOps |
+| [CI/CD](13-cicd) | CI와 CD의 경계, GitOps, 비밀과 점진 배포 |
 | [트러블슈팅](14-troubleshooting) | Application, Control Plane, Worker Node 진단 |
 | [JSONPath](15-jsonpath) | kubectl JSONPath 쿼리, Custom Columns |
