@@ -25,5 +25,5 @@ sidebar:
 | [Helm](11-helm) | 패키지 매니저, Chart 구조, 템플릿 |
 | [Kustomize](12-kustomize) | Base/Overlay, Transformers, Patches |
 | [CI/CD](13-cicd) | CI와 CD의 경계, GitOps, 비밀과 점진 배포 |
-| [트러블슈팅](14-troubleshooting) | Application, Control Plane, Worker Node 진단 |
+| [트러블슈팅](14-troubleshooting) | 멈춘 단계와 기록과 범위로 원인 좁히기 |
 | [JSONPath](15-jsonpath) | kubectl JSONPath 쿼리, Custom Columns |
