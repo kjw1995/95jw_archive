@@ -17,7 +17,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [서블릿](03-servlet) | 컨테이너와의 약속, 생명주기, HTTP 메서드와 URL 패턴으로 고르기 |
 | [서블릿 기초](04-servlet-basic) | 폼과 매개변수, 인코딩, 본문과 응답의 형식, GET과 POST |
 | [서블릿 비즈니스 로직](05-servlet-business-logic) | SQL과 값의 분리, 커넥션 풀, 서비스와 DAO, 트랜잭션 |
-| [서블릿 확장 API](06-servlet-extension-api) | 포워드, 바인딩, ServletContext |
+| [서블릿 확장 API](06-servlet-extension-api) | forward와 include와 리다이렉트, 속성의 세 범위, 설정값 |
 | [쿠키와 세션](07-cookie-and-session) | 세션 트래킹, Cookie, HttpSession |
 | [필터와 리스너](08-filter-and-listener) | 속성/스코프, Filter, Listener |
 | [JSP 등장 배경](09-jsp-intro) | JSP 변환 과정, 디렉티브 태그 |
