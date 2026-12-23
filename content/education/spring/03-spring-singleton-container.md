@@ -1,7 +1,7 @@
 ---
 title: "03. 싱글톤 컨테이너"
-description: "스프링 싱글톤 컨테이너의 동작 원리와 주의사항을 상세히 알아본다"
-summary: "싱글톤 패턴의 문제점 해결, @Configuration과 CGLIB를 통한 싱글톤 보장 메커니즘"
+description: "객체 하나를 함께 쓰는 까닭, 그 하나를 컨테이너가 지키는 방법, 함께 쓰는 객체가 지켜야 할 것"
+summary: "싱글톤 패턴과 싱글톤 빈의 차이, 상태를 갖지 않는 설계, @Configuration의 프록시"
 date: 2025-01-06
 weight: 3
 aliases:
@@ -10,540 +10,417 @@ draft: false
 toc: true
 ---
 
-## 1. 웹 애플리케이션과 싱글톤
+스프링 컨테이너는 따로 정하지 않으면 빈마다 객체를 하나만 만들어, 그 빈을 쓰는 모든 곳에 같은 객체를 준다. 여러 요청이 동시에 들어와도 주문을 처리하는 객체는 하나다. 이 장은 왜 하나로 충분한지, 하나라는 것을 누가 지키는지, 하나를 함께 쓰면 무엇을 조심해야 하는지를 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### 순수 DI 컨테이너의 문제
+첫째, **요청의 값을 갖지 않고 여러 스레드가 안전하게 쓸 수 있는 객체는 하나를 함께 써도 된다.** 그런 객체라면 여러 개를 만들어도 모두 같은 일을 한다.
 
-웹 애플리케이션은 보통 여러 고객이 동시에 요청을 보낸다. 순수한 DI 컨테이너는 요청이 들어올 때마다 새로운 객체를 생성해서 반환하므로, 트래픽이 많은 환경에서는 메모리와 GC 부하가 급격히 증가한다.
+둘째, **하나라는 것은 클래스가 아니라 컨테이너가 지킨다.** 클래스가 스스로 하나를 지키고 쓰는 쪽이 그 클래스의 정적 메서드를 직접 부르면, 쓰는 쪽이 그 클래스에 묶인다. 밖에서 관리하면 클래스는 평범하게 남는다.
+
+셋째, **함께 쓰는 객체에는 한 요청의 값을 두지 않는다.** 필드는 모든 요청이 함께 보는 자리다. 요청마다의 값은 매개변수와 지역 변수로 지나간다.
+
+---
+
+## 1. 왜 하나를 함께 쓰나
+
+조립 코드를 그대로 부르면 부를 때마다 객체가 새로 생긴다.
 
 ```java
-public class AppConfig {
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
+class MemberRepository {
+  String nameOf(long id) {
+    return "member-" + id;
+  }
+}
 
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
+class OrderService {
+  final MemberRepository members;
+
+  OrderService(MemberRepository m) {
+    this.members = m;
+  }
+
+  String receipt(long id, int price) {
+    return members.nameOf(id)
+        + ":" + price;
+  }
+}
+
+class PlainConfig {
+  OrderService orderService() {
+    return new OrderService(
+        memberRepository());
+  }
+
+  MemberRepository memberRepository() {
+    return new MemberRepository();
+  }
 }
 ```
 
+`orderService()`를 두 번 부르면 `OrderService`가 둘, `MemberRepository`도 둘 생긴다. 요청마다 이렇게 만들면 요청의 수만큼 같은 객체의 묶음이 생겼다 사라진다. 그런데 이 객체들은 서로 다를 까닭이 없다. 필드에는 다른 일하는 객체가 있을 뿐이고, 누가 무엇을 주문했는지는 매개변수로 들어온다.
+
+| 구분 | 일을 하는 객체 | 값을 담는 객체 | 왜 |
+|:----|:---------|:---------|:---|
+| 예 | 주문 처리, 회원 저장소 | 회원 한 명, 주문 한 건 | 앞의 것은 방법을, 뒤의 것은 내용을 갖는다 |
+| 필드에 있는 것 | 함께 일할 객체, 바뀌지 않는 설정 | 그 하나에만 해당하는 값 | 앞의 것은 누가 써도 같고, 뒤의 것은 저마다 다르다 |
+| 몇 개가 필요한가 | 하나를 함께 쓸 수 있다 | 서로 다른 내용을 나타내려면 따로 필요하다 | 앞의 것은 여럿 만들어도 하는 일이 같다 |
+
+첫째 원리다. 하나로 두면 얻는 것은 객체를 만드는 비용만이 아니다. 작은 객체 하나를 만드는 비용은 크지 않지만, 일을 하는 객체는 다른 객체를 줄줄이 필요로 해 하나를 만들면 묶음이 함께 생긴다. 만드는 데 비용이 드는 객체를 함께 쓰면 그 비용도 줄고, 연결을 모아 두는 객체나 여러 요청이 함께 쓰는 캐시는 하나를 나눠 써야 요청 사이에서 자원을 다시 쓸 수 있다.
+
+---
+
+## 2. 클래스가 스스로 하나를 지킬 때
+
+하나만 만들게 하는 고전적인 방법은 클래스가 그것을 강제하는 것이다. 생성자를 막고, 하나 만들어 둔 것을 정해진 메서드로만 준다. 이것이 싱글톤 패턴이다.
+
 ```java
-@Test
-void pureContainer() {
-    AppConfig appConfig = new AppConfig();
+class Settings {
+  private static final Settings INSTANCE
+      = new Settings();
 
-    MemberService memberService1 = appConfig.memberService();
-    MemberService memberService2 = appConfig.memberService();
+  private Settings() { }
 
-    // 서로 다른 객체
-    assertThat(memberService1).isNotSameAs(memberService2);
+  static Settings getInstance() {
+    return INSTANCE;
+  }
+
+  int discountRate() { return 10; }
+}
+
+class PriceService {
+  int pay(int price) {
+    // 구현의 이름이 여기 있다
+    int rate = Settings.getInstance()
+        .discountRate();
+    return price - price * rate / 100;
+  }
 }
 ```
 
+| 만드는 때 | 방법 | 왜 |
+|:------|:---|:---|
+| 클래스가 초기화될 때 | 위처럼 `static final` 필드에 바로 만든다 | 클래스 초기화는 자바가 한 번만, 스레드에 안전하게 한다 |
+| 처음 달라고 할 때 | `static` 중첩 클래스의 `static final` 필드에 둔다 | 중첩 클래스는 그 필드를 처음 읽을 때 초기화된다. 직접 동기화 코드를 쓰지 않고도 안전하게 미룬다 |
+| 열거 상수로 | 상수가 하나인 `enum` | 직렬화나 리플렉션으로 둘째 객체를 만드는 것까지 자바가 막는다 |
+
+어느 방법이든 정해 둔 길로는 같은 객체가 나온다. 문제는 그 규칙이 클래스 안에 있고, 쓰는 쪽이 그 길을 직접 부른다는 것이다.
+
+| 잃는 것 | 어떻게 | 왜 |
+|:----|:----|:---|
+| 역할에만 의존하기 | 쓰는 쪽이 `Settings.getInstance()`를 부른다 | 정적 메서드는 재정의되지 않아, 부르는 쪽이 어느 클래스의 것인지를 알아야 한다 |
+| 바꿔 끼우기 | 다른 구현을 쓰려면 쓰는 쪽을 고친다 | 고르는 일이 쓰는 쪽에 있다 |
+| 테스트마다 새로 시작하기 | 바뀌는 상태가 있으면 앞 테스트가 남긴 값이 뒤 테스트에 보일 수 있다 | 객체가 클래스와 수명을 같이해, 새로 만들 길이 막혀 있다 |
+| 필요한 것이 보이기 | 생성자에 드러나지 않는다 | 메서드 안에서 부르므로 코드를 읽어야 안다 |
+| 상속 | `private` 생성자라 밖에서 확장할 수 없다 | 하위 클래스는 상위 생성자를 불러야 한다 |
+
+---
+
+## 3. 컨테이너가 하나를 지킬 때
+
+둘째 원리다. 스프링은 "하나"라는 규칙을 클래스에서 빼내 컨테이너에 둔다. 컨테이너는 처음 만든 객체를 이름과 함께 보관했다가, 같은 빈을 필요로 하는 곳에 그것을 준다.
+
+```text
+┌──────────────────────────────┐
+│ 스프링 컨테이너              │
+│                              │
+│  이름              객체      │
+│  orderService      하나      │
+│  memberRepository  하나      │
+└──────┬───────┬───────┬───────┘
+       │       │       │
+       ▼       ▼       ▼
+    요청 A  요청 B  요청 C
+     같은 객체를 함께 쓴다
 ```
-memberService1 = MemberServiceImpl@6a5fc7f7
-memberService2 = MemberServiceImpl@3b6eb2ec
+
+클래스는 바뀐 것이 없다. `OrderService`에는 `private` 생성자도 `getInstance`도 없고, 누구든 `new`로 만들 수 있다. 하나인 것은 컨테이너가 맡은 것이 하나이기 때문이다.
+
+| 구분 | 싱글톤 패턴 | 싱글톤 빈 | 왜 |
+|:----|:-------|:------|:---|
+| 하나를 지키는 쪽 | 클래스 자신 | 컨테이너 | 규칙이 있는 곳이 다르다 |
+| 무엇마다 하나인가 | 클래스를 읽어 들인 클래스 로더마다 | 컨테이너 안의 빈 정의마다 | 같은 클래스로 빈을 둘 정의하면 저마다 객체를 갖는다. 한 빈에 이름을 여럿 붙이면 객체는 하나다 |
+| 다른 객체를 만들 수 있는가 | 막는다 | 막지 않는다 | 테스트에서는 `new`로 따로 만들어 쓴다. 그 객체는 빈이 아니다 |
+| 받는 방법 | 정적 메서드를 부른다 | 주입받는다 | 받는 쪽은 객체를 어디서 어떻게 얻는지, 하나인지 여럿인지 몰라도 된다 |
+
+그래서 "스프링 빈은 싱글톤이다"라는 말은 "그 클래스의 객체가 프로그램에 하나뿐이다"라는 뜻이 아니다. 컨테이너가 그 빈을 찾는 곳마다 같은 객체를 준다는 뜻이다. 컨테이너를 둘 띄우면 같은 설정이라도 객체는 컨테이너마다 하나씩 생긴다.
+
+---
+
+## 4. 함께 쓰는 객체의 상태
+
+### 4.1 요청의 값을 필드에 두면
+
+```java
+class StatefulOrder {
+  private int price; // 함께 쓰는 자리
+
+  void order(int price) {
+    this.price = price;
+  }
+
+  int payment() {
+    return price;
+  }
+}
+
+class StatelessOrder {
+  int order(int price) {
+    return price;    // 부른 쪽만 받는다
+  }
+}
 ```
+
+`StatefulOrder`가 싱글톤 빈이고 두 요청이 겹치면 이런 순서가 될 수 있다.
+
+```text
+ 요청 A          객체     요청 B
+   │            price        │
+   │ order(100)   │          │
+   ├─────────────▶│ 100      │
+   │              │          │
+   │              │order(900)│
+   │          900 │◀─────────┤
+   │              │          │
+   │ payment()    │          │
+   ├─────────────▶│          │
+   │◀─────────────┤          │
+   │  900         │          │
+```
+
+그림에서 A는 100원을 주문하고 900원을 청구받는다. 예외는 나지 않는다. 객체가 하나이므로 필드도 하나이고, B가 쓴 값이 A가 쓴 값을 덮었다. 동기화도 없으므로 다른 스레드가 쓴 값이 언제 보일지도 보장되지 않는다. 두 요청이 이렇게 끼어드는 문제는 요청을 하나씩 끝까지 처리하는 시험에서는 드러나지 않는다.
+
+셋째 원리다. `StatelessOrder`는 값을 매개변수로 받고 반환값으로 돌려준다. 매개변수와 지역 변수는 메서드를 부를 때마다 따로 있으므로, 같은 객체의 같은 메서드를 동시에 불러도 섞이지 않는다. 다만 따로 있는 것은 변수다. 두 호출이 같은 객체를 가리키는 변수를 가지면 그 객체의 상태는 함께 쓰는 것이 된다.
+
+### 4.2 필드에 두어도 되는 것
+
+상태가 없다는 것은 필드가 없다는 뜻이 아니다. 부를 때마다 달라지는 값을 객체에 남기지 않는다는 뜻이다. 세는 수나 캐시처럼 일부러 함께 쓰려고 둔 상태는 무상태와 다른 것이고, 여러 스레드가 안전하게 다룰 수 있게 만들어야 한다.
+
+| 필드 | 두어도 되나 | 왜 |
+|:----|:-------|:---|
+| 주입받은 빈 | 받은 뒤에 다른 것으로 바꾸지 않고, 그 빈도 여러 스레드가 안전하게 쓸 수 있으면 된다 | `final`로 두면 다시 대입하는 실수를 막는다 |
+| 고정된 설정값, 바꿀 수 없는 객체 | 된다 | 누가 언제 읽어도 같다 |
+| 요청의 값, 로그인한 사용자 | 안 된다 | 다른 요청이 덮어쓰고, 남의 것을 읽는다 |
+| 모두가 함께 쓰려는 값 (세는 수, 캐시) | 스레드에 안전하게 만들면 된다 | 일부러 나눠 쓰는 상태다. 동시에 고치는 것을 전제로 만든 도구가 필요하다 |
+
+`final`은 필드가 가리키는 대상이 바뀌지 않는다는 것까지만 지킨다. `final`인 `HashMap`도 여러 스레드가 동기화 없이 함께 고치면 결과를 보장할 수 없다. 동시에 고치는 것을 견디는 자료 구조를 써도, "읽고 더해서 쓴다"처럼 여러 동작을 이으면 그 사이에 다른 스레드가 끼어들 수 있다. 하나로 지켜야 하는 동작은 나뉘지 않는 연산으로 하거나, 전체를 같은 잠금으로 감싼다.
+
+```java
+class HitCounter {
+  private final
+    ConcurrentMap<String, Long> hits
+      = new ConcurrentHashMap<>();
+
+  long hit(String page) {
+    // 읽고 더하고 쓰기를 한 번에
+    return hits.merge(page, 1L,
+        Long::sum);
+  }
+}
+```
+
+이런 상태는 스레드에 안전해도 객체와 함께 산다. 컨테이너를 새로 띄우면 앞의 값을 이어받지 않고, 애플리케이션을 여러 곳에서 돌리면 곳마다 따로 센다.
 
 {{< callout type="warning" >}}
-초당 수만 건의 요청이 들어오는 환경에서 매 요청마다 새로운 객체를 만들면 메모리 낭비가 심각하고 GC 부하도 커진다. 해결책은 해당 객체가 딱 1개만 생성되고 공유되도록 설계하는 것이다.
+**컨테이너는 하나라는 것을 지킬 뿐, 스레드에 안전하게 만들어 주지 않는다.** 만들어진 빈은 다른 스레드에서도 온전히 보이게 건네지지만, 그 뒤에 필드를 고치는 일은 클래스의 책임이다. 빈의 메서드는 여러 스레드가 동시에 부를 수 있다고 보고 만들어야 한다.
 {{< /callout >}}
 
----
+### 4.3 요청의 값이 멀리까지 필요할 때
 
-## 2. 싱글톤 패턴
+여러 단계 아래의 객체까지 요청의 값이 필요하면 매개변수로 넘기는 일이 번거롭다. 이때 쓰는 방법은 둘이다.
 
-### 싱글톤 패턴의 개념
+| 방법 | 어떻게 | 치르는 값 | 왜 |
+|:----|:----|:--|:---|
+| 스레드마다의 자리 (`ThreadLocal`) | 필드는 하나지만 값은 스레드마다 따로 둔다 | 끝낼 때 지워야 하고, 다른 스레드로 일을 넘기면 값이 저절로 따라가지 않는다 | 나누는 단위가 요청이 아니라 스레드다. 스레드를 다시 쓰는 서버에서 지우지 않으면, 같은 스레드가 맡은 다음 요청이 앞 요청의 값을 읽을 수 있다 |
+| 요청마다의 빈 (요청 스코프) | 요청마다 객체를 따로 만들고, 컨테이너가 끝까지 맡는다 | 싱글톤에 넣으려면 장치가 더 필요하고, 요청 밖에서는 쓸 수 없다 | 수명이 요청과 같다. 싱글톤은 여러 요청에 걸쳐 쓰이므로, 요청에 맞는 객체를 대신 찾아 주는 프록시를 넣거나 필요할 때 찾는다 |
 
-클래스의 인스턴스가 단 1개만 생성되는 것을 보장하는 디자인 패턴이다. 외부에서 `new` 키워드로 생성할 수 없도록 생성자를 `private`으로 막고, `static` 메서드를 통해서만 인스턴스를 얻도록 한다.
-
-```java
-public class SingletonService {
-
-    // 1. static 영역에 객체를 딱 1개만 생성
-    private static final SingletonService instance = new SingletonService();
-
-    // 2. public static 메서드로만 인스턴스 조회 허용
-    public static SingletonService getInstance() {
-        return instance;
-    }
-
-    // 3. 생성자는 private 으로 외부 생성 차단
-    private SingletonService() {
-    }
-
-    public void logic() {
-        System.out.println("싱글톤 객체 로직 호출");
-    }
-}
-```
-
-```java
-@Test
-void singletonServiceTest() {
-    SingletonService instance1 = SingletonService.getInstance();
-    SingletonService instance2 = SingletonService.getInstance();
-
-    assertThat(instance1).isSameAs(instance2);
-}
-```
-
-### 다양한 구현 방식
-
-| 방식 | 특징 |
-|:---|:---|
-| Eager Initialization | 클래스 로딩 시점에 즉시 생성 |
-| Lazy Initialization | `getInstance()` 호출 시점에 생성, `synchronized` 비용 발생 |
-| Double-Checked Locking | `volatile`과 이중 검사로 성능 보완 |
-| Holder Idiom | 내부 정적 클래스 로딩 시점에 생성 (지연 + thread-safe) |
-| Enum Singleton | 직렬화와 리플렉션까지 방지, 가장 안전 |
-
-```java
-// Holder Idiom (권장)
-public class HolderSingleton {
-    private HolderSingleton() {}
-
-    private static class Holder {
-        private static final HolderSingleton INSTANCE = new HolderSingleton();
-    }
-
-    public static HolderSingleton getInstance() {
-        return Holder.INSTANCE;
-    }
-}
-```
-
-```java
-// Enum Singleton (가장 안전)
-public enum EnumSingleton {
-    INSTANCE;
-
-    public void logic() {
-        System.out.println("싱글톤 로직");
-    }
-}
-```
-
-### 싱글톤 패턴의 한계
-
-| 문제 | 설명 |
-|:---|:---|
-| DIP 위반 | `getInstance()` 를 통해 구체 클래스에 의존 |
-| OCP 위반 | 구현체 교체가 어렵고 클라이언트 코드가 변경됨 |
-| 테스트 어려움 | 인스턴스를 미리 정해두어 Mock 교체가 까다로움 |
-| 유연성 저하 | 상속 어려움, 내부 속성 변경 어려움 |
-| 코드 복잡도 | 싱글톤 구현 상용구 코드가 추가됨 |
-
-```java
-public class MemberServiceImpl implements MemberService {
-    // 싱글톤 패턴을 쓰면 구체 클래스에 의존하게 됨 (DIP 위반)
-    private final MemberRepository memberRepository
-        = SingletonMemberRepository.getInstance();
-}
-```
+둘 다 값이 어디서 왔는지가 메서드의 모양에 드러나지 않는다. 넘길 수 있으면 매개변수가 가장 분명하다.
 
 ---
 
-## 3. 싱글톤 컨테이너
+## 5. `@Configuration`이 하는 일
 
-### 스프링이 제공하는 싱글톤
-
-스프링 컨테이너는 위 단점을 모두 제거하면서 빈을 싱글톤으로 관리한다. 사용자는 일반 POJO 클래스만 작성하면 되고, 싱글톤 코드를 직접 작성할 필요가 없다.
-
-```java
-@Test
-void springContainer() {
-    ApplicationContext ac =
-        new AnnotationConfigApplicationContext(AppConfig.class);
-
-    MemberService memberService1
-        = ac.getBean("memberService", MemberService.class);
-    MemberService memberService2
-        = ac.getBean("memberService", MemberService.class);
-
-    // 같은 인스턴스
-    assertThat(memberService1).isSameAs(memberService2);
-}
-```
-
-### 싱글톤 레지스트리 구조
-
-```
-┌──────────────────────────────┐
-│     스프링 컨테이너             │
-│   (싱글톤 레지스트리)            │
-│  ┌────────────────────────┐  │
-│  │  memberService   : Impl│  │
-│  │  orderService    : Impl│  │
-│  │  memberRepository: Impl│  │
-│  └────────────────────────┘  │
-└──────────────────────────────┘
-     ▲         ▲         ▲
-     │         │         │
-  ClientA   ClientB   ClientC
-   (동일 인스턴스 공유)
-```
-
-{{< callout type="info" >}}
-싱글톤 컨테이너는 싱글톤 패턴의 단점 (DIP/OCP 위반, 테스트 어려움, private 생성자) 없이 같은 효과를 낸다. 개발자는 평범한 클래스만 작성하고, 컨테이너가 인스턴스 생명주기를 관리한다.
-{{< /callout >}}
-
----
-
-## 4. 싱글톤 방식의 주의점
-
-### 무상태 (stateless) 설계
-
-싱글톤 객체는 여러 클라이언트가 하나의 인스턴스를 공유한다. 따라서 특정 클라이언트의 값을 저장하는 가변 필드가 있으면 심각한 버그로 이어진다.
-
-```java
-// 잘못된 예: stateful
-public class StatefulService {
-
-    private int price; // 공유 필드 (위험)
-
-    public void order(String name, int price) {
-        this.price = price;
-    }
-
-    public int getPrice() {
-        return price;
-    }
-}
-```
-
-```java
-@Test
-void statefulServiceSingleton() {
-    ApplicationContext ac =
-        new AnnotationConfigApplicationContext(TestConfig.class);
-    StatefulService a = ac.getBean(StatefulService.class);
-    StatefulService b = ac.getBean(StatefulService.class);
-
-    a.order("userA", 10000);
-    b.order("userB", 20000); // 사이에 끼어듦
-
-    int price = a.getPrice();
-    System.out.println("price = " + price); // 기대 10000, 실제 20000
-}
-```
-
-```
-문제 발생 흐름
-┌──────────────────────────────┐
-│   StatefulService (싱글톤)     │
-│   price 필드 공유               │
-└──────────────────────────────┘
-   ▲                      ▲
-   │ ThreadA:             │ ThreadB:
-   │ order("A", 10000)    │ order("B", 20000)
-   │ price = 10000        │ price = 20000
-   │                      │
-   ▼
- getPrice() → 20000 (오염됨)
-```
-
-{{< callout type="warning" >}}
-"스프링 빈의 필드에 공유 값을 설정하면 정말 큰 장애가 발생할 수 있다." 싱글톤 빈은 반드시 무상태 (stateless) 로 설계해야 한다. 특정 요청의 값은 지역 변수, 파라미터, `ThreadLocal`, 반환값으로 전달하자.
-{{< /callout >}}
-
-### Stateless 설계 가이드
-
-```java
-// 올바른 예: stateless
-public class StatelessService {
-    public int order(String name, int price) {
-        System.out.println("name = " + name);
-        return price; // 지역값 즉시 반환
-    }
-}
-```
-
-| 원칙 | 설명 |
-|:---|:---|
-| 공유 필드 금지 | 특정 클라이언트에 종속적인 필드를 두지 않음 |
-| 가변 필드 금지 | 값이 바뀌는 필드는 동시성 문제 유발 |
-| 읽기 전용만 허용 | 의존성 (`final`) 등 불변 필드만 유지 |
-| 지역 변수 활용 | 요청별 상태는 파라미터와 지역 변수로 처리 |
-
-```java
-// 요청별 상태는 ThreadLocal 로 격리
-public class ThreadLocalService {
-
-    private final ThreadLocal<Integer> price = new ThreadLocal<>();
-
-    public void order(String name, int price) {
-        this.price.set(price);
-    }
-
-    public int getPrice() {
-        return price.get();
-    }
-
-    public void clear() {
-        price.remove(); // 반드시 제거 (메모리 누수 방지)
-    }
-}
-```
-
----
-
-## 5. @Configuration 과 싱글톤
-
-### 자바 코드만 보면 싱글톤이 깨져야 하는 구조
+### 5.1 메서드를 여러 번 부르는데 하나인 까닭
 
 ```java
 @Configuration
-public class AppConfig {
+class AppConfig {
 
-    @Bean
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
+  @Bean
+  OrderService orderService() {
+    return new OrderService(
+        memberRepository());
+  }
 
-    @Bean
-    public OrderService orderService() {
-        return new OrderServiceImpl(
-            memberRepository(), discountPolicy());
-    }
+  @Bean
+  ReportService reportService() {
+    return new ReportService(
+        memberRepository());
+  }
 
-    @Bean
-    public MemberRepository memberRepository() {
-        System.out.println("call memberRepository");
-        return new MemoryMemberRepository();
-    }
+  @Bean
+  MemberRepository memberRepository() {
+    return new MemberRepository();
+  }
+}
 
-    @Bean
-    public DiscountPolicy discountPolicy() {
-        return new RateDiscountPolicy();
-    }
+class ReportService {
+  final MemberRepository members;
+
+  ReportService(MemberRepository m) {
+    this.members = m;
+  }
 }
 ```
 
-자바 코드만 보면 `memberRepository()` 가 세 번 호출되어야 한다.
+자바 코드로만 읽으면 `memberRepository()`의 몸은 세 번 돈다. 컨테이너가 빈을 만들려고 한 번, 다른 두 메서드가 한 번씩이다. 그런데 실제로는 한 번만 돌고, 두 서비스는 같은 저장소를 갖는다.
 
-1. `@Bean memberRepository()` 직접 등록 시
-2. `memberService()` 내부 호출 시
-3. `orderService()` 내부 호출 시
+컨테이너는 `AppConfig`의 객체를 그대로 만들지 않는다. `AppConfig`를 상속한 클래스를 실행 중에 만들어, 그 객체를 설정 빈으로 쓴다. 이렇게 원래 객체를 대신해 호출을 가로채는 객체를 프록시라 하고, 상속으로 만드는 이 방식의 프록시를 CGLIB 프록시라 부른다. 프록시는 `@Bean` 메서드를 재정의해, 컨테이너가 빈을 만들려고 부른 것이 아니면 컨테이너에서 빈을 찾아 돌려준다.
 
-### 실제 실행 결과
+```text
+  memberRepository()를 부른다
+              │
+              ▼
+┌───────────────────────────┐
+│ AppConfig를 상속한 클래스 │
+│ (실행 중에 만들어진다)    │
+└─────────────┬─────────────┘
+              │
+              ▼
+   컨테이너가 이 빈을
+   만들려고 부른 것인가
+      │              │
+     그렇다         아니다
+      │              │
+      ▼              ▼
+  원래 메서드의   컨테이너에서
+  몸을 돌린다     빈을 받는다
+```
+
+`orderService()` 안에서 부른 `memberRepository()`는 오른쪽으로 간다. 빈이 있으면 그것을 받고, 만들어져 있지 않으면 컨테이너가 그때 만든다. 그 만드는 과정에서 부르는 것이 왼쪽 길이다. 그래서 몸은 한 번만 돈다. 가로채는 것은 컨테이너가 만든 설정 객체다. `new AppConfig()`로 직접 만든 객체의 메서드를 부르면 평범한 자바 호출이다.
+
+### 5.2 끼어들 수 없는 것
+
+이 처리는 상속과 재정의로 되어 있다. 자바에서 재정의할 수 없는 것에는 끼어들 수 없다. 아래는 가로채기를 끄지 않은 `@Configuration` 클래스의 이야기다.
+
+| 설정에 적은 것 | 무엇이 되나 | 왜 |
+|:--------|:-------|:---|
+| `final` 클래스 | `static`이 아닌 `@Bean` 메서드가 있으면 시작에 실패한다 | 상속할 수 없다. 메서드끼리 부르지 않아도 마찬가지다 |
+| `final`이나 `private`인 인스턴스 `@Bean` 메서드 | 시작에 실패한다 | 재정의할 수 없다 |
+| `static`인 `@Bean` 메서드 | 등록은 되지만, 직접 부르면 메서드의 몸이 돈다 | 정적 메서드는 재정의되지 않는다. 설정 객체 없이 부를 수 있어, 일찍 만들어야 하는 빈에 쓴다 |
+| `@Bean`이 없는 메서드 | 부를 때마다 몸이 돈다 | 빈이 아니라 컨테이너가 답할 것이 없다 |
+
+---
+
+## 6. `@Configuration` 없이 적은 `@Bean`
+
+`@Bean`은 `@Configuration`이 없는 클래스에도 적을 수 있다. 이때는 상속한 클래스를 만들지 않는다. `@Configuration(proxyBeanMethods = false)`로 적어도 같다. 아래의 `LiteConfig`는 컨테이너에 설정으로 등록해 둔 것으로 본다.
 
 ```java
-@Test
-void configurationTest() {
-    ApplicationContext ac =
-        new AnnotationConfigApplicationContext(AppConfig.class);
+class LiteConfig {
 
-    MemberServiceImpl memberService =
-        ac.getBean("memberService", MemberServiceImpl.class);
-    OrderServiceImpl orderService =
-        ac.getBean("orderService", OrderServiceImpl.class);
-    MemberRepository memberRepository =
-        ac.getBean("memberRepository", MemberRepository.class);
+  @Bean
+  OrderService orderService() {
+    // 평범한 자바 호출이다
+    return new OrderService(
+        memberRepository());
+  }
 
-    assertThat(memberService.getMemberRepository())
-        .isSameAs(memberRepository);
-    assertThat(orderService.getMemberRepository())
-        .isSameAs(memberRepository);
+  @Bean
+  MemberRepository memberRepository() {
+    return new MemberRepository();
+  }
 }
 ```
 
+이 설정에서 싱글톤이 사라지는 것은 아니다. `orderService`도 `memberRepository`도 컨테이너에는 하나씩 있고, 몇 번을 찾아도 같은 객체가 나온다. 달라지는 것은 메서드를 직접 부른 자리다. `orderService()` 안의 호출은 평범한 자바 호출이라, 컨테이너가 모르는 저장소를 하나 더 만든다.
+
+```text
+[@Configuration이 있을 때]
+ orderService ──┐
+                ├──▶ 저장소 (빈)
+ 컨테이너 ──────┘
+
+[없을 때]
+ orderService ─────▶ 저장소 (빈 아님)
+ 컨테이너 ─────────▶ 저장소 (빈)
 ```
-call memberRepository   ← 단 1번만 출력!
-```
 
-모두 동일한 인스턴스이며, `memberRepository()` 는 **단 한 번만** 호출된다.
+빈이 아닌 저장소에는 컨테이너가 해 주는 일이 일어나지 않는다. 주입도, 시작과 끝의 메서드도, 부가 기능도 없다. 저장소가 자기 필드에 데이터를 담아 둔다면 한쪽에 넣은 것이 다른 쪽에 보이지 않는다.
 
-### CGLIB 바이트코드 조작
+| 적는 법 | 메서드를 직접 부르면 | 매개변수로 받으면 | 왜 |
+|:-----|:------------|:----------|:---|
+| `@Configuration` | 빈을 받는다 | 빈을 받는다 | 컨테이너가 만든 프록시가 호출을 가로챈다 |
+| `@Configuration(proxyBeanMethods = false)` | 메서드의 몸이 돈다. 예처럼 `new`로 돌려주면 새 객체다 | 빈을 받는다 | 프록시를 만들지 않는다. 시작이 그만큼 가볍고 `final`과 `private`의 제약도 없다 |
+| `@Bean`만 | 위와 같다 | 빈을 받는다 | 프록시를 만들지 않는다 |
 
-스프링은 `@Configuration` 이 붙은 클래스를 그대로 쓰지 않고, **CGLIB** 라이브러리로 상속받은 자식 클래스를 만들어서 빈으로 등록한다. 이 자식 클래스가 `@Bean` 메서드 호출을 가로채 컨테이너의 싱글톤을 반환한다.
+필요한 빈을 `@Bean` 메서드의 매개변수로 적으면, 컨테이너가 그 빈을 찾아 인자로 넣는다.
 
 ```java
-@Test
-void configurationDeep() {
-    ApplicationContext ac =
-        new AnnotationConfigApplicationContext(AppConfig.class);
-    AppConfig bean = ac.getBean(AppConfig.class);
+class ParameterConfig {
 
-    System.out.println("bean = " + bean.getClass());
+  @Bean
+  OrderService orderService(
+      MemberRepository members) {
+    return new OrderService(members);
+  }
+
+  @Bean
+  MemberRepository memberRepository() {
+    return new MemberRepository();
+  }
 }
 ```
 
-```
-bean = class hello.core.AppConfig$$SpringCGLIB$$0
-```
+이 방법은 표의 어느 쪽에서도 같은 결과가 된다. 메서드 호출을 가로챌 필요가 없기 때문이다. 메서드를 직접 부르는 방법은 컨테이너가 만든 설정 객체의 가로채기에 기대고 있다.
 
-```java
-// CGLIB 가 만들어내는 자식 클래스의 개념적 의사 코드
-public class AppConfig$$SpringCGLIB$$0 extends AppConfig {
+---
 
-    @Override
-    public MemberRepository memberRepository() {
-        if (container.contains("memberRepository")) {
-            // 이미 있으면 컨테이너에서 반환
-            return container.getBean("memberRepository",
-                MemberRepository.class);
-        } else {
-            // 없으면 부모의 원래 메서드 호출 후 등록
-            MemberRepository bean = super.memberRepository();
-            container.register("memberRepository", bean);
-            return bean;
-        }
-    }
-}
-```
+## 7. 싱글톤의 경계
 
-### CGLIB 동작 다이어그램
+| 물음 | 답 | 왜 |
+|:----|:--|:---|
+| 언제 만들어지나 | `ApplicationContext`에서는 따로 미루지 않으면 시작할 때 | 빠진 의존이나 잘못된 설정이 시작할 때 드러난다 |
+| 언제까지 맡나 | 컨테이너가 닫힐 때까지 | 컨테이너가 붙들고 있어, 그 전에는 치워지지 않는다. 필드에 쌓기만 하는 자료는 계속 자란다 |
+| 싱글톤에 프로토타입 빈을 바로 넣으면 | 처음에 받은 하나를 계속 쓴다 | 주입은 싱글톤을 만들 때 한 번 일어난다. 쓸 때마다 새 객체를 받으려면 다른 장치가 필요하다 |
+| 같은 클래스의 빈을 둘 두려면 | 빈 이름이 다른 `@Bean` 메서드를 둘 적는다 | 하나인 것은 클래스가 아니라 빈 정의다 |
+| 컨테이너가 여럿이면 | 컨테이너마다 하나씩 | 한쪽의 싱글톤이 다른 쪽의 객체 수나 상태까지 지켜 주지는 않는다. 애플리케이션을 여러 곳에서 돌릴 때도 같다 |
 
-```
-  호출: memberRepository()
-         │
-         ▼
-┌────────────────────────┐
-│ AppConfig$$CGLIB       │
-│ (바이트코드 조작 클래스)  │
-│  - 빈 저장소 먼저 확인   │
-│  - 있으면 반환           │
-│  - 없으면 super 호출     │
-└───────────┬────────────┘
-            │ extends
-            ▼
-┌────────────────────────┐
-│      AppConfig         │
-│    (원본 설정 클래스)    │
-│   new MemoryMember...  │
-└───────────┬────────────┘
-            │ 등록
-            ▼
-┌────────────────────────┐
-│    스프링 컨테이너       │
-│ memberRepository: 1개   │
-└────────────────────────┘
-```
+함께 쓰는 상태를 지키려고 메서드에 `synchronized`를 걸 수도 있다. 그러면 하나를 함께 쓰는 모든 요청이 그 메서드 앞에 줄을 선다. 게다가 4절의 `order()`와 `payment()`를 저마다 동기화해도, 두 호출 사이에 다른 요청이 끼어드는 것은 막지 못한다. 요청의 값을 함께 쓰는 필드에 두지 않으면 이 문제 자체가 생기지 않는다.
 
-### @Configuration 을 제거하면?
+---
 
-```java
-// @Configuration 주석 처리
-public class AppConfig {
-    @Bean public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
-    @Bean public OrderService orderService() {
-        return new OrderServiceImpl(
-            memberRepository(), discountPolicy());
-    }
-    @Bean public MemberRepository memberRepository() {
-        System.out.println("call memberRepository");
-        return new MemoryMemberRepository();
-    }
-    // ...
-}
-```
+## 8. 요청 둘을 따라가기
 
-```
-bean = class hello.core.AppConfig   ← CGLIB 아님
-call memberRepository
-call memberRepository   ← 또 호출
-call memberRepository   ← 또 호출
-```
+회원 1과 회원 2의 요청이 동시에 `OrderService.receipt`를 부른다.
 
-| 설정 | CGLIB 적용 | 싱글톤 보장 |
-|:---|:---|:---|
-| `@Configuration` + `@Bean` | O | O |
-| `@Bean` 만 사용 | X | X |
+| 보이는 것 | 요청 1 | 요청 2 | 왜 |
+|:------|:-----|:-----|:---|
+| `OrderService` 객체 | 같은 것 | 같은 것 | 컨테이너가 하나를 준다 |
+| 필드 `members` | 같은 저장소 | 같은 저장소 | 만들 때 한 번 주입됐고 바뀌지 않는다 |
+| 매개변수 `id`, `price` | 1번의 값 | 2번의 값 | 부를 때마다 따로 있다 |
+| 돌려받는 문자열 | 1번의 영수증 | 2번의 영수증 | 요청의 값을 함께 쓰는 필드에 적지 않는다 |
 
-{{< callout type="warning" >}}
-`@Configuration` 이 없으면 CGLIB 프록시가 만들어지지 않기 때문에, `@Bean` 메서드는 그저 평범한 자바 메서드 호출이 되어 매번 새로운 인스턴스를 반환한다. 설정 클래스에는 반드시 `@Configuration` 을 붙이자.
+두 요청은 주문 서비스와 회원 저장소를 함께 쓰고, 저마다의 주문 값은 따로 다룬다. 하나로 충분한 객체를(첫째 원리) 컨테이너가 하나로 지키고(둘째 원리), 요청의 값은 객체에 머물지 않는다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 하나를 함께 쓰기 | 요청의 값을 갖지 않고 여러 스레드가 안전하게 쓸 수 있는 객체는 하나를 함께 쓸 수 있다 | 요청마다 다른 것은 값이지 방법이 아니다 |
+| 싱글톤 패턴 | 클래스가 하나를 강제한다 | 쓰는 쪽이 정적 메서드를 직접 부르면 그 클래스에 묶인다 |
+| 싱글톤 빈 | 컨테이너가 빈 정의마다 하나를 지킨다 | 클래스는 평범하게 남는다 |
+| 하나의 범위 | 컨테이너 안의 빈 정의마다 | 프로그램 전체나 클래스마다가 아니다 |
+| 요청의 값 | 매개변수, 지역 변수, 반환값으로 | 필드는 모든 요청이 함께 본다 |
+| 나눠 쓰는 상태 | 스레드에 안전한 도구로 | 컨테이너는 스레드 안전을 만들어 주지 않는다 |
+| 기본 설정의 `@Configuration` | 컨테이너가 만든 설정 객체가 `@Bean` 메서드 호출을 가로채 빈을 준다 | 설정 클래스를 상속한 프록시라 메서드를 재정의할 수 있다 |
+| `@Configuration`이 없거나 `proxyBeanMethods`가 `false`면 | 직접 부른 자리에서 메서드의 몸이 돌아, 빈이 아닌 객체가 생길 수 있다 | 가로챌 프록시가 없다. 컨테이너의 빈은 그대로 하나다 |
+| 매개변수로 받기 | 어느 설정에서나 빈을 받는다 | 가로채기에 기대지 않는다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **싱글톤 패턴**: 클래스가 자기 객체를 하나만 만들도록 강제하는 설계
+- **싱글톤 빈**: 컨테이너가 빈 정의마다 객체 하나를 만들어 함께 쓰게 하는 빈. 따로 정하지 않은 빈의 범위다
+- **무상태 (stateless)**: 부를 때마다 달라지는 값을 객체에 남기지 않는 성질
+- **`ThreadLocal`**: 스레드마다 값을 따로 두는 자바의 도구
+- **CGLIB 프록시**: 실행 중에 대상 클래스를 상속해 만든 클래스의 객체. 재정의한 메서드로 호출을 가로챈다
+- **`proxyBeanMethods`**: `@Configuration` 클래스의 `@Bean` 호출을 가로챌지 정하는 속성
 {{< /callout >}}
-
----
-
-## 6. 실전: 싱글톤 빈 설계
-
-### 불변 의존성만 보관
-
-```java
-// 안전한 설계: 생성자 주입 + final
-@Service
-public class OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    public OrderService(MemberRepository memberRepository,
-                        DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-
-    public Order createOrder(Long memberId, String name, int price) {
-        Member member = memberRepository.findById(memberId);
-        int discount = discountPolicy.discount(member, price);
-        return new Order(memberId, name, price, discount);
-    }
-}
-```
-
-### 동시성 안전한 캐시
-
-```java
-// 위험한 캐시: 일반 HashMap
-@Service
-public class UnsafeProductService {
-    private Map<Long, Product> cache = new HashMap<>(); // 동시성 X
-}
-```
-
-```java
-// 안전한 캐시: ConcurrentHashMap 또는 @Cacheable
-@Service
-public class ProductService {
-
-    private final ConcurrentHashMap<Long, Product> cache
-        = new ConcurrentHashMap<>();
-    private final ProductRepository productRepository;
-
-    public ProductService(ProductRepository productRepository) {
-        this.productRepository = productRepository;
-    }
-
-    public Product getProduct(Long id) {
-        return cache.computeIfAbsent(id,
-            productRepository::findById);
-    }
-
-    @Cacheable("products")
-    public Product getProductWithCache(Long id) {
-        return productRepository.findById(id);
-    }
-}
-```
-
----
-
-## 7. 정리
-
-| 항목 | 설명 |
-|:---|:---|
-| 싱글톤 패턴 | 인스턴스를 1개만 만드는 디자인 패턴, 여러 단점 존재 |
-| 싱글톤 컨테이너 | 스프링이 POJO 를 싱글톤으로 관리, 패턴 단점 해소 |
-| 주의점 | 무상태로 설계할 것, 공유 가변 필드 금지 |
-| `@Configuration` | CGLIB 프록시로 `@Bean` 호출을 가로채 싱글톤 보장 |
-| `@Bean` 단독 사용 | 싱글톤 미보장, 매 호출마다 새 인스턴스 |
-
-### 체크리스트
-
-- [ ] 스프링 빈에 상태를 저장하는 가변 필드가 있는가?
-- [ ] 여러 스레드가 동시에 접근하는 필드가 있는가?
-- [ ] 설정 클래스에 `@Configuration` 이 붙어 있는가?
-- [ ] 요청별 상태는 지역 변수나 `ThreadLocal` 로 처리하고 있는가?
-
----
-
-## 참고 자료
-
-- [Spring Framework - Singleton Scope](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html)
-- [CGLIB 라이브러리](https://github.com/cglib/cglib)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)

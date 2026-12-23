@@ -53,7 +53,7 @@ cascade:
 |:-----|:-----|
 | [핵심 원리](spring/01-spring-core-solid) | 역할과 구현, SOLID와 주입 |
 | [컨테이너와 빈](spring/02-spring-container-bean) | 설정이 빈이 되는 과정과 빈 찾기 |
-| [싱글톤](spring/03-spring-singleton-container) | 싱글톤 패턴과 CGLIB |
+| [싱글톤](spring/03-spring-singleton-container) | 싱글톤 빈과 무상태, 프록시 |
 | [컴포넌트 스캔](spring/04-spring-component-scan) | 자동 빈 등록 |
 | [의존관계 주입](spring/05-spring-dependency-injection) | 생성자 주입과 @Autowired |
 | [빈 생명주기](spring/06-spring-bean-lifecycle) | 초기화와 소멸 콜백 |
