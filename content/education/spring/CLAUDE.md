@@ -11,8 +11,11 @@ style_ref: 02-spring-container-bean.md
 - security/ 서브디렉토리는 별도 소스 (해당 CLAUDE.md 참고)
 
 # 스타일 컨벤션 (8개 핵심 챕터 공통)
-- frontmatter: title·description·summary·date·weight·draft·toc 포함
-- 테이블: 좌측 정렬 `|:--|` (단일 기호 컬럼만 가운데)
-- 다이어그램: 코드 블록, 폭 40자 이내 (한글 2칸), 거대 박스 지양
-- 개념 설명에 "왜 필요한가" + Hextra callout(info/warning) 적극 사용
-- 문서 말미에 정리 표 + 체크리스트 + 참고 자료 섹션
+- frontmatter: title, description, summary, date, weight, aliases, draft, toc 포함
+- 개념과 원리만 쓴다. 콘솔 출력, 예외 메시지, 버전과 연혁, 다른 장 참조, 권장 사항, 체크리스트, 참고 자료 목록은 넣지 않는다
+- 도입에 이 장의 원리 셋을 굵게 세우고, 각 절에서 되짚는다
+- 표에는 모두 "왜" 열을 둔다. 좌측 정렬 `|:--|`
+- 코드 블록: 폭 40칸 이내(한글 2칸). 자바는 2칸 들여쓰기, import와 접근 제어자는 줄이되 뜻이 있는 public은 남긴다
+- 다이어그램: `text` 태그, `│ ▼ ▶`와 박스 문자만 사용
+- callout은 info와 warning만 사용
+- 문서 끝은 "핵심 정리" 표와 "용어 정리" info callout
