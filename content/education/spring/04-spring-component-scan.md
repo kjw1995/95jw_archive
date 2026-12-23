@@ -1,9 +1,11 @@
 ---
-title: "컴포넌트 스캔"
+title: "04. 컴포넌트 스캔"
 description: "스프링의 컴포넌트 스캔 기능과 자동 빈 등록 메커니즘을 상세히 알아본다"
 summary: "@ComponentScan의 동작 원리, 탐색 위치, 필터, 빈 충돌 처리 방법"
 date: 2025-01-06
 weight: 4
+aliases:
+  - /education/spring/spring-component-scan/
 draft: false
 toc: true
 ---

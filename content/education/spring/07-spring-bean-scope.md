@@ -1,9 +1,11 @@
 ---
-title: "빈 스코프"
+title: "07. 빈 스코프"
 description: "스프링 빈의 다양한 스코프와 프로토타입, 웹 스코프의 동작 원리를 상세히 알아본다"
 summary: "싱글톤, 프로토타입, request 스코프, ObjectProvider, 프록시를 활용한 스코프 관리"
 date: 2025-01-06
 weight: 7
+aliases:
+  - /education/spring/spring-bean-scope/
 draft: false
 toc: true
 ---

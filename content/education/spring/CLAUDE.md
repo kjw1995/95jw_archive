@@ -1,11 +1,11 @@
 source: "스프링 핵심 원리 기본편 (김영한)"
-naming: spring-kebab-case.md (번호 없음)
-title_format: 주제 중심 (예: "스프링 핵심 개념과 SOLID 원칙")
-style_ref: spring-container-bean.md
+naming: {nn}-spring-kebab-case.md (01부터, weight와 같은 번호)
+title_format: "{NN}. 제목" (예: "01. 스프링 핵심 개념과 SOLID 원칙")
+style_ref: 02-spring-container-bean.md
 
 # 참고사항
-- 파일명은 spring- 접두사 사용
-- spring-spel.md 는 SpEL 관련
+- 파일명은 번호와 spring- 접두사 사용. 번호를 붙이기 전 주소는 frontmatter의 aliases로 넘긴다
+- 08-spring-spel.md 는 SpEL 관련
 - weight는 _index 순서대로 1부터 순차 (SOLID=1 … SpEL=8)
 - batch/ 서브디렉토리는 Spring Batch 관련 (해당 CLAUDE.md 참고)
 - security/ 서브디렉토리는 별도 소스 (해당 CLAUDE.md 참고)

@@ -1,9 +1,11 @@
 ---
-title: "의존관계 자동 주입"
+title: "05. 의존관계 자동 주입"
 description: "스프링의 다양한 의존관계 주입 방법과 조회 빈이 2개 이상일 때의 해결 방법을 상세히 알아본다"
 summary: "생성자 주입, @Autowired, @Qualifier, @Primary, 롬복을 활용한 의존관계 주입"
 date: 2025-01-06
 weight: 5
+aliases:
+  - /education/spring/spring-dependency-injection/
 draft: false
 toc: true
 ---

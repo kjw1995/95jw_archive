@@ -1,9 +1,11 @@
 ---
-title: "싱글톤 컨테이너"
+title: "03. 싱글톤 컨테이너"
 description: "스프링 싱글톤 컨테이너의 동작 원리와 주의사항을 상세히 알아본다"
 summary: "싱글톤 패턴의 문제점 해결, @Configuration과 CGLIB를 통한 싱글톤 보장 메커니즘"
 date: 2025-01-06
 weight: 3
+aliases:
+  - /education/spring/spring-singleton-container/
 draft: false
 toc: true
 ---

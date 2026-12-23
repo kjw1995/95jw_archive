@@ -1,9 +1,11 @@
 ---
-title: "스프링 컨테이너와 스프링 빈"
+title: "02. 스프링 컨테이너와 스프링 빈"
 description: "스프링 컨테이너의 구조와 스프링 빈 등록, 조회 방법을 상세히 알아본다"
 summary: "ApplicationContext, BeanFactory, BeanDefinition의 이해와 스프링 빈 등록 및 조회 방법"
 date: 2025-01-06
 weight: 2
+aliases:
+  - /education/spring/spring-container-bean/
 draft: false
 toc: true
 ---

@@ -1,9 +1,11 @@
 ---
-title: "스프링 핵심 개념과 SOLID 원칙"
+title: "01. 스프링 핵심 개념과 SOLID 원칙"
 description: "스프링의 탄생 배경, 핵심 철학, 그리고 객체 지향 설계의 SOLID 원칙을 상세히 알아본다"
 summary: "EJB의 한계를 극복하고 등장한 스프링의 역사와 좋은 객체 지향 설계를 위한 SOLID 원칙의 이해"
 date: 2025-01-06
 weight: 1
+aliases:
+  - /education/spring/spring-core-solid/
 draft: false
 toc: true
 ---

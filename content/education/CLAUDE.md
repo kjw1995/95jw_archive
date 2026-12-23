@@ -63,7 +63,7 @@
 | 네트워크 | network | 모두의 네트워크 | `{nn}-kebab.md` |
 | HTTP | network/http | HTTP 웹 기본 지식 | `{nn}-kebab.md` |
 | 리눅스 | linux | - | `{nn}-kebab.md` |
-| 스프링 | spring | 스프링 핵심 원리 | `spring-kebab.md` |
+| 스프링 | spring | 스프링 핵심 원리 | `{nn}-spring-kebab.md` |
 | 배치 | spring/batch | 스프링 배치 학습 노트 | `spring-batch-*.md` |
 | 시큐리티 | spring/security | Spring Security in Action | `{nn}-kebab.md` |
 | 쿠버네티스 | devops/kubernetes | Kubernetes 학습 자료 + CKA 학습 노트 | `{nn}-kebab.md` |

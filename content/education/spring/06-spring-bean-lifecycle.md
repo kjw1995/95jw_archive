@@ -1,9 +1,11 @@
 ---
-title: "빈 생명주기 콜백"
+title: "06. 빈 생명주기 콜백"
 description: "스프링 빈의 생명주기와 초기화/소멸 콜백 설정 방법을 상세히 알아본다"
 summary: "@PostConstruct, @PreDestroy, InitializingBean, DisposableBean, @Bean initMethod/destroyMethod"
 date: 2025-01-06
 weight: 6
+aliases:
+  - /education/spring/spring-bean-lifecycle/
 draft: false
 toc: true
 ---

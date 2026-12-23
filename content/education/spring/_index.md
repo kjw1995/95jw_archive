@@ -14,14 +14,14 @@ sidebar:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [SOLID 원칙](spring-core-solid) | 스프링의 탄생 배경과 객체 지향 설계 |
-| [컨테이너와 빈](spring-container-bean) | ApplicationContext, 빈 등록과 조회 |
-| [싱글톤](spring-singleton-container) | 싱글톤 패턴과 @Configuration |
-| [컴포넌트 스캔](spring-component-scan) | 자동 빈 등록과 필터 |
-| [의존관계 주입](spring-dependency-injection) | 생성자 주입, @Autowired |
-| [빈 생명주기](spring-bean-lifecycle) | 초기화와 소멸 콜백 |
-| [빈 스코프](spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
-| [SpEL](spring-spel) | 표현식 언어 |
+| [SOLID 원칙](01-spring-core-solid) | 스프링의 탄생 배경과 객체 지향 설계 |
+| [컨테이너와 빈](02-spring-container-bean) | ApplicationContext, 빈 등록과 조회 |
+| [싱글톤](03-spring-singleton-container) | 싱글톤 패턴과 @Configuration |
+| [컴포넌트 스캔](04-spring-component-scan) | 자동 빈 등록과 필터 |
+| [의존관계 주입](05-spring-dependency-injection) | 생성자 주입, @Autowired |
+| [빈 생명주기](06-spring-bean-lifecycle) | 초기화와 소멸 콜백 |
+| [빈 스코프](07-spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
+| [SpEL](08-spring-spel) | 표현식 언어 |
 
 ---
 

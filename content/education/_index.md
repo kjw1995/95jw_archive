@@ -51,14 +51,14 @@ cascade:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [핵심 원리](spring/spring-core-solid) | SOLID와 객체 지향 설계 |
-| [컨테이너와 빈](spring/spring-container-bean) | ApplicationContext 이해하기 |
-| [싱글톤](spring/spring-singleton-container) | 싱글톤 패턴과 CGLIB |
-| [컴포넌트 스캔](spring/spring-component-scan) | 자동 빈 등록 |
-| [의존관계 주입](spring/spring-dependency-injection) | 생성자 주입과 @Autowired |
-| [빈 생명주기](spring/spring-bean-lifecycle) | 초기화와 소멸 콜백 |
-| [빈 스코프](spring/spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
-| [SpEL](spring/spring-spel) | 표현식 언어 |
+| [핵심 원리](spring/01-spring-core-solid) | SOLID와 객체 지향 설계 |
+| [컨테이너와 빈](spring/02-spring-container-bean) | ApplicationContext 이해하기 |
+| [싱글톤](spring/03-spring-singleton-container) | 싱글톤 패턴과 CGLIB |
+| [컴포넌트 스캔](spring/04-spring-component-scan) | 자동 빈 등록 |
+| [의존관계 주입](spring/05-spring-dependency-injection) | 생성자 주입과 @Autowired |
+| [빈 생명주기](spring/06-spring-bean-lifecycle) | 초기화와 소멸 콜백 |
+| [빈 스코프](spring/07-spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
+| [SpEL](spring/08-spring-spel) | 표현식 언어 |
 | [Spring Batch](spring/batch/) | 배치 처리 기초 |
 | [Spring Security](spring/security/) | 보안 개념과 구현 |
 
