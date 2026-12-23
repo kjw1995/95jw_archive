@@ -1,701 +1,371 @@
 ---
 title: "05. 서블릿 비즈니스 로직 처리"
+description: "서블릿이 받은 일을 데이터베이스와 함께 처리하는 과정. SQL과 값의 분리, 연결을 빌려 쓰기, 역할 나누기, 하나로 끝내기"
+summary: "PreparedStatement와 SQL 주입, 커넥션 풀과 DataSource, 서비스와 DAO, 트랜잭션, 실패를 전하는 방법"
 date: 2026-02-13
 weight: 6
 ---
 
-서블릿이 클라이언트 요청을 받아 DB 연동 등 실제 작업을 수행하는 것을 **비즈니스 로직 처리**라 한다.
+요청에서 값을 읽는 일과 응답을 쓰는 일 사이에, 정작 하려던 일이 있다. 재고를 줄이고 주문을 적는 것 같은 일이다. 이런 업무의 규칙을 처리하는 코드를 비즈니스 로직이라 한다. 주문이라면 그 결과가 데이터베이스에 남아야 끝난다. 이 장은 자바에서 데이터베이스에 일을 시키는 방법과, 그 코드를 서블릿에서 떼어 놓는 까닭을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.
+
+첫째, **SQL과 값은 따로 건넨다.** SQL은 시키는 말이고 값은 자료다. 섞어서 건네면 자료가 시키는 말이 될 수 있다.
+
+둘째, **연결은 빌려 쓰고 돌려준다.** 맺는 데 비용이 들고 수에 한도가 있으므로, 쓰는 동안만 붙들고 있는다.
+
+셋째, **층마다 아는 것을 하나로 줄인다.** 서블릿은 HTTP를, 서비스는 업무의 규칙을, DAO는 SQL을 안다.
 
 ---
 
-## 1. Statement vs PreparedStatement
+## 1. 질의 한 번의 모양
 
-### Statement의 문제점
-
-Statement는 SQL문을 **문자열 그대로** DBMS에 전달한다. DBMS는 매번 SQL을 파싱하고 컴파일해야 하므로 반복 실행 시 성능이 떨어진다.
-
-```
-  Statement 실행 흐름
-        │
-        ▼
-┌────────────────┐
-│ SQL 문자열 전달  │
-│ (매번 새로 전달) │
-└───────┬────────┘
-        │
-        ▼
-┌────────────────┐
-│ DBMS           │
-│ ① 구문 분석    │ ← 매번 반복
-│ ② 컴파일      │ ← 매번 반복
-│ ③ 실행        │
-└────────────────┘
-```
+자바에서 데이터베이스를 쓰는 표준 API가 JDBC다. 인터페이스는 자바가 정하고, 구현은 데이터베이스마다 드라이버가 내놓는다. 그래서 코드는 인터페이스만 보고 쓴다. 예에서 쓰는 `stock` 테이블에는 상품마다 한 행이 있다. `item`이 기본 키이고, 남은 수량 `remain`은 비어 있을 수 없는 정수다.
 
 ```java
-// Statement 방식 - 매번 SQL을 새로 컴파일
-Statement stmt = conn.createStatement();
-String sql = "SELECT * FROM member"
-           + " WHERE id='" + id + "'";
-ResultSet rs = stmt.executeQuery(sql);
+class StockDao {
+  Integer find(Connection con,
+      String item) throws SQLException {
+    String sql = """
+      select remain from stock
+      where item = ?
+      """;
+    try (PreparedStatement st =
+        con.prepareStatement(sql)) {
+      st.setString(1, item);
+      try (ResultSet rs =
+          st.executeQuery()) {
+        return rs.next()
+          ? rs.getInt("remain") : null;
+      }
+    }
+  }
+
+  boolean take(Connection con,
+      String item, int count)
+      throws SQLException {
+    String sql = """
+      update stock
+      set remain = remain - ?
+      where item = ? and remain >= ?
+      """;
+    try (PreparedStatement st =
+        con.prepareStatement(sql)) {
+      st.setInt(1, count);
+      st.setString(2, item);
+      st.setInt(3, count);
+      return st.executeUpdate() == 1;
+    }
+  }
+}
 ```
 
-### PreparedStatement의 동작 원리
+| 객체 | 나타내는 것 | 왜 |
+|:----|:----|:---|
+| `Connection` | 데이터베이스와 맺은 연결 하나 | 어떤 일들이 한 묶음인지를 연결이 기억한다 |
+| `PreparedStatement` | 보낼 SQL과 그 자리에 넣을 값 | SQL의 모양과 값을 떼어 놓는다 |
+| `ResultSet` | 결과의 행을 하나씩 가리키는 것 | 결과가 커도 한꺼번에 받지 않을 수 있다 |
 
-PreparedStatement는 SQL문을 **미리 컴파일**하여 DBMS에 캐싱한다. 이후 `?`(바인드 변수)에 값만 바꿔 넣으므로 반복 실행 시 훨씬 빠르다.
+`select`는 `executeQuery`로 실행해 결과의 행을 받고, `update`는 `executeUpdate`로 실행해 바뀐 행의 수를 받는다. `take`는 그 수로 되었는지를 판단한다. 재고가 모자라거나 그런 상품이 없으면 조건에 맞는 행이 없어 0이 돌아온다.
 
-```
-  PreparedStatement 실행 흐름
-        │
-        ▼
-┌────────────────┐
-│ SQL 템플릿 전달  │
-│ (? 포함)       │
-└───────┬────────┘
-        │ 최초 1회만
-        ▼
-┌────────────────┐
-│ DBMS           │
-│ ① 구문 분석    │ ← 최초 1회
-│ ② 컴파일      │ ← 최초 1회
-│ ③ 캐싱        │
-└───────┬────────┘
-        │ 이후 실행
-        ▼
-┌────────────────┐
-│ ? 값만 바인딩   │
-│ → 바로 실행    │
-└────────────────┘
-```
+읽어 본 뒤에 줄이지 않고, 충분한지를 따지는 일과 빼는 일을 SQL 하나에 담았다. 나눠서 하면 틈이 생긴다. 재고 5를 두 요청이 함께 읽고 저마다 2를 뺀 3을 적으면, 넷이 나갔는데 남은 것은 3이다. 한쪽의 변경이 사라지는 이런 일을 갱신 유실이라 한다.
 
-```java
-// PreparedStatement 방식 - 컴파일된 SQL 재사용
-String sql = "SELECT * FROM member"
-           + " WHERE id = ?";
-PreparedStatement pstmt
-    = conn.prepareStatement(sql);
-pstmt.setString(1, id);  // ? 에 값 바인딩
-ResultSet rs = pstmt.executeQuery();
-```
+`ResultSet`은 첫 행의 앞에서 시작한다. `next()`를 불러야 첫 행으로 가고, 더 없으면 거짓을 돌려준다. `find`가 돌려주는 `null`은 그런 상품의 행이 없다는 뜻이다. 행은 있는데 칸의 값이 없는 것은 다른 문제다. 자바의 `int`는 없음을 담을 수 없어서, 그런 칸을 `getInt`로 읽으면 0이 된다. 0과 없음을 구별해야 하면 읽은 바로 뒤에 `wasNull()`로 묻는다.
 
-### 비교
-
-| 구분 | Statement | PreparedStatement |
-|:-----|:----------|:------------------|
-| SQL 컴파일 | 매번 수행 | 최초 1회만 수행 |
-| 실행 속도 | 느림 | 빠름 (캐싱) |
-| SQL Injection | 취약 | 안전 |
-| 파라미터 바인딩 | 문자열 연결 | `?` + setter |
-| 가독성 | 낮음 | 높음 |
-| 반복 실행 | 비효율적 | 효율적 |
-
-### PreparedStatement 주요 메서드
-
-| 반환형 | 메서드 | 기능 |
-|:-------|:-------|:-----|
-| `ResultSet` | `executeQuery()` | SELECT 실행 |
-| `int` | `executeUpdate()` | INSERT/UPDATE/DELETE 실행 |
-| `void` | `setString(idx, val)` | 문자열 바인딩 |
-| `void` | `setInt(idx, val)` | 정수 바인딩 |
-| `void` | `setDate(idx, val)` | 날짜 바인딩 |
-| `void` | `setTimestamp(idx, val)` | 타임스탬프 바인딩 |
-| `void` | `setNull(idx, type)` | NULL 바인딩 |
-
-> `?`의 인덱스는 **1부터** 시작한다.
-
-### SQL Injection 방어
-
-Statement는 문자열 결합으로 SQL을 만들기 때문에 악의적 입력에 취약하다. PreparedStatement는 `?`에 바인딩된 값을 **데이터로만** 처리하므로 SQL 구문으로 해석되지 않는다.
-
-```java
-// 위험: Statement + 문자열 결합
-// 입력값: ' OR '1'='1
-String sql = "SELECT * FROM member"
-    + " WHERE id='" + userInput + "'"
-    + " AND pw='" + pwInput + "'";
-// 결과: WHERE id='' OR '1'='1' AND pw=...
-// → 모든 회원 정보가 노출됨
-
-// 안전: PreparedStatement
-String sql = "SELECT * FROM member"
-           + " WHERE id = ? AND pw = ?";
-PreparedStatement pstmt
-    = conn.prepareStatement(sql);
-pstmt.setString(1, userInput);
-pstmt.setString(2, pwInput);
-// → ? 값은 항상 데이터로만 처리됨
-```
+세 객체 모두 데이터베이스와 이어진 자원을 붙들고 있어서 닫아야 한다. `try`의 괄호에 적으면 예외가 나도 적은 차례의 거꾸로 닫힌다.
 
 ---
 
-## 2. 커넥션풀 (Connection Pool)
+## 2. SQL과 값을 따로 건네기
 
-### 기존 방식의 문제
+첫째 원리다. 값을 글자로 이어 붙여 SQL을 만들면 어떻게 되는지 본다.
 
-요청마다 DB 연결을 생성하고 닫는 방식은 연결 생성 비용이 크고, 동시 요청이 많으면 DB에 과부하가 걸린다.
-
-```
-  기존 방식 (요청마다 연결)
-
-  요청1 ──── open ──── DB
-              close ───┘
-  요청2 ──── open ──── DB
-              close ───┘
-  요청3 ──── open ──── DB
-              close ───┘
-
-  → 매번 연결/해제 반복 (느림)
+```java
+class UnsafeSearch {
+  String sql(String item) {
+    return "select * from stock"
+      + " where item = '" + item + "'";
+  }
+}
 ```
 
-### 커넥션풀 동작 과정
+`item`에 `' or '1'='1`이 오면 이렇게 된다.
 
-커넥션풀은 애플리케이션 시작 시 미리 DB 연결을 생성해두고, 요청이 올 때 빌려주고 반납받는 방식이다.
-
-```
-  커넥션풀 방식
-
-┌────────────────┐
-│ 톰캣 시작       │
-│                │
-│ Pool 생성      │
-│ ┌──┐┌──┐┌──┐  │
-│ │C1││C2││C3│  │ ← 미리 연결
-│ └──┘└──┘└──┘  │
-└───────┬────────┘
-        │
-        ▼
-┌────────────────┐
-│ 요청 발생       │
-│                │
-│ C1 빌려줌 →    │ 사용
-│ C1 반납 ←      │ 완료
-│                │
-│ C2 빌려줌 →    │ 사용
-│ C2 반납 ←      │ 완료
-└────────────────┘
+```text
+select * from stock
+where item = '' or '1'='1'
 ```
 
-1. 톰캣 컨테이너 실행 시 ConnectionPool 객체를 생성한다
-2. 설정된 수만큼 미리 DB와 연결(Connection)을 만들어 둔다
-3. 애플리케이션이 연결이 필요하면 풀에서 빌려 사용한다
-4. 작업이 끝나면 연결을 풀에 **반납**한다 (close가 아님)
+값이 따옴표를 닫고 나와 조건이 되었다. 하나를 찾던 SQL이 모든 행을 찾는다. 이것이 SQL 주입이다. 데이터베이스는 받은 글자에서 어디까지가 개발자가 쓴 것이고 어디부터가 바깥에서 온 것인지 알 수 없다.
 
-### 커넥션풀의 이점
+`?`를 쓰면 SQL은 자리가 빈 채로 정해지고, 값은 그 자리에 들어갈 자료로만 다뤄진다. 값에 따옴표가 있어도 따옴표가 든 글자일 뿐이다.
 
-| 항목 | 설명 |
-|:-----|:-----|
-| 성능 향상 | 미리 만든 연결을 재사용하여 연결 생성 비용 제거 |
-| 자원 관리 | 최대 연결 수를 제한하여 DB 과부하 방지 |
-| 안정성 | 유휴 연결 검증, 타임아웃 등 자동 관리 |
-| 응답 속도 | 대기 없이 즉시 연결 획득 가능 |
+| 견줄 것 | 글자로 이어 붙이기 | `?`에 넣기 | 왜 |
+|:----|:----|:----|:---|
+| 값이 SQL이 될 수 있나 | 있다 | 없다 | 모양이 정해진 뒤에 값이 들어간다 |
+| 날짜나 숫자 | 글자로 적는 법을 맞춰야 한다 | 자바의 타입으로 넣는다 | 바꾸는 일을 드라이버가 맡는다 |
+| 같은 SQL의 되풀이 | 값마다 다른 글자다 | 같은 글자다 | 해석한 결과를 다시 쓸 수 있는 여지가 생긴다 |
+
+같은 SQL을 되풀이하면 해석한 결과를 다시 써서 빨라질 수 있다. 다만 그 결과를 어디에 얼마나 두는지는 드라이버와 데이터베이스마다 다르다. `?`를 쓰는 첫째 까닭은 속도가 아니라, 시키는 말과 자료가 갈라진다는 데 있다.
+
+{{< callout type="warning" >}}
+**`PreparedStatement`를 쓴다고 저절로 막히는 것이 아니다.** 주입을 막는 것은 바깥에서 온 값을 이어 붙이지 않고 `?` 자리에 건네는 일이다. 값을 이어 붙여 만든 SQL을 `prepareStatement`에 건네면 주입은 그대로 일어난다. 또 `?`는 값의 자리에만 쓸 수 있다. 테이블이나 칼럼의 이름, 정렬 방향은 SQL의 모양이라 `?`로 넣을 수 없다. 바깥에서 고르게 해야 한다면, 받은 글자를 SQL에 넣지 말고 정해 둔 이름 가운데 하나와 짝지어야 한다.
+{{< /callout >}}
 
 ---
 
-## 3. DataSource
+## 3. 연결을 빌려 쓰기
 
-실제 웹 애플리케이션에서 커넥션풀을 사용할 때는 `javax.sql.DataSource` 인터페이스를 이용한다. DataSource는 커넥션풀을 관리하며, `getConnection()` 메서드로 풀에서 연결을 꺼내준다.
+둘째 원리다. 연결을 맺는 데는 비용이 든다. 데이터베이스가 다른 서버에 있으면 네트워크를 잇고, 누구인지 확인하고, 그 연결을 위한 자리를 마련한다. 요청마다 맺으면 이 비용이 되풀이되고, 요청이 몰리면 데이터베이스가 받아 줄 수 있는 수를 넘을 수 있다.
 
-### DataSource 접근 흐름
-
-```
-  서블릿
-    │
-    │ ① JNDI lookup
-    ▼
-┌────────────────┐
-│ JNDI           │
-│ key: jdbc/myDB │
-│                │
-│ → DataSource   │
-└───────┬────────┘
-        │ ② getConnection()
-        ▼
-┌────────────────┐
-│ ConnectionPool │
-│ ┌──┐┌──┐┌──┐  │
-│ │C1││C2││C3│  │
-│ └──┘└──┘└──┘  │
-└───────┬────────┘
-        │ ③ Connection 반환
-        ▼
-  서블릿에서 DB 작업
+```text
+ 요청 ──▶ 풀에서 빌린다
+             │
+             ▼
+          연결을 쓴다
+             │ close()
+             ▼
+          풀에 돌아간다
 ```
 
-### JNDI를 통한 DataSource 접근
+커넥션 풀은 맺어 둔 연결을 모아 두고 빌려준다. 빌려줄 것이 없으면 정해 둔 수까지는 새로 맺고, 그 수에 이르면 누가 돌려줄 때까지 기다리게 한다.
 
-JNDI(Java Naming and Directory Interface)는 필요한 자원을 **key/value** 쌍으로 저장한 후, key를 이용해 자원에 접근하는 방식이다. 톰캣이 생성한 ConnectionPool 객체에 JNDI 이름을 부여하고, 서블릿에서 이 이름으로 조회한다.
+| 풀이 하는 일 | 얻는 것 | 왜 |
+|:----|:----|:---|
+| 연결을 다시 쓴다 | 맺는 비용을 나눠 갖는다 | 연결은 질의 한 번보다 오래 살 수 있다 |
+| 수를 제한한다 | 이 풀이 함께 쓰는 연결 수에 상한이 생긴다 | 넘치는 요청은 풀 앞에서 기다린다 |
+| 기다리는 시간에 한도를 둘 수 있다 | 끝없이 기다리지 않고 실패한다 | 기다리는 요청도 스레드를 붙들고 있다 |
 
-| JNDI 사용 예 | 설명 |
-|:-------------|:-----|
-| `getParameter(name)` | name으로 파라미터 값 조회 |
-| `HashMap.get(key)` | key로 value 조회 |
-| DNS 조회 | 도메인명으로 IP 주소 조회 |
-| DataSource 조회 | JNDI 이름으로 커넥션풀 조회 |
+빌린 연결에도 `close()`를 부른다. 풀이 내준 `Connection`은 진짜 연결을 감싼 것이라, `close()`가 끊는 것이 아니라 돌려주는 일을 한다. 쓰는 코드는 풀이 있는지 몰라도 되고, 하던 대로 닫으면 된다.
 
-### 톰캣 DataSource 설정
+닫지 않으면 돌아가지 않는다. 연결이 하나씩 새다가 모두 새고 나면, 그 뒤의 요청은 돌아올 것이 없는 연결을 기다린다. 잘못은 새는 곳에 있는데 드러나는 것은 엉뚱한 곳이다. 빌린 채로 오래 있어도 비슷한 일이 생긴다. 연결을 쥐고 다른 서버의 답을 기다리면, 데이터베이스가 한가해도 풀은 빈다.
 
-**context.xml**
+돌아온 연결은 다른 요청이 다시 빌릴 수 있다. 앞의 요청이 연결에 남긴 것이 있으면 뒤의 요청으로 넘어간다. 풀은 종류와 설정에 따라 자동 커밋 같은 상태를 되돌려 주지만, 데이터베이스가 그 연결을 위해 기억하는 값까지 모두 지워 준다는 보장은 없다.
 
-```xml
-<Context>
-    <Resource
-        name="jdbc/oracle"
-        auth="Container"
-        type="javax.sql.DataSource"
-        driverClassName=
-            "oracle.jdbc.OracleDriver"
-        url=
-            "jdbc:oracle:thin:@localhost:1521:XE"
-        username="scott"
-        password="tiger"
-        maxTotal="20"
-        maxIdle="10"
-        maxWaitMillis="-1" />
-</Context>
+---
+
+## 4. `DataSource`
+
+연결을 내주는 쪽을 나타내는 표준 인터페이스가 `javax.sql.DataSource`다. 쓰는 코드가 아는 것은 `getConnection()` 하나다. 부를 때마다 새로 맺는 구현도 있고 풀에서 빌려주는 구현도 있지만, 쓰는 쪽에서는 구별되지 않는다. 주소와 비밀번호, 풀의 크기도 만드는 쪽의 일이라 코드에 나타나지 않는다.
+
+`DataSource`를 어디서 얻는지는 둘로 나뉜다.
+
+| 만드는 쪽 | 얻는 방법 | 왜 |
+|:----|:----|:---|
+| 컨테이너 | 정해 둔 이름으로 찾는다 | 접속 정보를 애플리케이션의 묶음 밖에 둘 수 있다 |
+| 애플리케이션 | 시작할 때 만들어 두고 건넨다 | 컨테이너의 설정 없이도 실행된다 |
+
+이름으로 자원을 찾는 표준 방법이 JNDI다. 컨테이너의 설정에 `jdbc/shop`이라는 이름으로 `DataSource`를 등록해 두면, 자원을 넣어 주는 컨테이너에서는 서블릿의 필드에 `@Resource`로 그 이름을 적어 받는다. 컨테이너는 `init`을 부르기 전에 넣어 준다. 컨테이너가 만드는 객체여야 받을 수 있다. 직접 `new`로 만든 서비스나 DAO에는 넣어 주지 않으므로, 서블릿이 받아서 건넨다. 같은 묶음을 시험용과 운영용 컨테이너에 올려도 코드는 그대로이고, 이름이 가리키는 것만 달라진다.
+
+이 장의 예에서는 풀을 쓰는 `DataSource` 하나를 여러 요청이 함께 쓴다. 연결은 요청마다 따로 빌린다. `Connection`까지 함께 쓰는 것이 아니다. 서블릿의 필드에 연결을 담아 두면 여러 요청의 일이 한 연결에 섞인다.
+
+---
+
+## 5. 역할 나누기
+
+셋째 원리다. 서블릿 하나에 모두 적을 수도 있다. 매개변수를 읽고, SQL을 보내고, 규칙을 따지고, 응답을 쓰는 코드가 한 메서드에 들어간다. 그러면 화면을 고칠 때도 SQL이 든 코드를 열어야 하고, 규칙 하나를 따로 시험하려 해도 요청과 응답 객체가 걸린다.
+
+```text
+ 서블릿   HTTP를 안다
+   │ item, count
+   ▼
+ 서비스   업무의 규칙을 안다
+   │ 연결 하나
+   ▼
+ DAO      SQL을 안다
+   │
+   ▼
+ 데이터베이스
 ```
 
-| 속성 | 설명 |
-|:-----|:-----|
-| `name` | JNDI 조회에 사용할 이름 |
-| `auth` | 인증 주체 (Container: 톰캣 관리) |
-| `type` | 리소스 타입 |
-| `driverClassName` | JDBC 드라이버 클래스 |
-| `url` | DB 접속 URL |
-| `maxTotal` | 풀의 최대 연결 수 |
-| `maxIdle` | 유휴 상태 최대 연결 수 |
-| `maxWaitMillis` | 연결 대기 최대 시간 (-1: 무제한) |
+| 층 | 아는 것 | 모르는 것 | 왜 |
+|:----|:----|:----|:---|
+| 서블릿 | 매개변수, 상태 코드, 응답의 형식 | SQL | 결과를 HTTP로 옮기는 일만 한다 |
+| 서비스 | 주문은 재고를 줄이고 기록을 남기는 일이라는 것 | 요청과 응답 | 화면이 달라져도 규칙은 같다 |
+| DAO | 테이블과 칼럼 | 왜 그 자료가 필요한지 | 칼럼의 이름이 바뀌어도 업무의 규칙은 그대로 둘 수 있다 |
 
-### Java 코드에서 DataSource 사용
+DAO는 데이터베이스에 다가가는 코드를 모은 객체다. 층 사이로는 `HttpServletRequest`나 `ResultSet`이 아니라 자바의 값이 오간다. `ResultSet`을 그대로 건네면 받는 쪽도 칼럼의 이름이나 순서 같은 조회 결과의 모양을 알아야 한다. 게다가 결과를 만든 문장이나 연결을 닫으면 결과도 함께 닫히므로, 받는 쪽이 다 읽을 때까지 둘을 열어 두어야 한다.
+
+---
+
+## 6. 하나로 끝내기
+
+주문은 재고를 줄이고 기록을 남기는 두 가지 일이다. 재고만 줄고 기록이 남지 않으면 물건이 사라진 셈이다. 둘은 함께 되거나 함께 안 되어야 한다. 이런 묶음이 트랜잭션이다.
+
+JDBC의 연결은 문장 하나가 끝날 때마다 저절로 확정하는 것이 기본이다. 이것을 자동 커밋이라 한다. 묶으려면 자동 커밋을 끄고, 끝에서 직접 확정하거나 되돌린다.
 
 ```java
-import javax.naming.Context;
-import javax.naming.InitialContext;
-import javax.sql.DataSource;
-import java.sql.Connection;
+class OrderService {
+  final DataSource source;
+  final StockDao stocks =
+    new StockDao();
+  final OrderDao orders =
+    new OrderDao();
 
-public class DBUtil {
+  OrderService(DataSource source) {
+    this.source = source;
+  }
 
-    private static DataSource ds;
-
-    static {
+  boolean place(String item, int count)
+      throws SQLException {
+    try (Connection con =
+        source.getConnection()) {
+      con.setAutoCommit(false);
+      try {
+        boolean taken = stocks.take(
+          con, item, count);
+        if (taken) {
+          orders.add(con, item, count);
+        }
+        con.commit();
+        return taken;
+      } catch (SQLException
+          | RuntimeException e) {
         try {
-            Context ctx =
-                new InitialContext();
-            Context envCtx =
-                (Context) ctx.lookup(
-                    "java:comp/env");
-            ds = (DataSource) envCtx.lookup(
-                    "jdbc/oracle");
-        } catch (Exception e) {
-            e.printStackTrace();
+          con.rollback();
+        } catch (SQLException ex) {
+          e.addSuppressed(ex);
         }
+        throw e;
+      }
     }
+  }
+}
 
-    public static Connection getConnection()
-        throws Exception {
-        return ds.getConnection();
+class OrderDao {
+  void add(Connection con,
+      String item, int count)
+      throws SQLException {
+    String sql = """
+      insert into orders (item, cnt)
+      values (?, ?)
+      """;
+    try (PreparedStatement st =
+        con.prepareStatement(sql)) {
+      st.setString(1, item);
+      st.setInt(2, count);
+      st.executeUpdate();
     }
+  }
 }
 ```
+
+이 예의 트랜잭션은 연결 하나에서 시작하고 끝난다. 그래서 두 DAO가 같은 연결을 받는다. DAO가 저마다 풀에서 연결을 빌리면, 재고를 줄인 것은 한 연결에서 이미 확정되고 기록은 다른 연결에서 실패할 수 있다. 확정된 것은 `rollback`으로 되돌릴 수 없다.
+
+`commit`과 `rollback`은 트랜잭션을 끝내는 일이고, `close`는 연결을 다 쓰는 일이다. 확정하지 않은 채 닫으면 어떻게 되는지는 구현마다 다르므로, 닫기 전에 둘 가운데 하나로 끝낸다. 되돌리는 일도 실패할 수 있다. 그때 처음의 예외가 묻히지 않도록, 되돌리다 난 예외는 처음의 예외에 덧붙여 함께 던진다.
+
+함께 되거나 함께 안 되는 성질을 원자성이라 한다. 트랜잭션으로 묶었다고 1절의 갱신 유실까지 저절로 막히는 것은 아니다. 겹쳐서 도는 트랜잭션이 서로의 변경을 어디까지 보는지는 격리의 문제이고, 그 수준은 데이터베이스가 지원하는 범위에서 연결마다 정할 수 있다. 수준에 따라 막히는 것이 다르므로, 묶어 두고도 `take`처럼 조건을 SQL에 담는다.
+
+어디까지가 한 묶음인지는 업무의 규칙이다. 그래서 그 규칙을 아는 서비스가 연결을 빌리고 확정하는 일도 맡는다. 대신 업무를 적은 코드에 연결을 다루는 코드가 섞인다. 두 관심을 떼어 놓는 것은 이 구조에 남는 숙제다.
 
 ---
 
-## 4. 서블릿 DB 연동 예제
+## 7. 실패를 전하기
 
-### 회원 조회 서블릿
+층을 나누면 실패도 층을 건너 전해야 한다. DAO에서 예외를 잡아 기록만 하고 빈 결과를 돌려주면, 서블릿은 자료가 없는 줄 알고 정상으로 답한다. 고장이 정상으로 보인다.
 
 ```java
-@WebServlet("/members")
-public class MemberServlet
+@WebServlet("/order")
+public class OrderServlet
     extends HttpServlet {
+  @Resource(name = "jdbc/shop")
+  DataSource source;
+  OrderService service;
 
-    @Override
-    protected void doGet(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws ServletException, IOException {
+  @Override
+  public void init() {
+    service = new OrderService(source);
+  }
 
-        resp.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-
-        try (
-            Connection conn =
-                DBUtil.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(
-                    "SELECT * FROM member");
-            ResultSet rs =
-                pstmt.executeQuery()
-        ) {
-            out.println("<html><body>");
-            out.println("<h2>회원 목록</h2>");
-            out.println("<table border='1'>");
-            out.println("<tr>");
-            out.println("<th>ID</th>");
-            out.println("<th>이름</th>");
-            out.println("<th>이메일</th>");
-            out.println("</tr>");
-
-            while (rs.next()) {
-                out.println("<tr>");
-                out.println("<td>"
-                    + rs.getString("id")
-                    + "</td>");
-                out.println("<td>"
-                    + rs.getString("name")
-                    + "</td>");
-                out.println("<td>"
-                    + rs.getString("email")
-                    + "</td>");
-                out.println("</tr>");
-            }
-
-            out.println("</table>");
-            out.println("</body></html>");
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            out.println("오류: "
-                + e.getMessage());
-        }
+  @Override
+  protected void doPost(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    request.setCharacterEncoding(
+      "UTF-8");
+    String item =
+      request.getParameter("item");
+    int count = toCount(
+      request.getParameter("count"));
+    if (item == null || item.isBlank()
+        || count < 1) {
+      response.sendError(400);
+      return;
     }
+    try {
+      if (service.place(item, count)) {
+        response.sendRedirect("stock");
+      } else {
+        response.sendError(409);
+      }
+    } catch (SQLException e) {
+      log("order failed", e);
+      response.sendError(500);
+    }
+  }
+
+  int toCount(String text) {
+    try {
+      return Integer.parseInt(text);
+    } catch (NumberFormatException e) {
+      return 0;
+    }
+  }
 }
 ```
 
-### 회원 등록 서블릿
+| 일어난 일 | 전하는 방법 | HTTP에서는 | 왜 |
+|:----|:----|:----|:---|
+| 요청의 값이 맞지 않는다 | 서비스를 부르지 않는다 | 400 | 수량이 음수면 재고를 줄이는 SQL이 재고를 늘린다 |
+| 주문할 수 없다 | 돌려주는 값 | 409 | 업무에서 있을 수 있는 결과라 값으로 돌려준다. 409는 요청이 자원의 현재 상태와 맞지 않는다는 뜻이다 |
+| 데이터베이스의 일이 실패했다 | 예외 | 500 | 서비스가 바로잡을 수 없어 올려 보낸다. 500은 서버의 문제로 처리하지 못했다는 뜻이다 |
 
-```java
-@WebServlet("/addMember")
-public class AddMemberServlet
-    extends HttpServlet {
+이 예의 서비스는 상품이 없는 것과 재고가 모자란 것을 구별하지 않는다. 화면에서 달리 말해야 한다면 참과 거짓보다 자세한 결과를 돌려주어야 한다.
 
-    @Override
-    protected void doPost(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        req.setCharacterEncoding("UTF-8");
-
-        String id =
-            req.getParameter("id");
-        String name =
-            req.getParameter("name");
-        String email =
-            req.getParameter("email");
-
-        String sql =
-            "INSERT INTO member"
-          + " (id, name, email)"
-          + " VALUES (?, ?, ?)";
-
-        try (
-            Connection conn =
-                DBUtil.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(sql)
-        ) {
-            pstmt.setString(1, id);
-            pstmt.setString(2, name);
-            pstmt.setString(3, email);
-
-            int result =
-                pstmt.executeUpdate();
-
-            resp.setContentType(
-                "text/html;charset=UTF-8");
-            PrintWriter out =
-                resp.getWriter();
-
-            if (result > 0) {
-                out.println("등록 성공");
-            } else {
-                out.println("등록 실패");
-            }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-}
-```
-
-### CRUD 패턴 요약
-
-| 작업 | SQL | 메서드 | 반환 |
-|:-----|:----|:-------|:-----|
-| 조회 | `SELECT` | `executeQuery()` | `ResultSet` |
-| 등록 | `INSERT` | `executeUpdate()` | `int` (영향 행 수) |
-| 수정 | `UPDATE` | `executeUpdate()` | `int` (영향 행 수) |
-| 삭제 | `DELETE` | `executeUpdate()` | `int` (영향 행 수) |
+이 예에서는 `SQLException`의 내용을 서버의 기록에 남기고, 응답을 만드는 쪽에는 건네지 않는다. 데이터베이스가 돌려준 말에는 테이블의 이름이나 SQL이 들어 있어서, 바깥에서 구조를 짐작하는 데 쓰인다. 예외를 컨테이너까지 던져도 500이 되지만, 컨테이너의 기본 오류 화면이 예외의 내용을 그대로 보여 줄 수 있다. 예에서 기록과 응답을 직접 나눈 까닭이다.
 
 ---
 
-## 5. DAO 패턴
+## 8. 주문 하나를 따라가기
 
-실무에서는 DB 접근 로직을 서블릿에 직접 작성하지 않고, **DAO(Data Access Object)** 클래스로 분리한다. 이렇게 하면 역할이 분리되어 유지보수가 용이하다.
+재고가 5인 `pen`을 2개 주문한다.
 
-```
-  서블릿 → DAO → DB 구조
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 서블릿 | `item`과 `count`를 읽어 서비스를 부른다 | HTTP는 여기까지다 |
+| 빌리기 | 서비스가 풀에서 연결을 받고 자동 확정을 끈다 | 두 일을 묶는다 |
+| 재고 | `remain >= 2`인 행이 있어 3이 된다. 1이 돌아온다 | 확정하기 전이라 되돌릴 수 있다 |
+| 기록 | 같은 연결로 주문을 적는다 | 같은 트랜잭션이다 |
+| 확정 | `commit`으로 둘이 함께 남는다 | 여기까지 오면 되돌리지 않는다 |
+| 돌려주기 | `close`로 연결이 풀에 돌아간다 | 다른 요청이 다시 쓸 수 있다 |
+| 응답 | 재고 화면의 주소를 알려 준다 | 결과를 HTTP로 옮긴다 |
 
-┌────────────────┐
-│    Servlet     │
-│ (요청/응답 처리) │
-└───────┬────────┘
-        │ 메서드 호출
-        ▼
-┌────────────────┐
-│      DAO       │
-│ (DB 접근 전담)  │
-└───────┬────────┘
-        │ SQL 실행
-        ▼
-┌────────────────┐
-│   Database     │
-└────────────────┘
-```
+기록하다 실패하면 `rollback`으로 재고가 5로 돌아가고, 예외가 서블릿까지 올라가 500이 된다. 10개를 주문했다면 셋째 줄에서 0이 돌아온다. 주문을 적지 않고, 바뀐 것이 없는 트랜잭션을 끝낸 뒤 409로 답한다. 다만 확정하는 도중이나 그 뒤에 연결이 끊기면, 주문은 남았는데 500을 받을 수도 있다. 원자성은 절반만 남지 않는다는 약속이지, 부른 쪽이 결과를 반드시 안다는 약속은 아니다.
 
-### MemberDAO 예제
+`pen`은 SQL의 뜻을 바꾸지 못했고(첫째 원리), 연결은 쓰는 동안만 붙들었으며(둘째 원리), 층마다 자기가 아는 것만 다뤘다(셋째 원리).
 
-```java
-public class MemberDAO {
+## 핵심 정리
 
-    private DataSource ds;
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| `?` | 값의 자리를 비워 두고 따로 넣는다 | 값이 SQL의 모양을 바꾸지 못한다 |
+| SQL 주입 | 이어 붙인 값이 SQL이 되는 것 | 데이터베이스는 글자의 출처를 모른다 |
+| 바뀐 행의 수 | `executeUpdate`가 돌려준다 | 조건을 걸어 바꾸고 되었는지를 묻는다 |
+| 커넥션 풀 | 맺어 둔 연결을 빌려준다 | 비용을 나누고 수를 제한한다 |
+| `close()` | 풀의 연결에서는 돌려주는 일 | 닫지 않으면 풀이 빈다 |
+| `DataSource` | 연결을 내주는 쪽의 표준 인터페이스 | 접속 정보와 풀이 있는지를 쓰는 코드가 몰라도 된다 |
+| 서비스와 DAO | 규칙과 묶음을 정한다 / SQL을 안다 | 바뀌는 까닭이 다르다 |
+| 트랜잭션 | 한 연결에서 함께 확정하거나 되돌린다 | 절반만 남는 일을 없앤다. 갱신 유실은 따로 막는다 |
+| 예외 | 자세한 내용은 서버에 기록하고 응답에는 드러내지 않는다 | 데이터베이스의 구조를 바깥에 알리지 않는다 |
 
-    public MemberDAO() {
-        try {
-            Context ctx =
-                new InitialContext();
-            Context envCtx =
-                (Context) ctx.lookup(
-                    "java:comp/env");
-            ds = (DataSource)
-                envCtx.lookup(
-                    "jdbc/oracle");
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    // 전체 조회
-    public List<MemberVO> selectAll() {
-        List<MemberVO> list =
-            new ArrayList<>();
-        String sql =
-            "SELECT * FROM member";
-
-        try (
-            Connection conn =
-                ds.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(sql);
-            ResultSet rs =
-                pstmt.executeQuery()
-        ) {
-            while (rs.next()) {
-                MemberVO vo =
-                    new MemberVO();
-                vo.setId(
-                    rs.getString("id"));
-                vo.setName(
-                    rs.getString("name"));
-                vo.setEmail(
-                    rs.getString("email"));
-                list.add(vo);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return list;
-    }
-
-    // 등록
-    public int insert(MemberVO vo) {
-        int result = 0;
-        String sql =
-            "INSERT INTO member"
-          + " (id, name, email)"
-          + " VALUES (?, ?, ?)";
-
-        try (
-            Connection conn =
-                ds.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(sql)
-        ) {
-            pstmt.setString(1,
-                vo.getId());
-            pstmt.setString(2,
-                vo.getName());
-            pstmt.setString(3,
-                vo.getEmail());
-            result =
-                pstmt.executeUpdate();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return result;
-    }
-
-    // 수정
-    public int update(MemberVO vo) {
-        int result = 0;
-        String sql =
-            "UPDATE member"
-          + " SET name = ?, email = ?"
-          + " WHERE id = ?";
-
-        try (
-            Connection conn =
-                ds.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(sql)
-        ) {
-            pstmt.setString(1,
-                vo.getName());
-            pstmt.setString(2,
-                vo.getEmail());
-            pstmt.setString(3,
-                vo.getId());
-            result =
-                pstmt.executeUpdate();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return result;
-    }
-
-    // 삭제
-    public int delete(String id) {
-        int result = 0;
-        String sql =
-            "DELETE FROM member"
-          + " WHERE id = ?";
-
-        try (
-            Connection conn =
-                ds.getConnection();
-            PreparedStatement pstmt =
-                conn.prepareStatement(sql)
-        ) {
-            pstmt.setString(1, id);
-            result =
-                pstmt.executeUpdate();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return result;
-    }
-}
-```
-
-### MemberVO (Value Object)
-
-```java
-public class MemberVO {
-    private String id;
-    private String name;
-    private String email;
-
-    // getter / setter
-    public String getId() {
-        return id;
-    }
-    public void setId(String id) {
-        this.id = id;
-    }
-    public String getName() {
-        return name;
-    }
-    public void setName(String name) {
-        this.name = name;
-    }
-    public String getEmail() {
-        return email;
-    }
-    public void setEmail(String email) {
-        this.email = email;
-    }
-}
-```
-
-### 서블릿에서 DAO 사용
-
-```java
-@WebServlet("/members")
-public class MemberServlet
-    extends HttpServlet {
-
-    private MemberDAO dao =
-        new MemberDAO();
-
-    @Override
-    protected void doGet(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        resp.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-
-        List<MemberVO> list =
-            dao.selectAll();
-
-        out.println("<html><body>");
-        out.println("<h2>회원 목록</h2>");
-        for (MemberVO vo : list) {
-            out.println(
-                vo.getId() + " / "
-              + vo.getName() + " / "
-              + vo.getEmail()
-              + "<br>");
-        }
-        out.println("</body></html>");
-    }
-}
-```
-
----
-
-## 요약
-
-### 핵심 개념
-
-| 항목 | 내용 |
-|:-----|:-----|
-| PreparedStatement | SQL 미리 컴파일, `?` 바인딩, SQL Injection 방어 |
-| ConnectionPool | 미리 DB 연결을 만들어두고 재사용 |
-| DataSource | 커넥션풀을 관리하는 표준 인터페이스 |
-| JNDI | key/value로 자원을 조회하는 네이밍 서비스 |
-| DAO 패턴 | DB 접근 로직을 별도 클래스로 분리 |
-| VO 패턴 | 데이터를 담아 전달하는 객체 |
-
-### 서블릿 비즈니스 로직 처리 흐름
-
-```
-  클라이언트 (form)
-        │
-        │ HTTP 요청
-        ▼
-┌────────────────┐
-│    Servlet     │
-│ 파라미터 수신   │
-└───────┬────────┘
-        │
-        ▼
-┌────────────────┐
-│      DAO       │
-│ PreparedStmt   │
-└───────┬────────┘
-        │ JNDI → DataSource
-        ▼
-┌────────────────┐
-│ ConnectionPool │
-│ → DB 연동      │
-└───────┬────────┘
-        │ 결과 반환
-        ▼
-  클라이언트 (응답)
-```
+{{< callout type="info" >}}
+**용어 정리**
+- **JDBC**: 자바에서 데이터베이스를 쓰는 표준 API
+- **드라이버**: JDBC의 인터페이스를 데이터베이스마다 구현한 것
+- **SQL 주입**: 바깥에서 온 값이 SQL의 일부로 해석되게 하는 공격
+- **커넥션 풀**: 맺어 둔 연결을 모아 두고 빌려주는 것
+- **JNDI**: 이름으로 자원을 찾는 자바의 표준 API
+- **DAO**: 데이터베이스에 다가가는 코드를 모은 객체
+- **트랜잭션**: 함께 이루어지거나 함께 취소되어야 하는 일의 묶음
+- **갱신 유실**: 두 쪽이 같은 값을 읽고 저마다 고쳐 적어, 한쪽의 변경이 사라지는 일
+- **커밋 / 롤백**: 트랜잭션을 확정하는 일 / 되돌리는 일
+{{< /callout >}}
