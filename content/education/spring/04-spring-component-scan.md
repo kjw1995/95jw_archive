@@ -1,7 +1,7 @@
 ---
 title: "04. 컴포넌트 스캔"
-description: "스프링의 컴포넌트 스캔 기능과 자동 빈 등록 메커니즘을 상세히 알아본다"
-summary: "@ComponentScan의 동작 원리, 탐색 위치, 필터, 빈 충돌 처리 방법"
+description: "클래스에 붙인 표시를 찾아 빈으로 등록하는 과정. 어디를 찾고, 무엇을 고르고, 어떤 이름을 붙이나"
+summary: "@ComponentScan, @Component와 스테레오타입, 필터, 이름 충돌, 자동과 수동 등록"
 date: 2025-01-06
 weight: 4
 aliases:
@@ -10,470 +10,301 @@ draft: false
 toc: true
 ---
 
-## 1. 컴포넌트 스캔이란?
+`@Bean` 메서드로 빈을 하나씩 적으면, 클래스를 하나 만들 때마다 설정에도 메서드를 하나 더해야 한다. 만들기만 하면 되는 업무 클래스라면 그 메서드는 생성자를 부르는 것 말고 하는 일이 없다. 컴포넌트 스캔은 이 되풀이를 없앤다. 클래스에 표시를 붙여 두면 컨테이너가 그 표시를 찾아 빈으로 등록한다. 이 장은 컨테이너가 어디에서 무엇을 찾고, 찾은 것이 어떻게 빈이 되는지를 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### 수동 빈 등록의 한계
+첫째, **스캔은 빈 정의를 만드는 또 하나의 방법이다.** 찾은 클래스는 객체가 아니라 빈 정의가 되고, 그다음부터는 `@Bean`으로 적은 것과 같은 길을 간다.
 
-설정 클래스에 `@Bean` 으로 빈을 일일이 등록하면 애플리케이션이 커질수록 관리 비용이 커진다. 수십, 수백 개의 빈을 하나하나 선언해야 하고 누락이나 오타의 위험도 높아진다.
+둘째, **무엇이 등록할 후보가 되는지는 찾는 범위와 고르는 조건이 정한다.** 표시가 붙어 있어도 범위 밖에 있으면 찾지 못하고, 범위 안에 있어도 조건에 맞지 않으면 고르지 않는다.
 
-```java
-@Configuration
-public class AppConfig {
-    @Bean public MemberService memberService() { return new MemberServiceImpl(memberRepository()); }
-    @Bean public MemberRepository memberRepository() { return new MemoryMemberRepository(); }
-    @Bean public OrderService orderService() { return new OrderServiceImpl(memberRepository(), discountPolicy()); }
-    @Bean public DiscountPolicy discountPolicy() { return new RateDiscountPolicy(); }
-    // 빈이 수십, 수백 개가 되면 관리가 어려워진다
-}
-```
-
-### 자동 빈 등록 도입
-
-스프링은 설정 코드 없이 클래스패스를 뒤져 빈으로 등록할 클래스를 찾아내는 **컴포넌트 스캔** 기능을 제공한다.
-
-```java
-@Configuration
-@ComponentScan(
-    excludeFilters = @ComponentScan.Filter(
-        type = FilterType.ANNOTATION,
-        classes = Configuration.class
-    )
-)
-public class AutoAppConfig {
-    // @Bean 선언 없이 자동으로 빈 등록
-}
-```
-
-{{< callout type="info" >}}
-스프링 부트의 `@SpringBootApplication` 에는 이미 `@ComponentScan` 이 포함되어 있다. 따라서 대부분의 스프링 부트 애플리케이션은 별도 설정 없이 컴포넌트 스캔이 동작한다.
-{{< /callout >}}
+셋째, **만드는 방법이 같은 것은 스캔으로 등록하고, 만드는 과정에 선택이 있는 것은 설정에 드러내 적는다.** 생성자를 부르기만 하면 되는 것은 표시로 충분하지만, 무엇으로 어떻게 만들지 고른 것은 설정에 적어야 읽는 사람이 안다.
 
 ---
 
-## 2. @Component 와 @Autowired
-
-### @Component: 스캔 대상 표시
-
-`@Component` 가 붙은 클래스는 컴포넌트 스캔 과정에서 자동으로 스프링 빈으로 등록된다.
+## 1. 표시를 붙여 등록하기
 
 ```java
-@Component
-public class MemoryMemberRepository implements MemberRepository {
-
-    private static Map<Long, Member> store = new HashMap<>();
-
-    @Override
-    public void save(Member member) {
-        store.put(member.getId(), member);
-    }
-
-    @Override
-    public Member findById(Long memberId) {
-        return store.get(memberId);
-    }
+interface MemberRepository {
+  String nameOf(long id);
 }
 
-@Component
-public class RateDiscountPolicy implements DiscountPolicy {
-
-    private int discountPercent = 10;
-
-    @Override
-    public int discount(Member member, int price) {
-        if (member.getGrade() == Grade.VIP) {
-            return price * discountPercent / 100;
-        }
-        return 0;
-    }
-}
-```
-
-### @Autowired: 의존관계 자동 주입
-
-설정 정보가 없는데 의존관계는 어떻게 주입할까? `@Autowired` 를 붙이면 스프링 컨테이너가 해당 타입의 빈을 찾아서 자동으로 주입한다.
-
-```java
-@Component
-public class MemberServiceImpl implements MemberService {
-
-    private final MemberRepository memberRepository;
-
-    @Autowired
-    public MemberServiceImpl(MemberRepository memberRepository) {
-        this.memberRepository = memberRepository;
-    }
+@Repository
+class MemoryMemberRepository
+    implements MemberRepository {
+  @Override
+  public String nameOf(long id) {
+    return "member-" + id;
+  }
 }
 
-@Component
-public class OrderServiceImpl implements OrderService {
+@Service
+class MemberService {
+  final MemberRepository members;
 
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    @Autowired
-    public OrderServiceImpl(MemberRepository memberRepository,
-                            DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
+  MemberService(MemberRepository m) {
+    this.members = m;
+  }
 }
-```
 
-{{< callout type="info" >}}
-생성자가 1개만 있으면 `@Autowired` 를 생략해도 스프링이 자동으로 주입한다. 스프링 4.3 부터 지원되는 기능이다.
-{{< /callout >}}
-
----
-
-## 3. 컴포넌트 스캔 동작 과정
-
-### 1단계: 클래스 탐색 후 빈 등록
-
-```
-  @ComponentScan
-        │
-        ▼
-┌──────────────────────┐
-│ 클래스패스 탐색        │
-│ @Component 발견 수집  │
-└──────────┬───────────┘
-           │
-  ┌────────┼────────┐
-  ▼        ▼        ▼
-@Comp.   @Comp.   @Comp.
-Member   Member   Order
-Repo     Service  Service
-  │        │        │
-  ▼        ▼        ▼
-┌──────────────────────┐
-│   스프링 컨테이너     │
-│  빈 이름 : 빈 객체     │
-└──────────────────────┘
-```
-
-빈 이름 규칙:
-
-- 기본값: 클래스명의 **첫 글자를 소문자로** 변환 (`MemberServiceImpl` → `memberServiceImpl`)
-- 직접 지정: `@Component("customName")`
-
-### 2단계: 의존관계 자동 주입
-
-```
-┌──────────────────────┐
-│   스프링 컨테이너      │
-│  memberRepository     │
-│  discountPolicy       │
-│  orderServiceImpl     │
-└──────────┬───────────┘
-           │ 타입으로 빈 조회
-           ▼
-┌──────────────────────┐
-│  OrderServiceImpl    │
-│   생성자 주입          │
-│  - MemberRepository  │
-│  - DiscountPolicy    │
-└──────────────────────┘
-```
-
----
-
-## 4. 탐색 위치와 기본 스캔 대상
-
-### basePackages 옵션
-
-```java
-@ComponentScan(basePackages = "hello.core")
-// 해당 패키지 이하를 재귀적으로 탐색
-
-@ComponentScan(basePackages = {"hello.core", "hello.service"})
-// 여러 시작 위치 지정
-
-@ComponentScan(basePackageClasses = AutoAppConfig.class)
-// 이 클래스가 속한 패키지가 시작 위치
-```
-
-### 기본값: 설정 클래스의 패키지
-
-`basePackages` 를 지정하지 않으면 **`@ComponentScan` 이 붙은 설정 클래스의 패키지** 가 시작 위치가 된다. 따라서 프로젝트 최상단 패키지에 메인 설정 클래스를 두는 것이 권장된다.
-
-```
-hello.core
-├── AutoAppConfig.java    ← @ComponentScan
-├── member/
-├── order/
-└── discount/
-```
-
-```java
 @Configuration
 @ComponentScan
-public class AutoAppConfig {
-    // basePackages 생략 → hello.core 부터 탐색
-}
+class AppConfig { }
 ```
 
-{{< callout type="info" >}}
-스프링 부트의 `@SpringBootApplication` 내부에도 `@ComponentScan` 이 포함되어 있다. 메인 클래스를 루트 패키지에 두면 그 아래 모든 하위 패키지가 자동으로 스캔된다.
-{{< /callout >}}
+세 클래스를 같은 패키지에 두고 `AppConfig`를 컨테이너에 등록하면, `@Bean` 메서드가 없어도 `MemberService`와 `MemoryMemberRepository`가 빈으로 등록되고 서비스에는 저장소가 들어간다.
+
+| 표시 | 하는 말 | 왜 |
+|:----|:-----|:---|
+| `@ComponentScan` | 여기서부터 찾아라 | 컨테이너는 이 표시가 있는 설정을 읽을 때 스캔을 시작한다. 클래스에 붙인 표시만으로는 아무 일도 일어나지 않는다 |
+| `@Repository`, `@Service` | 이 클래스를 빈으로 등록하라 | 만드는 쪽이 아니라 만들어지는 클래스에 적는다 |
+| 생성자의 매개변수 | 이것이 필요하다 | `@Bean` 메서드의 매개변수와 같은 구실을 한다. 생성자가 하나면 따로 표시하지 않아도 컨테이너가 이것을 쓴다 |
+
+`@Bean`과 견주면 적는 자리가 옮겨 갔다.
+
+| 구분 | `@Bean` 메서드 | 컴포넌트 스캔 | 왜 |
+|:----|:----------|:---------|:---|
+| 무엇을 만들지 적는 곳 | 설정 클래스 | 만들어질 클래스 | 설정이 짧아지는 대신, 무엇이 등록되는지 보려면 클래스들을 찾아보아야 한다 |
+| 만드는 방법 | 메서드의 몸에 적는다 | 컨테이너가 생성자를 부른다 | 넘길 값을 고르거나 다른 메서드로 만드는 과정을, 메서드에는 직접 적을 수 있다 |
+| 클래스에 표시가 있어야 하나 | 아니다 | 기본으로는 그렇다 | 고칠 수 없는 클래스에는 표시를 붙일 수 없다. 조건을 바꾸면 표시가 없는 클래스도 고를 수는 있다(5절) |
+| 같은 클래스로 빈을 여럿 | 메서드를 여럿 적는다 | 한 번의 스캔에서 클래스마다 하나다 | 스캔은 클래스 하나에 이름 하나를 붙인다 |
+
+---
+
+## 2. 스캔이 하는 일
+
+```text
+ @ComponentScan이 있는 설정을 읽는다
+                  │
+                  ▼
+ 시작 패키지부터 클래스 파일을 읽는다
+                  │
+                  ▼
+   필터와 등록 조건, 생김새를 본다
+                  │
+                  ▼
+    이름을 붙이고 충돌을 확인한다
+                  │
+                  ▼
+         빈 정의를 등록한다
+                  │
+                  ▼
+  찾은 것이 설정이면 그것도 읽는다
+                  │
+                  ▼
+  설정을 다 읽은 뒤 업무 빈을 만든다
+```
+
+첫째 원리다. 스캔은 클래스를 찾아 바로 객체를 만드는 일이 아니다. 찾은 클래스마다 빈 정의를 만들어 등록하고, 예의 서비스와 저장소 같은 업무 빈은 설정을 읽어 빈 정의를 갖춘 뒤에 만들어진다. 그래서 서비스가 저장소보다 먼저 발견돼도 문제가 없다. 만들 차례가 되면 필요한 저장소의 빈 정의가 이미 있다.
+
+클래스를 여는 방법도 눈여겨볼 만하다. 기본 스캐너는 클래스 파일의 내용을 자료로 읽어 붙어 있는 표시와 상속 관계를 본다. 이렇게 읽는 것만으로는 그 클래스가 초기화되지 않아, 범위 안에 있다고 해서 정적 초기화 코드가 도는 것은 아니다.
+
+스캔으로 찾은 클래스도 설정의 구실을 할 수 있다. 그 클래스에 `@ComponentScan`이 있으면 이어서 스캔하고, 새로 찾은 설정도 읽는다. 이 과정은 새로 찾은 것이 없을 때까지 이어진다. 설정을 읽으며 모은 `@Bean` 메서드는 그 뒤에 빈 정의로 등록한다.
+
+---
+
+## 3. 어디에서 찾나
+
+둘째 원리의 앞부분이다.
+
+| 적는 법 | 시작하는 곳 | 왜 |
+|:-----|:-------|:---|
+| `@ComponentScan` | 표시를 붙인 클래스의 패키지 | 따로 적지 않으면 자기가 있는 곳에서 시작한다 |
+| `basePackages = "shop.order"` | 적은 패키지 | 문자열이라, 패키지의 이름을 바꾸면 따라 바뀌지 않는다 |
+| `basePackageClasses = OrderMarker.class` | 그 클래스의 패키지 | 클래스로 가리키므로 이름을 바꾸면 함께 바뀐다 |
+
+어느 쪽이든 시작한 패키지와 그 아래의 패키지를 모두 찾는다. 위나 옆의 패키지는 찾지 않는다. 시작 패키지를 하나라도 적으면 설정이 있는 패키지는 저절로 들어가지 않는다.
+
+```text
+shop/
+├── AppConfig        @ComponentScan
+├── member/          찾는다
+│   └── MemberService
+└── order/           찾는다
+    └── OrderService
+common/              찾지 않는다
+└── Clock
+```
+
+그래서 스캔을 시작하는 설정을 애플리케이션의 맨 위 패키지에 두면, 범위를 적지 않아도 아래의 업무 클래스가 모두 스캔 범위에 들어온다. 스프링 부트의 `@SpringBootApplication`에는 `@ComponentScan`이 들어 있어, 이 표시를 붙인 클래스의 패키지가 기본 시작점이 된다. 그 클래스를 아래쪽 패키지에 두면 이 스캔으로는 옆 패키지를 찾지 못한다.
+
+범위가 넓을수록 좋은 것은 아니다. 시작 패키지를 너무 위로 잡으면 함께 쓰는 라이브러리의 클래스까지 뒤지게 되어, 뜻하지 않은 빈이 들어오거나 시작에 드는 시간이 늘어날 수 있다. 이름이 없는 기본 패키지에 설정을 두면 클래스패스의 모든 클래스가 범위에 들어간다.
+
+---
+
+## 4. 무엇을 고르나
+
+### 4.1 `@Component`와 스테레오타입
+
+기본 스캔은 `@Component`가 붙은 클래스를 고른다. `@Service`나 `@Repository`가 붙은 클래스도 고르는데, 이 표시들에 `@Component`가 붙어 있기 때문이다.
 
 ```java
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@SpringBootConfiguration
-@EnableAutoConfiguration
-@ComponentScan(excludeFilters = {
-    @Filter(type = FilterType.CUSTOM, classes = TypeExcludeFilter.class),
-    @Filter(type = FilterType.CUSTOM, classes = AutoConfigurationExcludeFilter.class)
-})
-public @interface SpringBootApplication { }
+@Component
+@interface UseCase { }
+
+@UseCase
+class RegisterMember { }
 ```
 
-### 기본 스캔 대상 애노테이션
+애노테이션에 붙은 애노테이션을 메타 애노테이션이라 한다. 스프링은 표시에 붙은 표시까지 따라가 본다. 그래서 `@UseCase`를 붙인 `RegisterMember`도 `@Component`를 직접 붙인 클래스처럼 고른다. 이것은 자바의 상속이 아니라 스프링이 애노테이션을 읽는 방법이다.
 
-컴포넌트 스캔은 `@Component` 뿐 아니라 아래 애노테이션도 함께 인식한다. 각 애노테이션은 내부에 `@Component` 를 포함하고 있으며, 계층별로 특화된 부가 기능을 제공한다.
+| 표시 | 뜻 | 등록 말고 더해지는 것 | 왜 |
+|:----|:--|:--------------|:---|
+| `@Component` | 컨테이너가 맡을 객체 | 없다 | 역할을 따로 말할 것이 없는 클래스에 쓴다 |
+| `@Service` | 업무를 처리하는 자리 | 없다 | 읽는 사람에게 역할을 알린다. 표시를 기준으로 부가 기능을 걸 수도 있다 |
+| `@Repository` | 데이터에 접근하는 자리 | 예외 변환을 걸 대상이라는 표시가 된다 | 저장 기술의 예외를 스프링의 공통 예외로 바꾸면 업무 코드가 그 기술의 예외를 몰라도 된다. 표시가 바꾸는 것은 아니다. 후처리기가 이 표시를 보고 프록시를 두르고, 그 기술을 아는 변환기가 바꿀 수 있는 예외를 바꾼다 |
+| `@Controller` | 웹 요청을 받는 자리 | 웹 기능이 요청을 받을 메서드를 여기서 찾는다 | 어느 클래스를 뒤질지를 표시가 정한다 |
+| `@Configuration` | 빈을 적은 설정 | 기본 설정에서는 `@Bean` 메서드끼리의 호출을 가로챈다 | 메서드를 직접 불러도 컨테이너의 빈을 받게 하려는 것이다. `@Component`가 붙어 있어 설정도 스캔으로 찾는다 |
 
-| 애노테이션 | 용도 | 부가 기능 |
-|:---|:---|:---|
-| `@Component` | 일반 컴포넌트 | - |
-| `@Controller` | 스프링 MVC 컨트롤러 | MVC 에서 컨트롤러로 인식 |
-| `@Service` | 비즈니스 계층 표시 | 없음 (의미 전달 용도) |
-| `@Repository` | 데이터 접근 계층 | 예외 변환 AOP 적용 |
-| `@Configuration` | 설정 클래스 | `@Bean` 싱글톤 보장 (CGLIB) |
+### 4.2 기본 조건으로 고르지 않는 것
 
-{{< callout type="info" >}}
-`@Repository` 가 붙은 빈은 스프링 AOP 가 감싸서, 하위 기술 (JDBC, JPA 등) 이 던지는 예외를 `DataAccessException` 계열의 스프링 추상 예외로 변환해준다. 그래서 서비스 계층은 특정 퍼시스턴스 기술의 예외에 결합되지 않는다.
-{{< /callout >}}
+| 클래스 | 결과 | 왜 |
+|:-----|:---|:---|
+| 표시가 붙은 인터페이스, 추상 클래스 | 등록되지 않는다 | 객체를 만들 수 없다. `@Lookup`이 붙은 메서드가 있는 추상 클래스는 스프링이 하위 클래스를 만들어 쓰므로 고른다 |
+| 표시가 붙은 클래스를 상속한 클래스 | 표시가 없으면 등록되지 않는다 | `@Component` 같은 표시는 상속되지 않는다. 등록할 클래스마다 붙여야 한다 |
+| 표시가 붙은 인터페이스의 구현 | 표시가 없으면 등록되지 않는다 | 표시는 구현하는 클래스로 넘어가지 않는다 |
+| 바깥 객체가 있어야 하는 안쪽 클래스 | 스캔이 고르지 않는다 | 바깥 객체 없이는 만들 수 없다. `static` 중첩 클래스는 바깥 객체가 필요 없어, 그 클래스에 표시가 있으면 고른다 |
 
-```java
-// @Service 내부
-@Target(ElementType.TYPE)
-@Retention(RetentionPolicy.RUNTIME)
-@Component  // 메타 애노테이션으로 포함됨
-public @interface Service {
-    @AliasFor(annotation = Component.class)
-    String value() default "";
-}
-```
+표시는 "이런 종류의 클래스"가 아니라 "이 클래스"에 붙인 것이다. 역할에는 표시를 붙이지 않고 구현에 붙이는 까닭이 여기에 있다. 무엇을 만들지 정하는 것은 구현이다.
 
 ---
 
 ## 5. 필터
 
-### includeFilters / excludeFilters
-
-`@ComponentScan` 은 스캔 대상을 세밀하게 조정할 수 있는 필터 옵션을 제공한다.
+고르는 조건은 바꿀 수 있다. 빼는 필터에 하나라도 맞으면 빠지고, 남은 것 가운데 넣는 필터에 하나라도 맞는 것을 고른다. `@Component`를 보는 기본 조건도 넣는 필터 가운데 하나라서, 넣는 필터를 더해도 기본 조건은 그대로 남는다. 기본 조건을 끄려면 `useDefaultFilters = false`로 적는다.
 
 ```java
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface MyIncludeComponent { }
+@interface Experimental { }
 
-@Target(ElementType.TYPE)
-@Retention(RetentionPolicy.RUNTIME)
-public @interface MyExcludeComponent { }
-```
-
-```java
-@MyIncludeComponent
-public class BeanA { }
-
-@MyExcludeComponent
-public class BeanB { }
-```
-
-```java
 @Configuration
 @ComponentScan(
-    includeFilters = @Filter(
-        type = FilterType.ANNOTATION,
-        classes = MyIncludeComponent.class),
-    excludeFilters = @Filter(
-        type = FilterType.ANNOTATION,
-        classes = MyExcludeComponent.class)
-)
-public class ComponentFilterAppConfig { }
+  excludeFilters = @Filter(
+    type = FilterType.ANNOTATION,
+    classes = Experimental.class))
+class StableConfig { }
 ```
 
-```java
-@Test
-void filterScan() {
-    ApplicationContext ac =
-        new AnnotationConfigApplicationContext(
-            ComponentFilterAppConfig.class);
+| 종류 | 고르는 기준 | 왜 |
+|:----|:-------|:---|
+| `ANNOTATION` | 그 애노테이션이 붙었나 | 따로 정하지 않았을 때의 기준이다 |
+| `ASSIGNABLE_TYPE` | 그 타입이거나 하위 타입인가 | 어떤 클래스와 그 하위 클래스, 또는 어떤 역할의 구현을 한꺼번에 고를 때 |
+| `REGEX` | 패키지까지 넣은 클래스 이름이 정규식에 맞나 | 이름을 짓는 규칙이 있을 때. 이름을 바꾸면 결과가 달라진다 |
+| `ASPECTJ` | 타입 패턴에 맞나 | 이름과 타입의 관계를 함께 조건으로 적을 때 |
+| `CUSTOM` | 직접 만든 `TypeFilter`가 참을 돌려주나 | 위의 것으로 적을 수 없는 기준 |
 
-    BeanA beanA = ac.getBean("beanA", BeanA.class);
-    assertThat(beanA).isNotNull();
+| 순서 | 묻는 것 | 왜 |
+|:----|:-----|:---|
+| 1 | 빼는 필터에 맞나 | 맞으면 거기서 끝난다. 넣는 필터에도 맞는 클래스는 빠진다 |
+| 2 | 넣는 필터에 맞나 | 기본 조건을 끄지 않았으면 `@Component`도 여기에 들어 있다 |
+| 3 | 등록 조건에 맞나 | `@Profile`처럼 등록에 조건을 붙인 클래스면 그 조건도 맞아야 한다 |
+| 4 | 클래스의 생김새가 맞나 | 바깥 객체 없이 만들 수 있는 구체 클래스이거나, 4.2절의 `@Lookup` 예외여야 한다 |
 
-    assertThrows(NoSuchBeanDefinitionException.class,
-        () -> ac.getBean("beanB", BeanB.class));
-}
-```
+필터는 그것을 적은 `@ComponentScan`에만 걸린다. 스캔으로 찾은 설정에 또 다른 `@ComponentScan`이 있으면 그 스캔은 자기 필터로 돌아, 바깥에서 뺀 클래스를 다시 넣을 수 있다. `StableConfig`와 1절의 `AppConfig`, 그리고 `@Service`와 `@Experimental`을 함께 붙인 클래스가 같은 패키지에 있다고 하자. `StableConfig`의 스캔은 그 클래스를 빼지만, 함께 발견한 `AppConfig`의 스캔은 `@Service`를 보고 다시 고른다. 설정 클래스도 스캔 대상이기 때문이다. 테스트용 설정도 클래스패스와 범위 안에 있고 조건에 맞으면 함께 읽힌다.
 
-### FilterType 종류
-
-| FilterType | 설명 | 예시 |
-|:---|:---|:---|
-| `ANNOTATION` | 애노테이션 기반 (기본값) | `@MyAnnotation` |
-| `ASSIGNABLE_TYPE` | 지정 타입 및 하위 타입 | `BeanA.class` |
-| `ASPECTJ` | AspectJ 패턴 | `org.example..*Service+` |
-| `REGEX` | 정규 표현식 | `.*Stub.*Repository` |
-| `CUSTOM` | `TypeFilter` 구현체 | 커스텀 필터 |
-
-```java
-// REGEX 예시
-@ComponentScan(
-    excludeFilters = @Filter(
-        type = FilterType.REGEX,
-        pattern = ".*Stub.*"
-    )
-)
-
-// CUSTOM 예시
-public class MyTypeFilter implements TypeFilter {
-    @Override
-    public boolean match(MetadataReader metadataReader,
-                         MetadataReaderFactory factory) {
-        String name = metadataReader.getClassMetadata().getClassName();
-        return name.contains("Exclude");
-    }
-}
-```
-
-{{< callout type="info" >}}
-실무에서는 `@Component` 표시만으로 충분한 경우가 대부분이다. `includeFilters` 를 직접 커스터마이징할 필요는 많지 않고, 오히려 예외적인 클래스만 `excludeFilters` 로 제외하는 방식이 널리 쓰인다.
-{{< /callout >}}
+필터가 늘어나면 무엇이 등록되는지 알려고 여러 조건을 함께 읽어야 한다. 범위를 나누면 패키지가 등록의 경계를 보여 주고, `@Bean`으로 적으면 등록할 대상이 설정에 드러난다.
 
 ---
 
-## 6. 중복 등록과 충돌
+## 6. 이름과 충돌
 
-### 자동 빈 vs 자동 빈: 예외 발생
+### 6.1 이름
 
-같은 이름의 빈이 자동 등록으로 두 번 올라오면 `ConflictingBeanDefinitionException` 이 발생한다.
+스캔한 빈의 이름은 표시에 적은 값이고, 적지 않으면 패키지를 뺀 클래스 이름으로 짓는다.
 
-```java
-@Component("service")
-public class MemberServiceImpl implements MemberService { }
+| 클래스 | 이름 | 왜 |
+|:-----|:---|:---|
+| `MemberService` | `memberService` | 첫 글자를 소문자로 바꾼다. 자바의 변수 이름과 같은 모양이다 |
+| `URLParser` | `URLParser` | 앞의 두 글자가 모두 대문자면 그대로 둔다. 자바빈의 이름 규칙이다 |
+| `Outer` 안의 `static` 클래스 `Inner` | `outer.Inner` | 바깥 클래스의 이름이 함께 붙는다 |
+| `@Service("members")`인 클래스 | `members` | 적은 이름이 먼저다 |
 
-@Component("service") // 같은 이름
-public class OrderServiceImpl implements OrderService { }
-```
+패키지의 이름은 들어가지 않는다. 그래서 기본 이름을 쓰는 같은 이름의 클래스는 패키지가 달라도 빈의 이름이 겹친다.
 
-```
-ConflictingBeanDefinitionException:
-  Annotation-specified bean name 'service' for bean class
-  [OrderServiceImpl] conflicts with existing bean definition
-  of same name and class [MemberServiceImpl]
-```
+### 6.2 겹쳤을 때
 
-### 수동 빈 vs 자동 빈
+| 겹친 것 | 결과 | 왜 |
+|:-----|:---|:---|
+| 서로 다른 클래스를 같은 이름으로 스캔 | `ConflictingBeanDefinitionException`으로 시작에 실패한다 | 어느 쪽을 뜻했는지 알 단서가 없다 |
+| 같은 클래스를 두 번 스캔 | 하나만 등록된다 | 범위가 겹친 것이지 이름이 부딪힌 것이 아니다 |
+| 스캔한 것과 `@Bean` | `@Bean`이 대신하거나, 시작에 실패한다 | 드러내 적은 쪽을 앞세운다. 실패하는지는 메서드의 반환 타입과 덮어쓰기 설정에 달려 있다 |
 
-수동 등록과 자동 등록이 충돌하는 상황이다.
-
-```java
-@Component
-public class MemoryMemberRepository implements MemberRepository { }
-
-@Configuration
-@ComponentScan
-public class AutoAppConfig {
-
-    @Bean(name = "memoryMemberRepository")
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
-}
-```
-
-| 버전 | 기본 동작 |
-|:---|:---|
-| 과거 스프링 | 수동 빈이 자동 빈을 **오버라이딩** (경고 로그) |
-| 스프링 부트 2.1+ | **오류 발생** (안전한 기본값) |
-
-```
-Consider renaming one of the beans or enabling overriding by setting
-spring.main.allow-bean-definition-overriding=true
-```
+마지막 경우를 가르는 것은 둘이다. `@Bean` 메서드에 적은 반환 타입이 스캔한 클래스와 정확히 같으면, 스캔한 정의를 먼저 지우고 `@Bean`을 등록하는 경우가 있다. 이때는 덮어쓰기를 막아 두어도 `@Bean`이 대신한다. 반환 타입이 인터페이스처럼 다른 타입이면 덮어쓰기 설정을 따른다. 프레임워크의 기본은 덮는 것이고, 스프링 부트의 기본은 막는 것이라 시작에 실패한다.
 
 {{< callout type="warning" >}}
-여러 설정이 얽히면서 의도치 않게 다른 빈이 오버라이딩되면 추적이 매우 어려운 버그를 만든다. 스프링 부트는 이를 기본적으로 에러로 처리한다. 정말 필요한 경우에만 `spring.main.allow-bean-definition-overriding=true` 를 쓰자.
+**같은 이름에 빈 정의가 둘 남을 수는 없다.** 한쪽이 다른 쪽을 대신하면 사라진 정의는 코드만 읽어서는 알아보기 어렵다. 둘을 함께 쓰려면 이름이 달라야 하고, 하나만 쓸 뜻이라면 다른 쪽을 스캔에서 빼는 것으로 그 뜻이 드러난다.
 {{< /callout >}}
 
----
-
-## 7. 실전 패키지 구조
-
-### 계층형 구조
-
-```
-com.example.myapp
-├── MyAppApplication.java
-├── controller/
-├── service/
-├── repository/
-├── domain/
-└── config/
-```
-
-### 도메인형 구조
-
-```
-com.example.myapp
-├── MyAppApplication.java
-├── member
-│   ├── controller/
-│   ├── service/
-│   ├── repository/
-│   └── domain/
-└── order
-    ├── controller/
-    ├── service/
-    ├── repository/
-    └── domain/
-```
-
-### 스캔 범위 커스터마이징
-
-```java
-@SpringBootApplication(
-    scanBasePackages = {"com.example.myapp", "com.example.common"}
-)
-public class MyApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(MyApplication.class, args);
-    }
-}
-```
+이름이 겹치는 것이 패키지를 나눈 결과라면, 이름을 짓는 규칙을 바꿔 패키지까지 넣게 할 수도 있다. `@ComponentScan`의 `nameGenerator`가 그 자리다. 이 규칙을 바꿔 빈 이름이 달라지면, 앞의 이름으로 빈을 찾던 코드에서는 그 빈을 찾지 못한다. 직접 적은 이름은 그대로다.
 
 ---
 
-## 8. 정리
+## 7. 자동으로 할 것과 적을 것
 
-| 항목 | 설명 |
-|:---|:---|
-| `@ComponentScan` | `@Component` 계열 클래스를 자동 빈 등록 |
-| `@Component` | 스캔 대상 표시 |
-| `@Autowired` | 의존관계 자동 주입 |
-| 스캔 범위 기본값 | 설정 클래스의 패키지 이하 |
-| 기본 스캔 대상 | `@Controller`, `@Service`, `@Repository`, `@Configuration` |
-| `@Repository` 특화 | 예외 변환 AOP 적용 |
+셋째 원리다. 둘은 하나를 골라야 하는 것이 아니라 함께 쓰는 것이다.
 
-### 권장 사항
+| 빈 | 맞는 방법 | 왜 |
+|:--|:-----|:---|
+| 컨트롤러, 서비스, 저장소처럼 수가 많고 만드는 방법이 같은 것 | 스캔 | 설정에 적어도 생성자를 부르는 줄이 되풀이된다. 역할과 이름이 모양에 드러난다 |
+| 고칠 수 없는 라이브러리의 클래스 | `@Bean` | 표시를 붙일 수 없고, 만들 때 넘길 값도 여기서 정한다 |
+| 애플리케이션 전체에 영향을 주는 기술 객체 | `@Bean` | 수가 적고 영향이 넓다. 어디서 어떻게 만들었는지가 설정에 보여야 한다 |
+| 같은 역할의 구현이 여럿인 것 | `@Bean`으로 한곳에 모은다 | 어떤 구현들이 등록되는지 한눈에 보인다. 그 가운데 무엇을 주입할지는 따로 정할 문제다 |
 
-- 프로젝트 최상단 패키지에 메인 설정 (또는 `@SpringBootApplication`) 배치
-- `basePackages` 를 명시하기보다 기본값 활용
-- 빈 이름 충돌에 주의, 필요시 명시적 이름 지정
+스캔은 등록하는 수고를 던다. 대신 "이 역할에 무엇이 들어오는가"를 알려면 표시가 붙은 클래스를 찾아야 한다. 구현이 하나인 역할에서는 이 대가가 작고, 구현이 여럿인 역할에서는 크다.
 
-### 체크리스트
+`@Service`처럼 스프링의 표시를 클래스에 붙여도, 필요한 것을 생성자로 받는 업무 클래스는 `new`로 만들어 시험할 수 있다. 다만 컨테이너가 프록시로 더하는 기능까지 따라오지는 않는다.
 
-- [ ] 메인 설정 클래스가 최상단 패키지에 있는가?
-- [ ] 같은 이름으로 빈이 중복 등록되어 있지 않은가?
-- [ ] 데이터 접근 계층 빈에는 `@Repository` 를 사용했는가?
-- [ ] 필요 없는 클래스가 `@Component` 로 노출되어 있지는 않은가?
+### 7.1 패키지를 나누는 기준
+
+스캔을 쓰면 패키지가 두 가지 일을 한다. 코드를 묶는 단위이면서 등록의 범위다.
+
+| 나누는 법 | 모양 | 왜 |
+|:------|:---|:---|
+| 계층마다 | `controller`, `service`, `repository` 아래에 모든 업무 | 기술이 같은 것끼리 모인다. 한 업무를 고치면 여러 패키지를 오간다 |
+| 업무마다 | `member`, `order` 아래에 그 업무의 클래스 | 함께 바뀌는 것끼리 모인다. 업무 하나를 스캔 범위로 잡을 수 있고, 같은 패키지에 둔 구현을 밖에 감출 수도 있다 |
+
+클래스를 `public`으로 두지 않아도 스캔은 찾는다. 역할만 밖에 내놓고 구현은 패키지 안에 감추면, 다른 패키지는 역할로만 주입받게 된다. `@Bean`으로도 감출 수 있지만, 객체를 만드는 설정이 그 구현을 볼 수 있는 패키지에 있어야 한다. 스캔은 구현을 가리키는 설정 코드가 필요 없다. 자바에서 하위 패키지는 별개의 패키지다. 업무 아래를 계층으로 다시 나누면, `public`이 아닌 구현은 같은 업무의 다른 계층에서도 직접 볼 수 없다.
 
 ---
 
-## 참고 자료
+## 8. 클래스 하나를 따라가기
 
-- [Spring Framework - Component Scanning](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)
+`shop.order` 패키지에 `@Service`가 붙은 `OrderService`를 새로 만들었을 때 일어나는 일이다.
+
+| 물음 | 답 | 왜 |
+|:----|:--|:---|
+| 범위 안에 있나 | `shop`에서 시작한 스캔이면 그렇다 | 시작 패키지의 아래를 모두 찾는다 |
+| 빼는 필터에 맞나 | 아니다 | 맞았다면 여기서 끝난다 |
+| 넣는 필터에 맞나 | 그렇다 | `@Service`에 `@Component`가 붙어 있다 |
+| 붙은 등록 조건이 있나 | 없다 | `@Profile` 같은 조건이 있으면 그것도 맞아야 한다 |
+| 생김새가 맞나 | 그렇다 | 바깥 객체 없이 만들 수 있는 구체 클래스다 |
+| 이름은 | `orderService` | 적은 이름이 없다 |
+| 같은 이름이 있나 | 없다 | 다른 클래스를 같은 이름으로 스캔했다면 시작에 실패한다 |
+| 무엇이 등록되나 | 빈 정의 | 객체는 만들어지지 않았다 |
+| 언제 만들어지나 | 설정을 읽은 뒤 싱글톤을 만들 때 | 생성자의 매개변수에 맞는 빈을 찾아 넣는다 |
+
+빈 정의가 된 뒤로는 `@Bean`으로 적은 것과 같은 길을 가고(첫째 원리), 달랐던 것은 범위와 조건으로 골랐다는 것이다(둘째 원리). `OrderService`는 생성자를 부르기만 하면 되는 클래스라 표시로 충분했다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 컴포넌트 스캔 | 정한 패키지에서 조건에 맞는 클래스를 찾아 빈 정의로 등록한다 | 생성자만 부르는 `@Bean` 메서드를 되풀이하지 않는다 |
+| 범위 | 시작 패키지와 그 아래. 적지 않으면 `@ComponentScan`을 붙인 클래스의 패키지 | 설정을 맨 위에 두면 범위를 적지 않아도 된다 |
+| 기본 조건 | `@Component`와, 그것이 붙은 표시 | 스프링은 애노테이션에 붙은 애노테이션까지 따라간다 |
+| 기본으로 고르지 않는 것 | 인터페이스, `@Lookup` 메서드가 없는 추상 클래스, 표시가 없는 하위 클래스 | 만들 수 없거나, 표시가 물려지지 않는다 |
+| 필터 | 빼는 것이 먼저이고, 적은 스캔 하나에만 걸린다 | 스캔마다 필터를 따로 갖는다 |
+| 이름 | 적은 이름이 먼저다. 없으면 패키지를 뺀 클래스 이름을 자바빈의 이름 규칙으로 바꾼다 | 짧은 대신 패키지가 달라도 겹칠 수 있다 |
+| 충돌 | 다른 클래스끼리는 실패, `@Bean`과는 대신하거나 실패 | 한 이름에 정의가 둘 남을 수 없다 |
+| 스캔과 `@Bean` | 만드는 방법이 같으면 스캔, 선택이 있으면 `@Bean` | 무엇을 골랐는지가 설정에 보여야 한다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **컴포넌트 스캔**: 정한 패키지 아래에서 조건에 맞는 클래스를 찾아 빈 정의로 등록하는 일. 대표적인 기본 조건은 `@Component`가 직접 붙었거나, 붙은 표시에 붙어 있는 것이다
+- **스테레오타입 애노테이션**: `@Service`, `@Repository`처럼 클래스의 역할을 나타내면서 `@Component`를 겸하는 표시
+- **메타 애노테이션**: 애노테이션에 붙은 애노테이션
+- **시작 패키지 (base package)**: 스캔을 시작하는 패키지. 그 아래를 모두 찾는다
+- **필터**: 스캔에서 넣거나 뺄 클래스를 고르는 조건
+- **예외 변환**: 저장 기술의 예외를 스프링의 공통 예외로 바꾸는 일
+{{< /callout >}}
