@@ -1,489 +1,300 @@
 ---
 title: "03. 서블릿 이해하기"
+description: "컨테이너와 서블릿이 맺은 약속. 만들고 부르고 정리하는 차례, 주소와 HTTP 메서드로 고르는 두 단계"
+summary: "서블릿의 타입 구조와 생명주기, 요청과 응답 객체, service와 doGet, URL 패턴의 우선순위"
 date: 2025-12-29
 weight: 3
 ---
 
-## 1. 서블릿이란?
+서블릿은 요청을 받아 응답을 만드는 자바 클래스다. 그런데 서블릿은 `main`으로 실행하지 않는다. 누가 언제 부르는지도 코드에 적혀 있지 않다. 만들고 부르고 정리하는 것은 모두 서블릿 컨테이너다. 이 장은 컨테이너가 서블릿을 다루는 차례와, 들어온 요청이 어느 메서드에 닿는지가 정해지는 과정을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.
 
-> 서버에서 실행되며 클라이언트 요청에
-> **동적으로 응답**하는 자바 클래스
+첫째, **서블릿은 컨테이너와 맺은 약속이다.** 서블릿은 정해진 메서드를 채워 두고, 언제 부를지는 컨테이너가 정한다.
 
-### 서블릿의 동작 흐름
+둘째, **준비는 객체마다 한 번이고 처리는 요청마다다.** 여러 요청이 같은 서블릿 객체를 동시에 쓸 수 있고, 요청과 응답 객체는 요청마다 따로 받는다.
 
-```
-클라이언트 (브라우저)
-      │
-      │ HTTP 요청
-      ▼
-┌──────────────┐
-│   웹 서버     │
-│  (Apache)    │
-└──────┬───────┘
-       │ 위임
-       ▼
-┌──────────────┐
-│     WAS      │
-│   (Tomcat)   │
-│  ┌────────┐  │
-│  │ Servlet │  │
-│  └────────┘  │
-└──────┬───────┘
-       │ 응답
-       ▼
-클라이언트 (브라우저)
-```
-
-### 서블릿의 특징
-
-| 특징 | 설명 |
-|------|------|
-| 서버 측 실행 | WAS에서 동작 |
-| 동적 처리 | 요청마다 다른 결과 |
-| 자바 기반 | 객체지향, 플랫폼 독립 |
-| 스레드 방식 | 요청마다 스레드 생성 |
-| 컨테이너 필요 | Tomcat 등에서 실행 |
-
-### 일반 자바 vs 서블릿
-
-| 구분 | 일반 자바 | 서블릿 |
-|------|----------|--------|
-| 실행 | 독자 실행 가능 | 컨테이너 필요 |
-| 진입점 | `main()` | `service()` |
-| 용도 | 다양함 | 웹 요청 처리 |
+셋째, **부를 메서드는 두 번 골라 정해진다.** 주소가 서블릿을 고르고, HTTP 메서드가 그 안의 메서드를 고른다.
 
 ---
 
-## 2. 서블릿 API 구조
+## 1. 컨테이너와의 약속
 
-### 계층 구조
+약속은 `Servlet` 인터페이스에 적혀 있다. 생명주기에 따라 컨테이너가 부르는 것은 셋이다.
 
-```
-<<interface>>
-   Servlet
-      │
-      ├── init()
-      ├── service()
-      ├── destroy()
-      └── getServletConfig()
-         │
-         ▼
-<<interface>>
- ServletConfig
-      │
-      ├── getInitParameter()
-      └── getServletContext()
-         │
-         ▼
-<<abstract>>
- GenericServlet
-      │
-      │  (일반 프로토콜용)
-      │
-      ▼
-  HttpServlet
-      │
-      │  (HTTP 프로토콜용)
-      │
-      ├── doGet()
-      ├── doPost()
-      ├── doPut()
-      └── doDelete()
-```
+| 메서드 | 부르는 때 | 왜 |
+|:----|:----|:---|
+| `init` | 객체를 만든 뒤, 요청을 맡기기 전에 한 번 | 준비가 끝나지 않은 서블릿에 요청이 가면 안 된다 |
+| `service` | 그 서블릿에 요청을 맡길 때마다 | 요청과 응답을 건네고 처리를 맡긴다 |
+| `destroy` | 초기화를 마친 객체를 더 쓰지 않게 되었을 때 한 번 | 붙들고 있던 것을 놓을 기회를 준다 |
 
-### 주요 인터페이스/클래스
-
-**Servlet 인터페이스**
-- 패키지: `javax.servlet`
-- 모든 서블릿의 최상위
-- 생명주기 메서드 정의
-
-**ServletConfig 인터페이스**
-- 패키지: `javax.servlet`
-- 서블릿 설정 정보 제공
-
-**GenericServlet 클래스**
-- 패키지: `javax.servlet`
-- 프로토콜 독립적 서블릿
-- 추상 클래스
-
-**HttpServlet 클래스**
-- 패키지: `javax.servlet.http`
-- HTTP 전용 서블릿
-- 실제 개발에서 주로 상속
+첫째 원리다. 라이브러리는 내 코드가 부르지만, 서블릿은 거꾸로 불린다. 내 코드는 흐름을 이끌지 않고 정해진 자리를 채운다. 연결을 받고, 요청을 해석하고, 스레드를 나눠 주는 일을 컨테이너가 맡으므로 서블릿에는 요청 하나를 어떻게 처리할지만 남는다.
 
 ---
 
-## 3. HttpServlet 메서드
+## 2. 약속을 채우는 세 층
 
-### HTTP 메서드별 처리
+첫째 원리의 약속을 자바의 타입으로 보면 세 층이 된다. `Servlet`을 직접 구현할 수도 있지만, 서블릿마다 같은 부분이 많다. 그 부분을 미리 채워 둔 클래스가 있다.
 
-| 메서드 | HTTP | 용도 |
-|--------|------|------|
-| `doGet()` | GET | 조회 |
-| `doPost()` | POST | 등록 |
-| `doPut()` | PUT | 수정 |
-| `doDelete()` | DELETE | 삭제 |
-| `doHead()` | HEAD | 헤더만 조회 |
-
-### 메서드 시그니처
-
-```java
-protected void doGet(
-    HttpServletRequest req,
-    HttpServletResponse resp
-) throws ServletException, IOException
+```text
+ Servlet, ServletConfig (인터페이스)
+          ▲
+          │ 구현
+ GenericServlet (추상 클래스)
+          ▲
+          │ 상속
+ HttpServlet (추상 클래스)
+          ▲
+          │ 상속
+ 직접 만드는 서블릿
 ```
 
-### service() 메서드 흐름
+| 층 | 더하는 것 | 직접 채울 것 | 왜 |
+|:----|:----|:----|:---|
+| `Servlet` | 컨테이너가 부를 메서드의 모양 | 전부 | 컨테이너는 이 타입만 알면 어떤 서블릿이든 부를 수 있다 |
+| `GenericServlet` | 설정을 받아 두고 꺼내 주는 일 | `service` | 설정을 다루는 코드는 어느 서블릿이나 같다 |
+| `HttpServlet` | HTTP 메서드에 따라 나누는 일과 `doGet` 같은 메서드의 기본 동작 | `doGet` 같은 메서드 가운데 필요한 것 | HTTP를 다루는 서블릿이라면 나누는 방법도 같다 |
 
-```
-클라이언트 요청
-      │
-      ▼
-public service()
-      │
-      ▼
-protected service()
-      │
-      ├── GET  → doGet()
-      ├── POST → doPost()
-      ├── PUT  → doPut()
-      └── DELETE → doDelete()
-```
+`ServletConfig`는 서블릿 하나의 설정이다. 서블릿의 이름과 초기화 매개변수가 여기에 있고, 애플리케이션 전체를 가리키는 `ServletContext`도 여기서 얻는다. 컨테이너가 `init`을 부르면서 건네면 `GenericServlet`이 받아 둔다. 서블릿 안에서 `getInitParameter("fallback")`처럼 이름을 건네 설정값을 바로 읽을 수 있는 까닭이다.
 
 ---
 
-## 4. 서블릿 생명주기
+## 3. 생명주기
 
-### 생명주기 단계
-
-```
-[최초 요청]
-     │
-     ▼
-┌─────────┐
-│  init() │ ← 한 번만 실행
-└────┬────┘
-     │
-     ▼
-┌──────────────┐
-│   service()  │
-│  ┌────────┐  │
-│  │doGet() │  │ ← 요청마다 실행
-│  │doPost()│  │
-│  └────────┘  │
-└──────┬───────┘
-       │
-       ▼ (서버 종료/재배포)
-┌───────────┐
-│ destroy() │ ← 한 번만 실행
-└───────────┘
+```text
+ 객체를 만든다 (생성자)
+   │
+   ▼
+ init을 부른다
+   │
+   ▼
+ 요청을 받을 수 있는 상태
+   │  요청마다 service를 부른다
+   │  (하나도 없을 수 있다)
+   ▼
+ destroy를 부른다
 ```
 
-### 생명주기 메서드 정리
-
-| 메서드 | 호출 시점 | 횟수 |
-|--------|----------|:----:|
-| `init()` | 최초 요청 | 1번 |
-| `doGet/doPost` | 매 요청 | N번 |
-| `destroy()` | 서블릿 종료 | 1번 |
-
-### 각 메서드의 역할
-
-**init()**
-```java
-@Override
-public void init() {
-    // DB 연결 초기화
-    // 설정 파일 로드
-    // 리소스 준비
-}
-```
-
-**doGet() / doPost()**
-```java
-@Override
-protected void doGet(
-    HttpServletRequest req,
-    HttpServletResponse resp) {
-    // 요청 파라미터 처리
-    // 비즈니스 로직 실행
-    // 응답 생성
-}
-```
-
-**destroy()**
-```java
-@Override
-public void destroy() {
-    // DB 연결 해제
-    // 리소스 정리
-    // 로그 기록
-}
-```
-
----
-
-## 5. 서블릿 동작 과정
-
-### 최초 요청 시
-
-```
-1. 클라이언트 요청
-       │
-       ▼
-2. 톰캣: 서블릿 메모리 확인
-       │
-       │ (없음)
-       ▼
-3. 서블릿 클래스 로드
-       │
-       ▼
-4. init() 호출
-       │
-       ▼
-5. 인스턴스 생성 (메모리 로드)
-       │
-       ▼
-6. doGet()/doPost() 호출
-       │
-       ▼
-7. 응답 전송
-```
-
-### 이후 요청 시
-
-```
-1. 클라이언트 요청
-       │
-       ▼
-2. 톰캣: 서블릿 메모리 확인
-       │
-       │ (있음!)
-       ▼
-3. doGet()/doPost() 호출
-       │
-       ▼
-4. 응답 전송
-```
-
-### 효율성
-
-- 최초 1회만 인스턴스 생성
-- 이후 요청은 재사용
-- **싱글톤 패턴**과 유사
-
----
-
-## 6. 서블릿 매핑
-
-### web.xml 방식 (전통적)
-
-```xml
-<!-- 서블릿 등록 -->
-<servlet>
-    <servlet-name>hello</servlet-name>
-    <servlet-class>
-        com.example.HelloServlet
-    </servlet-class>
-</servlet>
-
-<!-- URL 매핑 -->
-<servlet-mapping>
-    <servlet-name>hello</servlet-name>
-    <url-pattern>/hello</url-pattern>
-</servlet-mapping>
-```
-
-### 애너테이션 방식 (권장)
+가운데 단계에서는 여러 요청이 같은 객체의 `service`를 동시에 부를 수 있다. 다음 서블릿은 주소에 적힌 언어의 인사말을 돌려준다. `/greet/en`에는 영어로, `/greet`에는 설정에 적은 언어로 답한다.
 
 ```java
-@WebServlet("/hello")
-public class HelloServlet
+@WebServlet(urlPatterns = "/greet/*",
+  initParams = @WebInitParam(
+    name = "fallback", value = "ko"))
+public class GreetServlet
     extends HttpServlet {
+  Map<String, String> messages;
+  String fallback;
 
-    @Override
-    protected void doGet(
-        HttpServletRequest req,
-        HttpServletResponse resp) {
-        // 처리 로직
+  @Override
+  public void init() {
+    messages = Map.of(
+      "ko", "안녕하세요",
+      "en", "Hello");
+    fallback =
+      getInitParameter("fallback");
+  }
+
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    String path =
+      request.getPathInfo();
+    String code = path == null
+      ? fallback
+      : path.substring(1);
+    String message =
+      messages.get(code);
+    if (message == null) {
+      response.sendError(404);
+      return;
     }
+    response.setContentType(
+      "text/plain; charset=UTF-8");
+    response.getWriter()
+      .print(message);
+  }
 }
 ```
 
-### @WebServlet 속성
+### 3.1 생성자가 아니라 `init`인 까닭
 
-| 속성 | 설명 |
-|------|------|
-| `value` | URL 패턴 |
-| `urlPatterns` | 여러 URL 패턴 |
-| `name` | 서블릿 이름 |
-| `loadOnStartup` | 시작 시 로드 순서 |
+생성자가 도는 때에는 설정을 받기 전이다. 거기서 `getInitParameter`를 부르면 실패한다. 컨테이너가 객체를 먼저 만들고, 그 객체에 설정을 건네며 `init`을 부르기 때문이다. 설정이 필요한 준비는 `init`에서 한다.
 
-### URL 패턴 예시
+`init`에는 두 모양이 있다. 컨테이너가 부르는 것은 `init(ServletConfig)`이고, `GenericServlet`은 거기서 설정을 받아 둔 뒤 매개변수가 없는 `init()`을 부른다. 설정을 받아 두는 일을 그대로 두려면 뒤의 것을 재정의한다. 앞의 것을 재정의하면서 부모의 것을 부르지 않으면, 설정을 받아 두는 일이 빠진다.
 
-```java
-// 단일 경로
-@WebServlet("/hello")
+### 3.2 만드는 때
 
-// 여러 경로
-@WebServlet(urlPatterns = {
-    "/hello",
-    "/hi"
-})
+| 때 | 정하는 것 | 왜 |
+|:----|:----|:---|
+| 컨테이너가 고른 때 | `loadOnStartup`을 적지 않거나 음수를 적었을 때 | 처음 필요해질 때까지 미룰 수 있다. 쓰이지 않을 서블릿까지 미리 준비하지 않아도 된다 |
+| 애플리케이션이 시작할 때 | `loadOnStartup`에 0 이상의 수를 적었을 때. 작은 수가 먼저다 | 준비가 오래 걸려도 첫 요청이 기다리지 않는다. 준비에 실패하는지도 시작할 때 알 수 있다 |
 
-// 와일드카드
-@WebServlet("/api/*")
+언제 만들든 `init`이 끝나야 그 객체의 `service`가 불린다. 첫 요청 여럿이 한꺼번에 와도 같은 객체의 `init`은 한 번만 불린다.
 
-// 확장자 매핑
-@WebServlet("*.do")
-```
+`init`이 예외를 던지면 그 객체에는 요청을 맡기지 않는다. 요청 때문에 만들던 중이었다면 그 요청은 실패한다. 준비를 마친 적이 없으므로 `destroy`도 불리지 않는다. 컨테이너는 새 객체로 다시 해 볼 수 있다. 요청을 처리하다가 난 예외는 다르다. 그 요청의 처리가 실패해도 같은 서블릿 객체가 다음 요청을 받을 수 있다.
+
+### 3.3 정리하는 때
+
+컨테이너가 초기화한 객체를 더 쓰지 않기로 하면 `destroy`를 부른다. 애플리케이션을 내리는 때가 그렇다. 그 객체에 새 요청을 맡기지 않고, 처리 중인 요청이 끝나거나 정해 둔 시간이 지나기를 기다린 뒤에 부른다. 처리하는 도중에 붙들고 있던 것이 사라지지 않게 하려는 것이다. 프로세스가 갑자기 죽으면 `destroy`가 불린다는 보장은 없다.
+
+### 3.4 객체의 수
+
+둘째 원리다. 같은 등록으로 들어온 요청은 객체 하나를 함께 쓴다. 나누는 기준은 클래스가 아니라 등록이다. 같은 클래스를 다른 이름으로 두 번 등록하면 객체도 따로 쓰이고, 초기화 매개변수도 따로 줄 수 있다.
 
 ---
 
-## 7. 서블릿 예제
+## 4. 요청마다 새로 받는 것
 
-### 기본 구조
+둘째 원리에서 요청마다 따로 받는다고 한 것을 본다. `service`는 요청과 응답을 나타내는 객체 둘을 받는다.
 
-```java
-package com.example;
+| 객체 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `HttpServletRequest` | 메서드, 경로, 헤더, 매개변수, 본문을 읽는다. 처리하는 동안 쓸 값을 담아 둔다 | HTTP로 온 요청의 각 부분을 컨테이너가 메서드로 읽을 수 있게 해 준다 |
+| `HttpServletResponse` | 상태 코드, 헤더, 본문을 적는다 | 적은 것을 컨테이너가 HTTP의 모양으로 만들어 보낸다 |
 
-import java.io.*;
-import javax.servlet.*;
-import javax.servlet.http.*;
-import javax.servlet.annotation.*;
+응답에는 차례가 있다. HTTP에서는 상태 코드와 헤더가 본문보다 먼저 나간다. 상태 코드와 헤더가 나가서 응답이 정해지는 것을 커밋이라 한다. 커밋된 뒤에는 상태 코드와 헤더를 바꿀 수 없다. `setStatus`나 `setHeader`를 불러도 반영되지 않는다. 컨테이너가 본문을 버퍼에 모으고 있으면 조금 적어도 바로 커밋되지 않지만, 버퍼가 차거나 버퍼를 비우면 커밋된다.
 
-@WebServlet("/hello")
-public class HelloServlet
-    extends HttpServlet {
+글자의 인코딩은 더 일찍 정해진다. `getWriter()`를 부르면 그때의 인코딩으로 글자를 바꾸는 도구가 만들어지므로, 그 뒤에 `setContentType`으로 인코딩을 적어도 바뀌지 않는다. `GreetServlet`이 형식을 먼저 정하고 `getWriter()`를 부르는 까닭이다.
 
-    @Override
-    public void init() {
-        System.out.println("서블릿 초기화");
-    }
+두 객체는 그 요청을 처리하는 동안에만 쓸 수 있다. 컨테이너가 다음 요청에 같은 객체를 다시 쓸 수 있어서, 필드에 담아 두었다가 나중에 읽으면 남의 요청을 읽게 될 수 있다.
 
-    @Override
-    protected void doGet(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws IOException {
+값을 어디에 둘지는 얼마나 오래, 누구와 함께 쓰는지로 정해진다.
 
-        resp.setContentType(
-            "text/html;charset=UTF-8");
+| 두는 곳 | 함께 쓰는 범위 | 왜 |
+|:----|:----|:---|
+| 지역 변수 | 메서드 한 번 | 부를 때마다 따로 생긴다 |
+| 요청 객체의 속성 | 요청 하나 | 요청을 이어받는 다른 서블릿이나 JSP가 읽을 수 있다 |
+| 서블릿의 필드 | 그 서블릿을 부르는 요청 모두 | 객체가 하나다. 여러 스레드가 동시에 읽고 쓸 수 있다 |
 
-        PrintWriter out = resp.getWriter();
-        out.println("<html>");
-        out.println("<body>");
-        out.println("<h1>Hello Servlet!</h1>");
-        out.println("</body>");
-        out.println("</html>");
-    }
-
-    @Override
-    public void destroy() {
-        System.out.println("서블릿 종료");
-    }
-}
-```
-
-### 파라미터 처리
-
-```java
-@WebServlet("/login")
-public class LoginServlet
-    extends HttpServlet {
-
-    @Override
-    protected void doPost(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws IOException {
-
-        // 한글 처리
-        req.setCharacterEncoding("UTF-8");
-
-        // 파라미터 받기
-        String id = req.getParameter("id");
-        String pw = req.getParameter("pw");
-
-        // 응답
-        resp.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-        out.println("ID: " + id);
-    }
-}
-```
+`GreetServlet`의 필드 둘은 `init`에서 정해지고 그 뒤로는 읽기만 한다. 그래서 여러 요청이 함께 써도 된다. 요청마다 달라지는 `code`와 `message`는 지역 변수다. 요청의 값을 필드에 담으면, 두 요청이 겹칠 때 한쪽의 값이 다른 쪽의 응답에 나갈 수 있다.
 
 ---
 
-## 8. Request & Response
+## 5. HTTP 메서드로 고르기
 
-### HttpServletRequest 주요 메서드
+셋째 원리의 뒷부분부터 본다. 컨테이너가 부르는 것은 `service` 하나다. 그것을 `doGet`이나 `doPost`로 나누는 일은 `HttpServlet`이 한다.
 
-| 메서드 | 반환 | 설명 |
-|--------|------|------|
-| `getParameter()` | String | 단일 값 |
-| `getParameterValues()` | String[] | 다중 값 |
-| `getAttribute()` | Object | 속성 값 |
-| `getSession()` | HttpSession | 세션 |
-| `getMethod()` | String | HTTP 메서드 |
-| `getRequestURI()` | String | 요청 URI |
+```text
+ 컨테이너가 service를 부른다
+   │
+   ▼
+ HttpServlet이 메서드를 본다
+   ├── GET ───▶ doGet
+   ├── POST ──▶ doPost
+   ├── PUT ───▶ doPut
+   └── DELETE ▶ doDelete
+```
 
-### HttpServletResponse 주요 메서드
+`service`가 아니라 `doGet`을 재정의하는 까닭이 여기에 있다. `service`를 재정의하고 부모의 것을 부르지 않으면, 나누는 일까지 직접 맡게 된다.
 
-| 메서드 | 설명 |
-|--------|------|
-| `setContentType()` | MIME 타입 설정 |
-| `getWriter()` | 문자 출력 스트림 |
-| `getOutputStream()` | 바이트 출력 스트림 |
-| `sendRedirect()` | 리다이렉트 |
-| `setStatus()` | 상태 코드 설정 |
+재정의하지 않은 메서드에도 정해진 동작이 있다.
+
+| 요청 | 재정의하지 않았을 때 | 왜 |
+|:----|:----|:---|
+| GET, POST, PUT, DELETE | 405로 답한다 | 그 자원에서 허락하지 않는 메서드라는 뜻이다 |
+| HEAD | GET으로 처리하고 본문은 보내지 않는다 | HEAD는 GET으로 받을 응답의 정보를 본문 없이 확인하는 요청이다 |
+| OPTIONS | 재정의한 메서드와 기본 동작을 보고, 쓸 수 있는 메서드를 `Allow` 헤더로 답한다 | 무엇을 채웠는지는 클래스를 보면 알 수 있다 |
+
+`doGet`을 재정의하면서 `super.doGet()`을 부르면 부모의 것, 곧 405로 답하는 동작이 돈다. 부모가 해 둔 것은 준비가 아니라 "이 메서드는 다루지 않는다"는 답이다.
+
+메서드를 나누는 것은 이름의 문제가 아니다. HTTP는 메서드마다 약속을 두었고, 브라우저와 중간의 서버가 그 약속을 믿고 움직인다.
+
+약속은 두 가지 성질로 나눠 볼 수 있다. 안전하다는 것은 부르는 쪽이 자원의 상태를 바꿔 달라고 요구하지 않는다는 뜻이다. 멱등하다는 것은 같은 요청을 여러 번 보내도, 서버에 일으키려는 효과가 한 번 보낸 것과 같다는 뜻이다. 돌아오는 응답까지 같다는 뜻은 아니다.
+
+| 메서드 | 뜻 | 안전한가 | 멱등한가 | 왜 |
+|:----|:----|:----|:----|:---|
+| GET | 자원을 읽는다 | 그렇다 | 그렇다 | 읽기만 하므로, 누르지 않은 링크를 미리 읽어 볼 수도 있다 |
+| POST | 자료를 건네고 처리를 맡긴다 | 아니다 | 아니다 | 두 번 보내면 두 번 처리될 수 있다 |
+| PUT | 그 주소에 보낸 내용으로 자원을 만들거나 바꾼다 | 아니다 | 그렇다 | 같은 내용으로 두 번 바꿔도 남는 것은 같다. 답을 받지 못했을 때 다시 보낼 수 있다 |
+| DELETE | 그 주소의 자원을 없앤다 | 아니다 | 그렇다 | 이미 없는 것을 다시 없애도 남는 것은 없는 상태다 |
+
+약속을 지키는 것은 서블릿의 몫이다. `doGet`에서 자료를 지워도 컨테이너는 막지 않는다. 그러면 링크를 미리 읽어 보는 프로그램이 자료를 지우게 된다.
 
 ---
 
-## 요약
+## 6. 주소로 고르기
 
-### 서블릿 핵심
+셋째 원리의 앞부분이다. 컨텍스트 경로를 뺀 경로를 서블릿의 URL 패턴과 견준다. 쿼리 문자열은 견주는 데 쓰이지 않는다. 패턴은 이렇게 나뉜다.
 
-| 항목 | 내용 |
-|------|------|
-| 정의 | 동적 웹 처리 자바 클래스 |
-| 상속 | `HttpServlet` |
-| 실행 | WAS (Tomcat 등) |
-| 매핑 | `@WebServlet` |
+| 패턴 | 예 | 맞는 것 | 왜 |
+|:----|:----|:----|:---|
+| 정확한 경로 | `/login` | `/login` 하나 | 아래의 어느 모양도 아니면 글자 그대로 견준다 |
+| 경로의 앞부분 | `/greet/*` | `/greet`, `/greet/en`, `/greet/a/b` | `/`로 시작해 `/*`로 끝난다. `/`로 나뉜 단위로 견주므로 `/greeting`은 맞지 않는다 |
+| 확장자 | `*.do` | `/a.do`, `/x/b.do` | `*.`으로 시작한다 |
+| 기본 | `/` | 다른 것에 맞지 않은 모두 | 아무도 받지 않은 요청을 맡는다 |
+| 맨 위 | 빈 문자열 | 애플리케이션의 맨 위 `/` 하나 | 기본과 구별하려고 따로 둔 모양이다. 고를 때는 정확한 경로와 같은 단계다 |
 
-### 생명주기
+별표는 정해진 두 모양에서만 뜻을 갖는다. `/a/*.do`처럼 경로와 확장자를 섞어 두 조건을 함께 나타낼 수는 없고, `/api*`는 앞부분이 아니라 별표까지 글자 그대로인 정확한 경로다.
 
+앞부분 패턴에 맞으면 경로가 둘로 나뉜다. `/greet/*`에 `/greet/en`이 맞았다면 서블릿 경로는 `/greet`이고, `getPathInfo()`는 그 뒤의 `/en`을 돌려준다. `/greet`처럼 뒤에 붙은 것이 없으면 `null`이다. `GreetServlet`이 `null`인지를 먼저 보는 까닭이다.
+
+여러 패턴에 맞으면 하나를 고른다.
+
+```text
+ 정확한 경로
+   │ 없으면
+   ▼
+ 앞부분이 맞는 것 가운데 가장 긴 것
+   │ 없으면
+   ▼
+ 확장자
+   │ 없으면
+   ▼
+ 기본
 ```
-init()     → 초기화 (1회)
-     ↓
-doXxx()    → 요청 처리 (매번)
-     ↓
-destroy()  → 종료 (1회)
-```
 
-### 필수 코드 패턴
+적은 차례가 아니라 패턴의 종류에 정해진 순서로 고른다. 앞부분이 맞는 것이 여럿일 때만 길이를 견준다. 그래서 `/api/v2/*`를 나중에 더해도 `/api/*`보다 먼저 맞는다. `/api/v2/a.do`는 확장자 패턴에도 맞지만, 앞부분이 맞는 쪽이 받는다.
 
-```java
-@WebServlet("/path")
-public class MyServlet
-    extends HttpServlet {
+`/`와 `/*`는 비슷해 보여도 자리가 다르다.
 
-    @Override
-    protected void doGet(
-        HttpServletRequest req,
-        HttpServletResponse resp)
-        throws IOException {
+| 패턴 | 종류 | `/page.jsp`를 부르면 | 왜 |
+|:----|:----|:----|:---|
+| `/` | 기본 | JSP가 실행된다 | 컨테이너가 JSP를 확장자 패턴으로 등록해 두었고, 그것이 기본보다 앞선다 |
+| `/*` | 앞부분 | 이 서블릿이 받는다 | 앞부분이 맞는 것은 확장자보다 앞선다 |
 
-        // 응답 타입 설정
-        resp.setContentType(
-            "text/html;charset=UTF-8");
+다른 패턴에 맞지 않은 정적 파일의 요청은 어느 쪽이든 이 서블릿으로 온다. 까닭은 다르다. 정적 파일을 보내는 일을 컨테이너가 `/`에 등록해 둔 서블릿이 맡고 있다고 하자. `/`에 등록하면 그 자리를 대신하고, `/*`에 등록하면 그보다 먼저 골라진다.
 
-        // 출력
-        PrintWriter out = resp.getWriter();
-        out.println("응답 내용");
-    }
-}
-```
+따로 맡을 서블릿이 없는 요청을 한곳에서 받으면서 JSP는 그대로 실행되게 하려면 `/`가 맞는다. 대신 파일을 보내던 서블릿의 자리를 대신했으므로, 파일을 보낼 방법은 따로 마련해야 한다.
+
+---
+
+## 7. 요청 하나를 따라가기
+
+`GreetServlet`을 등록한 애플리케이션을 빈 컨텍스트 경로에 올렸고, 컨테이너는 이 서블릿을 처음 필요해질 때 만들기로 했다고 하자. 브라우저가 `GET /greet/en`을 처음 보낸다.
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 주소로 고르기 | `/greet/*`가 맞아 `GreetServlet`을 고른다 | 같은 경로를 정확히 적은 패턴이 없고, 앞부분이 맞는 것이 이것뿐이다 |
+| 객체 준비 | 객체를 만들고 `init`을 부른다 | 준비가 끝나야 요청을 맡길 수 있다 |
+| 부르기 | 요청과 응답 객체를 건네며 `service`를 부른다 | 컨테이너가 아는 것은 `Servlet`의 약속이다 |
+| 메서드로 고르기 | `doGet`을 부른다 | `HttpServlet`이 GET인 것을 보았다 |
+| 처리 | `getPathInfo()`가 준 `/en`에서 `en`을 얻어 인사말을 찾는다 | `init`에서 마련한 것을 읽기만 한다 |
+| 응답 | 형식을 정하고 본문을 적는다 | 헤더가 본문보다 먼저 나간다 |
+
+같은 객체가 다음 요청을 받을 때는 둘째 줄이 빠진다. `POST /greet/en`을 보내면 넷째 줄에서 `doPost`가 불리고, 재정의하지 않았으므로 405로 답한다. 서블릿은 채운 자리에서 불렸고(첫째 원리), 준비는 한 번뿐이었으며(둘째 원리), 메서드에 닿기까지 두 번 골랐다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 서블릿 | 컨테이너가 부르는 메서드를 채운 클래스 | 흐름은 컨테이너가 이끈다 |
+| `HttpServlet` | `service`에서 HTTP 메서드로 나눈다 | 나누는 방법은 어느 서블릿이나 같다 |
+| `init` | 생성자 뒤에, 첫 `service` 앞에 한 번 | 설정은 객체가 만들어진 뒤에 건네진다 |
+| 만드는 때 | 컨테이너에 맡기거나, `loadOnStartup`에 0 이상을 적으면 시작할 때 | 미루면 쓰이지 않을 것을 준비하지 않고, 앞당기면 첫 요청이 기다리지 않는다 |
+| 객체의 수 | 같은 등록의 요청은 객체 하나를 함께 쓴다 | 요청마다 준비를 되풀이하지 않는다. 대신 필드도 함께 쓴다 |
+| 요청과 응답 객체 | 그 요청을 처리하는 동안만 | 컨테이너가 다시 쓸 수 있다 |
+| 커밋 | 상태 코드와 헤더가 나가 응답이 정해지는 것 | 헤더가 본문보다 먼저 나간다 |
+| 405 | 그 자원에서 허락하지 않는 HTTP 메서드라는 답 | `doGet` 같은 메서드의 기본 동작이다 |
+| URL 패턴 | 정확한 경로, 가장 긴 앞부분, 확장자, 기본의 차례 | 종류마다 앞서는 순서가 정해져 있다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **서블릿**: `Servlet`의 약속을 채워 컨테이너가 부를 수 있게 한 자바 클래스
+- **생명주기**: 객체를 만들고, 초기화하고, 요청을 맡기고, 정리하는 차례
+- **`ServletConfig` / `ServletContext`**: 서블릿 하나의 설정 / 애플리케이션 하나의 정보와 보관소
+- **초기화 매개변수**: 서블릿을 등록할 때 적어 두고 `init`에서 읽는 값
+- **URL 패턴**: 어떤 경로의 요청을 이 서블릿이 받을지 적은 것
+- **기본 서블릿**: `/`에 등록되어 다른 패턴에 맞지 않은 요청을 받는 서블릿. 컨테이너가 파일을 보내는 서블릿을 이 자리에 두기도 한다
+- **안전 / 멱등**: 자원의 상태를 바꿔 달라고 요구하지 않는 성질 / 여러 번 보내도 일으키려는 효과가 한 번과 같은 성질
+{{< /callout >}}
