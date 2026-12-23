@@ -1,560 +1,451 @@
 ---
 title: "07. 쿠키와 세션 알아보기"
+description: "요청과 요청 사이를 잇는 방법. 쿠키가 돌아오는 조건, 세션과 세션 ID, 로그인과 로그아웃"
+summary: "Set-Cookie와 Cookie 헤더, 쿠키의 속성, HttpSession과 세션 ID, 세션의 끝"
 date: 2026-02-21
 weight: 8
 ---
 
-HTTP의 stateless 특성을 극복하기 위한 세션 트래킹 기법과, 쿠키·세션의 동작 원리 및 활용법을 다룬다.
+로그인을 마친 사람이 다음 화면을 열면, 서버는 그 사람이 조금 전에 로그인한 사람인지 알아야 한다. HTTP는 앞뒤 요청을 저절로 같은 사람의 것으로 묶어 주지 않는다. 이 장은 요청을 잇는 데 쓰는 쿠키와 세션을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.
+
+첫째, **요청을 잇는 것은 요청에 실려 오는 값이다.** 같은 연결로 왔다고 같은 사람의 요청인 것은 아니다. 이 장의 방법은 서버가 앞에서 건넨 값을 다음 요청에서 찾는 것이다.
+
+둘째, **쿠키는 브라우저에 맡긴 글자다.** 서버는 맡기면서 언제 어디로 돌려보낼지를 부탁한다. 지키는 것은 브라우저이고, 사용자는 읽고 고치고 지울 수 있다.
+
+셋째, **세션은 내용을 서버에 두고 열쇠만 맡긴다.** 브라우저에서 내용을 직접 고칠 수는 없지만, 유효한 열쇠를 손에 넣은 쪽은 누구든 그 세션을 쓴다.
 
 ---
 
-## 1. 세션 트래킹 (Session Tracking)
+## 1. 앞의 요청을 모른다
 
-### HTTP의 stateless 문제
+HTTP는 상태가 없는 프로토콜이다. 요청 하나의 뜻을 앞의 요청이나 그것이 오간 연결에 기대지 않고 해석할 수 있다는 말이다. 서버가 앞의 일을 기억하면 안 된다는 말은 아니다. 다만 기억해 둔 것 가운데 어느 것이 이 요청의 것인지를 HTTP가 알려 주지 않는다. 그래서 로그인이나 장바구니처럼 이어져야 하는 일은 첫째 원리대로 요청마다 단서를 실어 보내야 한다.
 
-HTTP 프로토콜은 **stateless** 방식으로 통신한다. 브라우저에서 새 웹 페이지를 열면 기존 페이지의 상태나 정보를 알 수 없다. 따라서 웹 페이지 간 상태를 공유하려면 별도의 연결 기능이 필요하다.
+| 단서를 싣는 곳 | 어떻게 실리나 | 이어지는 범위 | 왜 |
+|:----|:----|:----|:---|
+| 폼의 숨은 칸 | 폼을 보낼 때 함께 간다 | 그 폼을 거치는 동안 | 화면을 그릴 때 심어 둔 값이라, 다른 길로 가면 끊긴다 |
+| 주소 | 링크를 따라갈 때 함께 간다 | 그 주소로 가는 동안 | 이어 가려는 링크마다 붙여야 한다 |
+| 쿠키 | 조건이 맞는 요청에 브라우저가 싣는다 | 쿠키가 살아 있는 동안 | 화면을 고치지 않아도 된다 |
 
-```
-  stateless 통신
-
-  요청1: 로그인 ──► 서버 (인증 성공)
-  요청2: 마이페이지 ──► 서버 (누구?)
-  → 이전 요청 정보를 기억하지 못함
-```
-
-### 웹 페이지 연동 방법
-
-| 방법 | 저장 위치 | 특징 |
-|:-----|:-----|:-----|
-| `<hidden>` 태그 | HTML 폼 | 간단하지만 소스에 노출 |
-| URL Rewriting | URL 쿼리 스트링 | GET 방식, URL에 노출 |
-| 쿠키 (Cookie) | **클라이언트 PC** | 파일/메모리 저장, 용량 제한 |
-| 세션 (Session) | **서버 메모리** | 보안 우수, 서버 부하 |
-
-```
-  각 방법의 저장 위치
-
-┌──────────────┐    ┌──────────────┐
-│  클라이언트    │    │    서버       │
-│              │    │              │
-│ hidden: 폼   │    │ 세션: 메모리   │
-│ URL: 주소창   │    │              │
-│ 쿠키: 파일    │    │              │
-└──────────────┘    └──────────────┘
-```
+세 곳 모두 브라우저 쪽에 있다. 사용자가 볼 수 있고 고쳐 보낼 수도 있다. 세션은 네 번째 자리가 아니라, 이 가운데 하나에 열쇠를 싣고 내용은 서버에 두는 방법이다. 이 장의 예는 열쇠를 쿠키에 싣는다.
 
 ---
 
-## 2. 쿠키 (Cookie)
+## 2. 쿠키를 맡기고 돌려받기
 
-### 쿠키의 개념
+```text
+ 맡긴다
 
-웹 페이지들 사이의 공유 정보를 **클라이언트 PC**에 저장해 놓고 필요할 때 여러 웹 페이지가 공유하는 방법이다.
+ 브라우저 ──▶ 서버
+ 브라우저 ◀── Set-Cookie: a=1; Path=/
 
-**쿠키의 특징**
-- 정보가 클라이언트 PC에 저장된다
-- 저장 용량에 제한이 있다 (파일당 4KB)
-- 보안에 취약하다 (클라이언트에서 조회·수정 가능)
-- 브라우저 설정에서 쿠키 사용 여부를 제어할 수 있다
-- 도메인당 쿠키가 만들어진다
+ 돌려보낸다
 
-> 보안과 무관한 정보(팝업 표시 여부, 최근 검색어 등)에 주로 사용한다.
-
-### 쿠키의 종류
-
-| 구분 | Persistence 쿠키 | Session 쿠키 |
-|:-----|:-----|:-----|
-| 저장 위치 | 파일 | 브라우저 메모리 |
-| 소멸 시점 | 만료 시간 도달 또는 수동 삭제 | 브라우저 종료 시 |
-| 최초 접속 | 서버로 전송됨 | 서버로 전송되지 않음 |
-| 용도 | 로그인 유지, 팝업 제한 | 세션 인증 정보 유지 |
-| `setMaxAge()` | 양수 지정 | 음수 또는 미호출 |
-
-```
-  쿠키 종류별 생명주기
-
-  Persistence 쿠키
-  ├─ setMaxAge(3600) → 1시간 유지
-  ├─ 브라우저 종료해도 파일로 남음
-  └─ 만료 시간 도달 시 자동 삭제
-
-  Session 쿠키
-  ├─ setMaxAge(-1) 또는 미호출
-  ├─ 브라우저 메모리에만 존재
-  └─ 브라우저 종료 시 소멸
+ 브라우저 ──▶ 서버
+   Cookie: a=1
 ```
 
----
-
-## 3. 쿠키 API
-
-### 쿠키 관련 클래스와 메서드
-
-쿠키는 `javax.servlet.http.Cookie` 클래스를 사용한다.
-
-| 메서드 | 기능 |
-|:-----|:-----|
-| `Cookie(name, value)` | 쿠키 객체 생성 |
-| `setMaxAge(int)` | 유효 기간 설정 (초 단위) |
-| `setValue(String)` | 쿠키 값 변경 |
-| `setDomain(String)` | 유효 도메인 설정 |
-| `setPath(String)` | 유효 경로 설정 |
-| `getName()` | 쿠키 이름 반환 |
-| `getValue()` | 쿠키 값 반환 |
-| `getMaxAge()` | 유효 기간 반환 |
-
-**쿠키 전송/수신 메서드**
-
-| 메서드 | 소속 | 기능 |
-|:-----|:-----|:-----|
-| `addCookie(cookie)` | `HttpServletResponse` | 클라이언트에 쿠키 전송 |
-| `getCookies()` | `HttpServletRequest` | 클라이언트 쿠키 배열 수신 |
-
-### 쿠키 동작 과정
-
-```
-  ① 쿠키 생성 및 전송
-
-  브라우저 ──요청──► SetCookieServlet
-                   Cookie c = new Cookie()
-                   response.addCookie(c)
-  브라우저 ◄─응답── Set-Cookie 헤더
-  쿠키 저장 완료
-
-  ② 쿠키 재전송
-
-  브라우저 ──요청──► GetCookieServlet
-  (Cookie 헤더)    Cookie[] = getCookies()
-  브라우저 ◄─응답── 쿠키 값 활용
-```
-
-### 쿠키 생성 및 전송 예제
+둘째 원리에서 말한 글자가 오가는 모습이다. 쿠키는 이름과 값의 쌍이다. 서버가 응답의 `Set-Cookie` 헤더로 맡기면, 브라우저가 저장해 두었다가 조건이 맞는 요청마다 `Cookie` 헤더에 실어 보낸다. 다음은 공지를 보여 주는 서블릿이다. "하루 동안 보지 않기" 단추가 같은 주소로 POST를 보낸다고 하자.
 
 ```java
-@WebServlet("/set-cookie")
-public class SetCookieServlet
+@WebServlet("/notice")
+public class NoticeServlet
     extends HttpServlet {
-
-    protected void doGet(
-        HttpServletRequest request,
-        HttpServletResponse response)
-        throws ServletException, IOException {
-
-        // 쿠키 생성
-        Cookie userCookie =
-            new Cookie("userId", "hong123");
-
-        // 유효 기간 설정 (24시간)
-        userCookie.setMaxAge(60 * 60 * 24);
-
-        // 쿠키 경로 설정
-        userCookie.setPath("/");
-
-        // 클라이언트에 전송
-        response.addCookie(userCookie);
-
-        response.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out =
-            response.getWriter();
-        out.println("쿠키가 설정되었습니다.");
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    response.setContentType(
+      "text/plain; charset=UTF-8");
+    String hide = Cookies.read(
+      request, "hideNotice");
+    if ("yes".equals(hide)) {
+      return;
     }
+    response.getWriter()
+      .print("오늘 밤 점검합니다");
+  }
+
+  @Override
+  protected void doPost(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    String root =
+      request.getContextPath() + "/";
+    Cookie cookie =
+      new Cookie("hideNotice", "yes");
+    cookie.setPath(root);
+    cookie.setMaxAge(60 * 60 * 24);
+    response.addCookie(cookie);
+    response.sendRedirect(
+      root + "notice");
+  }
+}
+
+class Cookies {
+  static String read(
+      HttpServletRequest request,
+      String name) {
+    Cookie[] all = request.getCookies();
+    if (all == null) {
+      return null;
+    }
+    for (Cookie cookie : all) {
+      if (cookie.getName()
+          .equals(name)) {
+        return cookie.getValue();
+      }
+    }
+    return null;
+  }
 }
 ```
 
-### 쿠키 수신 및 조회 예제
+| 코드 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `addCookie` | 응답에 `Set-Cookie` 헤더를 더한다 | 헤더라서 응답이 커밋되기 전에 불러야 한다 |
+| `getCookies` | 요청에 실려 온 쿠키를 배열로 준다 | 하나도 없으면 빈 배열이 아니라 `null`이다 |
+| `getName`, `getValue` | 이름과 값을 읽는다 | 돌아오는 것은 이 둘뿐이다. 맡길 때 적은 경로나 수명은 오지 않는다 |
+
+이름으로 하나를 꺼내는 메서드는 없어서 배열을 훑는다. 이 예는 같은 이름의 쿠키가 하나라고 보고 처음 나온 것을 쓴다. 다른 경로에 맡긴 같은 이름의 쿠키가 함께 오면, 어느 것이 어디에 맡긴 것인지 가릴 수 없다.
+
+값에는 쓸 수 없는 글자가 있다. 빈칸, 쉼표, 세미콜론, 큰따옴표, 역슬래시 같은 것은 헤더의 형식과 부딪힌다. 이런 글자나 한글이 들 수 있는 값은 바꿔서 담는다. `URLEncoder`로 바꾸고 `URLDecoder`로 되돌리는 것이 한 방법이다. 쿠키의 규격이 정한 것은 아니므로, 담는 쪽과 읽는 쪽이 같은 방법과 같은 문자 인코딩을 써야 한다.
+
+쿠키는 조건이 맞는 모든 요청에 실린다. 그림이나 스타일을 받는 요청도 마찬가지다. 그래서 크게 담을수록 요청이 모두 무거워지고, 브라우저도 쿠키 하나의 크기와 개수를 제한한다. 많은 내용을 담을 곳이 아니라 작은 표시를 둘 곳이다.
+
+{{< callout type="warning" >}}
+돌아온 쿠키는 서버가 맡긴 그대로라는 보장이 없다. 사용자가 고칠 수 있고, 서버가 맡긴 적 없는 값을 만들어 보낼 수도 있다. `hideNotice`는 고쳐도 자기 화면에서 공지가 사라질 뿐이다. 회원 번호나 등급을 쿠키에 적어 그대로 믿으면, 값을 고친 사람이 다른 회원이 된다.
+{{< /callout >}}
+
+---
+
+## 3. 언제 어디로 돌려보내나
+
+둘째 원리다. 맡길 때 함께 적는 속성은 브라우저에게 하는 부탁이다.
+
+| 속성 | 적는 메서드 | 부탁하는 것 | 적지 않으면 | 왜 |
+|:---|:---|:----|:----|:---|
+| `Path` | `setPath` | 이 경로와 그 아래의 요청에만 싣는다 | 맡긴 요청의 경로에서 마지막 `/` 앞까지. 남는 것이 없으면 `/` | 한 서버에 여러 애플리케이션이 있을 수 있다 |
+| `Domain` | `setDomain` | 이 도메인과 그 하위 도메인에 싣는다 | 맡긴 호스트에만 | 하위 도메인과도 나누려면 밝혀 적어야 한다 |
+| `Max-Age` | `setMaxAge` | 이 시간(초)이 지나면 지운다 | `Expires`도 없으면 브라우저의 한 세션이 끝날 때까지 둔다 | 표시마다 필요한 기간이 다르다 |
+| `Secure` | `setSecure` | 암호화된 연결에만 싣는다 | 가리지 않는다 | 중간에서 엿볼 수 있다 |
+| `HttpOnly` | `setHttpOnly` | 화면의 스크립트에 보이지 않게 한다 | 그 화면의 스크립트가 읽을 수 있다 | 끼어든 스크립트가 값을 가져갈 수 있다 |
+| `SameSite` | `setAttribute` | 다른 사이트에서 시작된 요청에 어디까지 실을지 정한다 | 브라우저가 정한 기본값을 따른다 | 남의 화면이 내 쿠키를 실어 요청하게 할 수 있다 |
+
+`Path`는 경로의 앞부분과 `/`의 자리를 함께 견준다. `/app`에 맡긴 쿠키는 `/app`과 `/app/notice`에 실리고 `/apple`에는 실리지 않는다. `/app/`에 맡기면 `/app`에도 실리지 않는다. `Domain`에는 맡기는 호스트를 품은 도메인만 적을 수 있다. 관계없는 도메인을 적은 쿠키는 브라우저가 받지 않는다.
+
+수명에 따라 부르는 이름이 다르다. 끝나는 때를 정한 것은 지속 쿠키라 브라우저를 닫은 뒤에도 남을 수 있다. 끝나는 때는 `Max-Age` 말고 시각을 적는 `Expires`로도 정할 수 있고, 둘 다 있으면 `Max-Age`를 따른다. 정하지 않은 것은 세션 쿠키라 브라우저가 세션이 끝났다고 보면 지운다. 창을 닫는 것이 꼭 그때는 아니다. 열어 둔 창을 되살리는 브라우저는 세션 쿠키도 되살릴 수 있다. `setMaxAge`에 음수를 주면 적지 않은 것과 같다.
+
+지우는 메서드도 없다. 수명을 0으로 적은 쿠키를 다시 맡기면 브라우저가 지운다.
 
 ```java
-@WebServlet("/get-cookie")
-public class GetCookieServlet
-    extends HttpServlet {
-
-    protected void doGet(
-        HttpServletRequest request,
-        HttpServletResponse response)
-        throws ServletException, IOException {
-
-        response.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out =
-            response.getWriter();
-
-        // 클라이언트 쿠키 가져오기
-        Cookie[] cookies =
-            request.getCookies();
-
-        if (cookies != null) {
-            for (Cookie c : cookies) {
-                if ("userId".equals(
-                        c.getName())) {
-                    out.println(
-                        "사용자: "
-                        + c.getValue());
-                }
-            }
-        } else {
-            out.println("쿠키가 없습니다.");
-        }
-    }
+class NoticeCookie {
+  static void remove(
+      HttpServletRequest request,
+      HttpServletResponse response) {
+    Cookie cookie =
+      new Cookie("hideNotice", "");
+    cookie.setPath(
+      request.getContextPath() + "/");
+    cookie.setMaxAge(0);
+    response.addCookie(cookie);
+  }
 }
 ```
 
-### 쿠키 삭제
-
-쿠키를 삭제하려면 **동일한 이름의 쿠키**를 생성한 뒤 `setMaxAge(0)`으로 설정하여 전송한다.
-
-```java
-Cookie delCookie =
-    new Cookie("userId", "");
-delCookie.setMaxAge(0);
-delCookie.setPath("/");
-response.addCookie(delCookie);
-```
-
-> 쿠키에는 별도의 삭제 API가 없다.
-> 유효 기간을 0으로 설정하면 브라우저가 즉시 삭제한다.
+브라우저는 이름만으로 같은 쿠키를 가리지 않는다. 경로와 도메인도 처음 맡길 때와 같게 적어야 한다. 도메인을 적지 않고 맡겼으면 지울 때도 적지 않는다. 경로를 빠뜨려 기본 경로가 처음과 달라지면 다른 쿠키를 지우라는 말이 되어, 지우려던 것은 남는다. 값을 바꿀 때도 같다. 경로가 다르면 바뀌는 것이 아니라 같은 이름의 쿠키가 둘이 된다.
 
 ---
 
-## 4. 쿠키를 이용한 팝업 제한 예제
+## 4. 세션
 
-"오늘 하루 보지 않기" 같은 기능에 쿠키를 활용할 수 있다.
+셋째 원리다. 컨테이너는 세션마다 짐작하기 어려운 세션 ID를 만들고, 그 ID로 `HttpSession` 객체를 찾는다. 브라우저에는 ID만 쿠키로 맡긴다. 쿠키의 기본 이름은 `JSESSIONID`다.
 
-```java
-// 팝업 제한 쿠키 설정
-Cookie popup =
-    new Cookie("noPopup", "true");
-popup.setMaxAge(60 * 60 * 24); // 24시간
-popup.setPath("/");
-response.addCookie(popup);
+```text
+ 처음
+
+ 브라우저 ──▶ 서버: 세션을 만든다
+ 브라우저 ◀── Set-Cookie:
+              JSESSIONID=A1
+
+ 다음
+
+ 브라우저 ──▶ 서버: A1의 세션을 찾는다
+   Cookie: JSESSIONID=A1
 ```
 
-```java
-// 팝업 표시 여부 확인
-boolean showPopup = true;
-Cookie[] cookies = request.getCookies();
+접속했다고 세션이 생기지는 않는다. 코드가 달라고 할 때 만든다.
 
-if (cookies != null) {
-    for (Cookie c : cookies) {
-        if ("noPopup".equals(c.getName())
-            && "true".equals(c.getValue())) {
-            showPopup = false;
-            break;
-        }
-    }
-}
-```
+| 부르는 것 | 세션이 있으면 | 없으면 | 왜 |
+|:----|:----|:----|:---|
+| `getSession()` | 그 세션 | 새로 만든다 | 담을 것이 있을 때 쓴다 |
+| `getSession(false)` | 그 세션 | `null` | 있는지만 볼 때 쓴다. 보기만 했는데 세션이 생기지 않는다 |
+
+새로 만들면 쿠키를 맡겨야 하므로 응답이 커밋되기 전에 불러야 한다. JSP는 적지 않아도 세션에 참여한다. 있는 세션을 쓰고 없으면 만든다. `<%@ page session="false" %>`를 적은 JSP는 참여하지 않는다.
+
+브라우저가 보낸 ID에 맞는 세션이 없으면 없는 것으로 친다. 세션이 끝났거나 지어낸 ID인 경우다. 세션은 애플리케이션마다 따로 둔다. 같은 서버의 다른 애플리케이션에 같은 ID가 가더라도 담긴 것을 함께 쓰지는 않는다.
+
+| 견줄 것 | 쿠키에 담기 | 세션에 담기 | 왜 |
+|:----|:----|:----|:---|
+| 내용이 있는 곳 | 브라우저 | 서버 | 세션은 ID만 오간다 |
+| 담는 것 | 짧은 글자 | 자바 객체 | 쿠키는 헤더에 실려야 한다 |
+| 사용자가 내용을 직접 고치기 | 할 수 있다 | 할 수 없다 | 손에 든 것은 열쇠뿐이다 |
+| 서버가 치르는 것 | 요청마다 오가는 크기 | 세션 수와 담은 크기만큼의 저장 공간 | 내용을 둔 쪽이 자리를 차지한다 |
+| 서버가 여럿일 때 | 어느 서버나 읽는다 | 세션을 찾을 수 있는 서버만 안다 | 쿠키는 요청에 실려 온다 |
+
+마지막 줄은 서버를 늘릴 때 문제가 된다. 세션을 서버마다 따로 두면 같은 세션의 요청을 같은 서버로 보내야 한다. 서버끼리 세션을 복제하거나, 함께 보는 곳에 두는 방법도 있다.
+
+세션이 알아보는 것은 사람이 아니라 요청에 실린 ID다. 한 사람이 여러 브라우저에서 따로 세션을 만들 수 있고, 같은 세션 쿠키를 쓰는 여러 탭은 세션 하나를 함께 쓴다. 두 요청이 겹치면 여러 스레드가 담긴 객체를 함께 만질 수 있다. 컨테이너가 속성을 담는 곳을 보호해도, 담긴 객체까지 보호해 주지는 않는다.
 
 ---
 
-## 5. 세션 (Session)
+## 5. 로그인과 로그아웃
 
-### 세션의 개념
-
-세션은 웹 페이지 간 공유 정보를 **서버 메모리**에 저장하는 방법이다. 쿠키와 달리 정보가 서버에 있으므로 보안에 유리하다.
-
-**세션의 특징**
-- 정보가 서버 메모리에 저장된다
-- 브라우저와의 연동에 세션 쿠키를 이용한다
-- 쿠키보다 보안에 유리하다
-- 서버에 부하를 줄 수 있다
-- 브라우저(사용자)당 한 개의 세션이 생성된다
-- 기본 유효 시간은 30분이다
-
-### 쿠키 vs 세션
-
-| 구분 | 쿠키 | 세션 |
-|:-----|:-----|:-----|
-| 저장 위치 | 클라이언트 PC | 서버 메모리 |
-| 보안 | 취약 (노출·변조 가능) | 우수 (서버에서 관리) |
-| 용량 제한 | 4KB | 서버 메모리 한도 |
-| 서버 부하 | 없음 | 사용자 수에 비례 |
-| 생명주기 | 만료 시간 또는 브라우저 종료 | 유효 시간 또는 `invalidate()` |
-| 속도 | 빠름 (로컬 읽기) | 상대적으로 느림 (서버 접근) |
-
----
-
-## 6. 세션 동작 원리
-
-### 세션 실행 과정
-
-```
-  ① 최초 접속
-
-  브라우저 ──요청──► 서버
-                   세션 객체 생성
-                   세션 ID 발급
-  브라우저 ◄─응답── Set-Cookie:
-  세션 쿠키 저장      JSESSIONID=ABC123
-
-  ② 재접속
-
-  브라우저 ──요청──► 서버
-  Cookie:           JSESSIONID로
-  JSESSIONID=ABC123  세션 객체 조회
-  브라우저 ◄─응답── 세션 데이터 활용
-```
-
-**핵심 포인트**
-- 서버가 세션을 생성하면 고유한 **세션 ID**를 발급한다
-- 세션 ID는 **JSESSIONID**라는 이름의 세션 쿠키로 브라우저에 전달된다
-- 이후 요청마다 브라우저가 JSESSIONID를 서버에 전송한다
-- 서버는 JSESSIONID로 해당 사용자의 세션 객체를 찾아 사용한다
-
-> 세션 자체는 서버에 저장되지만,
-> 세션을 식별하는 수단으로 **쿠키(JSESSIONID)**를 사용한다.
-
----
-
-## 7. 세션 API
-
-### HttpSession 객체 생성
-
-`HttpServletRequest`의 `getSession()` 메서드로 세션 객체를 얻는다.
-
-| 메서드 | 세션 있을 때 | 세션 없을 때 |
-|:-----|:-----|:-----|
-| `getSession()` | 기존 반환 | 새로 생성 |
-| `getSession(true)` | 기존 반환 | 새로 생성 |
-| `getSession(false)` | 기존 반환 | null 반환 |
-
-> `getSession(false)`는 세션 존재 여부만 확인할 때 유용하다.
-> 불필요한 세션 생성을 방지할 수 있다.
-
-### HttpSession 주요 메서드
-
-| 반환 타입 | 메서드 | 기능 |
-|:-----|:-----|:-----|
-| `void` | `setAttribute(name, obj)` | 세션에 데이터 바인딩 |
-| `Object` | `getAttribute(name)` | 바인딩된 데이터 조회 |
-| `void` | `removeAttribute(name)` | 바인딩된 데이터 제거 |
-| `String` | `getId()` | 세션 ID 반환 |
-| `boolean` | `isNew()` | 새로 생성된 세션인지 판별 |
-| `long` | `getCreationTime()` | 세션 생성 시각 (ms) |
-| `int` | `getMaxInactiveInterval()` | 세션 유효 시간 반환 (초) |
-| `void` | `setMaxInactiveInterval(int)` | 세션 유효 시간 설정 (초) |
-| `void` | `invalidate()` | 세션 소멸 |
-
----
-
-## 8. 세션을 이용한 로그인 예제
-
-### 로그인 처리 서블릿
+셋째 원리대로 누구인지는 서버에 적어 둔다. 이 예는 아이디와 비밀번호가 맞으면 세션에 회원의 아이디를 담고, 그 값이 있는 세션을 로그인한 것으로 본다. `Members`는 아이디와 비밀번호가 맞는지 답하는 자리만 보여 준다. 실제로는 저장해 둔 비밀번호의 해시와 견준다.
 
 ```java
 @WebServlet("/login")
 public class LoginServlet
     extends HttpServlet {
+  final Members members = new Members();
 
-    protected void doPost(
-        HttpServletRequest request,
-        HttpServletResponse response)
-        throws ServletException, IOException {
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws ServletException,
+        IOException {
+    request
+      .getRequestDispatcher(
+        "/WEB-INF/views/login.jsp")
+      .forward(request, response);
+  }
 
-        request.setCharacterEncoding("UTF-8");
-        String userId =
-            request.getParameter("userId");
-        String userPw =
-            request.getParameter("userPw");
-
-        // DB 조회 (간략화)
-        if ("hong".equals(userId)
-            && "1234".equals(userPw)) {
-
-            // 세션 생성 및 데이터 바인딩
-            HttpSession session =
-                request.getSession();
-            session.setAttribute(
-                "userId", userId);
-
-            response.sendRedirect("main");
-        } else {
-            response.sendRedirect(
-                "login?error=true");
-        }
+  @Override
+  protected void doPost(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws ServletException,
+        IOException {
+    request.setCharacterEncoding(
+      "UTF-8");
+    String id =
+      request.getParameter("id");
+    String password =
+      request.getParameter("password");
+    if (!members.matches(
+        id, password)) {
+      request.setAttribute(
+        "failed", true);
+      doGet(request, response);
+      return;
     }
+    HttpSession session =
+      request.getSession();
+    request.changeSessionId();
+    session.setAttribute(
+      "memberId", id);
+    response.sendRedirect(
+      request.getContextPath() + "/me");
+  }
+}
+
+class Members {
+  boolean matches(
+      String id, String password) {
+    return "hong".equals(id)
+      && "1234".equals(password);
+  }
 }
 ```
 
-### 로그인 상태 확인
+```jsp
+<%@ page
+  contentType="text/html; charset=UTF-8"
+  pageEncoding="UTF-8"
+  session="false" %>
+<%@ taglib prefix="c"
+  uri="jakarta.tags.core" %>
+<c:if test="${requestScope.failed}">
+  <p>아이디나 비밀번호가 다릅니다</p>
+</c:if>
+<c:url var="login" value="/login" />
+<form method="post"
+  action="${login}">
+  <input name="id">
+  <input name="password"
+    type="password">
+  <button>로그인</button>
+</form>
+```
+
+`getParameter`는 본문의 값뿐 아니라 주소의 쿼리 문자열도 읽고, 같은 이름이면 주소의 것이 앞선다. `action`을 적지 않은 폼은 그 화면의 주소로 보내므로, `/login?id=kim`으로 연 화면에서는 칸에 무엇을 적어도 `kim`이 읽힌다. 폼에 보낼 주소를 밝혀 적은 까닭이다. `<c:url>`은 컨텍스트 경로를 붙여 준다.
+
+로그인이 필요한 화면은 세션에서 아이디를 찾아보고, 없으면 로그인 화면으로 보낸다. 로그아웃은 세션을 없앤다.
 
 ```java
-@WebServlet("/main")
-public class MainServlet
+@WebServlet("/me")
+public class MeServlet
     extends HttpServlet {
-
-    protected void doGet(
-        HttpServletRequest request,
-        HttpServletResponse response)
-        throws ServletException, IOException {
-
-        response.setContentType(
-            "text/html;charset=UTF-8");
-        PrintWriter out =
-            response.getWriter();
-
-        // 기존 세션 조회 (생성 안 함)
-        HttpSession session =
-            request.getSession(false);
-
-        if (session != null
-            && session.getAttribute(
-                "userId") != null) {
-            String userId = (String)
-                session.getAttribute("userId");
-            out.println(userId + "님 환영합니다.");
-        } else {
-            response.sendRedirect("login");
-        }
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    HttpSession session =
+      request.getSession(false);
+    Object id = null;
+    if (session != null) {
+      id = session.getAttribute(
+        "memberId");
     }
+    if (id == null) {
+      response.sendRedirect(
+        request.getContextPath()
+          + "/login");
+      return;
+    }
+    response.setHeader(
+      "Cache-Control", "no-store");
+    response.setContentType(
+      "text/plain; charset=UTF-8");
+    response.getWriter()
+      .print(id + "님의 화면");
+  }
 }
 ```
-
-### 로그아웃 처리
 
 ```java
 @WebServlet("/logout")
 public class LogoutServlet
     extends HttpServlet {
-
-    protected void doGet(
-        HttpServletRequest request,
-        HttpServletResponse response)
-        throws ServletException, IOException {
-
-        HttpSession session =
-            request.getSession(false);
-
-        if (session != null) {
-            // 세션 소멸
-            session.invalidate();
-        }
-
-        response.sendRedirect("login");
+  @Override
+  protected void doPost(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    HttpSession session =
+      request.getSession(false);
+    if (session != null) {
+      session.invalidate();
     }
+    response.sendRedirect(
+      request.getContextPath()
+        + "/login");
+  }
 }
 ```
 
-```
-  로그인/로그아웃 흐름
+| 코드 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `changeSessionId` | 담긴 것은 두고 세션 ID만 바꾼다 | 로그인하기 전의 ID를 남이 알고 있을 수 있다 |
+| 아이디만 담기 | 이름이나 등급은 필요할 때 다시 읽을 수 있다 | 담아 둔 것은 원본이 바뀌어도 그대로다 |
+| `no-store` | 응답을 HTTP 캐시에 저장하지 않게 한다 | 로그아웃한 뒤에 저장해 둔 응답이 다시 쓰일 수 있다 |
+| 로그아웃을 POST로 받기 | 링크를 따라가는 것만으로 로그아웃되지 않는다 | 서버의 상태를 바꾸는 일이다 |
+| `invalidate` | 세션을 없애고 담긴 것을 놓는다 | 브라우저가 앞의 ID를 다시 보내도 맞는 세션이 없다 |
 
-  로그인 요청
-  ──► 인증 확인
-  ──► session.setAttribute("userId")
-  ──► 메인 페이지 redirect
-
-  메인 페이지
-  ──► session.getAttribute("userId")
-  ──► null이면 로그인 페이지로
-
-  로그아웃 요청
-  ──► session.invalidate()
-  ──► 로그인 페이지 redirect
-```
+로그아웃할 때 쿠키만 지우면 부족하다. 세션이 서버에 남아 있어, ID를 베껴 둔 쪽은 그대로 들어온다. 없애야 하는 것은 열쇠가 아니라 열쇠로 여는 쪽이다.
 
 ---
 
-## 9. 세션 유효 시간 설정
+## 6. 세션이 끝나는 때
 
-세션은 마지막 접근 이후 **유효 시간이 지나면 자동 소멸**된다. 기본값은 30분이다.
-
-### 설정 방법 3가지
-
-**1. web.xml (애플리케이션 전체)**
+셋째 원리의 열쇠와 내용은 수명도 따로 가진다. 서버는 브라우저가 닫혔다는 것을 알 수 없다. 닫는다고 요청이 오지 않기 때문이다. 그래서 정한 시간 동안 그 세션의 요청이 없으면 끝난 것으로 본다. 그 세션의 요청이 올 때마다 시간은 처음부터 다시 잰다.
 
 ```xml
-<web-app>
-    <session-config>
-        <!-- 분 단위 -->
-        <session-timeout>60</session-timeout>
-    </session-config>
-</web-app>
+<session-config>
+  <session-timeout>20</session-timeout>
+  <cookie-config>
+    <http-only>true</http-only>
+    <secure>true</secure>
+  </cookie-config>
+  <tracking-mode>COOKIE</tracking-mode>
+</session-config>
 ```
 
-**2. 코드에서 개별 설정**
+`web.xml`의 `<web-app>` 안에 넣을 부분이다. `<session-timeout>`을 적지 않으면 컨테이너가 정한 시간을 쓴다. 나머지 둘은 세션 ID를 어떻게 실을지 정하는 것으로, 7절에서 본다.
 
-```java
-HttpSession session =
-    request.getSession();
-// 초 단위: 1800초 = 30분
-session.setMaxInactiveInterval(1800);
-```
+| 정하는 것 | 단위 | 무엇의 수명인가 | 왜 |
+|:----|:----|:----|:---|
+| `<session-timeout>` | 분 | 애플리케이션의 모든 세션 | 한곳에서 정한다 |
+| `setMaxInactiveInterval` | 초 | 그 세션 하나 | 세션마다 다르게 할 수 있다 |
+| 쿠키의 `setMaxAge` | 초 | 브라우저에 맡긴 쿠키 | 요청이 와도 늘지 않는다 |
 
-**3. setMaxAge와의 차이**
+앞의 둘은 0이나 음수를 주면 시간이 지나도 끝나지 않는다. 쿠키의 0은 바로 지우라는 뜻이라 서로 다르다.
 
-| 구분 | `Cookie.setMaxAge()` | `session.setMaxInactiveInterval()` |
-|:-----|:-----|:-----|
-| 대상 | 쿠키 | 세션 |
-| 단위 | 초 | 초 |
-| 설정 위치 | 클라이언트 | 서버 |
+브라우저가 쿠키를 지워도 서버의 세션은 곧바로 사라지지 않는다. 거꾸로 서버의 세션이 먼저 끝나면 브라우저는 맞는 세션이 없는 ID를 보내고, `getSession(false)`는 `null`을 준다. 세션이 있다고 로그인한 것도 아니다. 로그인하기 전에 다른 까닭으로 만들어진 세션일 수 있다. 그래서 `MeServlet`은 세션이 있는지와 찾는 속성이 들어 있는지를 둘 다 확인한다.
 
 ---
 
-## 10. 세션과 바인딩 범위
+## 7. 열쇠를 지키기
 
-06장에서 다룬 바인딩 객체 중 `HttpSession`은 **사용자별** 범위를 가진다.
+셋째 원리의 뒷면이다. 세션의 내용을 직접 고칠 수 없어도, 유효한 ID를 손에 넣으면 그 사람으로 보인다. 서버가 보는 것이 ID뿐이기 때문이다.
 
-```
-  바인딩 객체별 범위 비교
+| 열쇠를 노리는 길 | 막는 방법 | 왜 |
+|:----|:----|:---|
+| 중간에서 엿본다 | 암호화된 연결과 `Secure` | 암호화하지 않은 요청에는 실리지 않는다 |
+| 화면에 끼어든 스크립트가 읽는다 | `HttpOnly` | 스크립트에 보이지 않는다 |
+| 주소에 붙은 ID가 퍼진다 | 쿠키로만 싣는다 | 주소는 기록에 남고 남에게 건네진다 |
+| 미리 알던 ID로 로그인하게 한다 | `changeSessionId` | 로그인한 뒤에는 다른 ID다 |
 
-┌──────────────────────┐
-│  ServletContext       │
-│  (앱 전체, 모든 사용자)│
-│                      │
-│ ┌──────────────────┐ │
-│ │  HttpSession     │ │
-│ │  (사용자 A 전용)  │ │
-│ │                  │ │
-│ │ ┌─────────────┐  │ │
-│ │ │ Request     │  │ │
-│ │ │ (요청 1건)  │  │ │
-│ │ └─────────────┘  │ │
-│ └──────────────────┘ │
-│                      │
-│ ┌──────────────────┐ │
-│ │  HttpSession     │ │
-│ │  (사용자 B 전용)  │ │
-│ └──────────────────┘ │
-└──────────────────────┘
-```
+앞의 셋처럼 로그인한 뒤의 ID를 빼내 쓰는 것을 세션 가로채기라 한다. 넷째 줄은 순서가 거꾸로다. 남이 아는 ID를 먼저 쓰게 해 놓고 그 ID로 로그인하기를 기다리는 것으로, 세션 고정이라 한다.
 
-| 객체 | 범위 | 활용 예시 |
-|:-----|:-----|:-----|
-| `HttpServletRequest` | 요청 1건 | 폼 데이터, 포워드 전달 |
-| `HttpSession` | 사용자별 | 로그인 정보, 장바구니 |
-| `ServletContext` | 앱 전체 | 공지사항, 설정값 |
+6절의 설정에서 `<cookie-config>`가 세션 쿠키에 `HttpOnly`와 `Secure`를 붙인다. `Secure`를 붙이면 암호화되지 않은 연결에는 세션 쿠키가 실리지 않아, 그런 연결에서는 로그인이 이어지지 않는다. `HttpOnly`가 막는 것은 스크립트가 값을 읽는 길이다. 끼어든 스크립트가 그 화면에서 이 사이트로 보내는 요청에도, 조건이 맞으면 쿠키가 실린다.
+
+셋째 줄은 쿠키를 받지 않는 브라우저를 위한 방법에서 온다. 주소의 경로 끝에 `;jsessionid=`로 ID를 붙이는 것으로, URL 재작성이라 한다. 링크는 `encodeURL`에, 리다이렉트할 주소는 `encodeRedirectURL`에 건네면 필요할 때 붙여 준다. `<tracking-mode>`에 `COOKIE`만 적으면 이 방법을 쓰지 않는다.
+
+훔치지 않고 쓰는 길도 있다. 다른 사이트의 화면이 이 사이트로 요청을 보내게 하면, 브라우저가 쿠키를 실어 주어 로그인한 사람의 요청처럼 보인다. 사이트 간 요청 위조(CSRF)라 한다. 폼은 다른 사이트에서도 POST로 보낼 수 있으므로, POST로 받는 것만으로는 막지 못한다. 로그인하지 않은 사람의 브라우저를 공격하는 쪽의 계정으로 로그인시키는 위조도 있다.
+
+| `SameSite` | 다른 사이트에서 시작된 요청에 | 왜 |
+|:----|:----|:---|
+| `Strict` | 싣지 않는다 | 가장 좁다. 대신 링크로 들어온 사람도 로그인하지 않은 것처럼 보인다 |
+| `Lax` | 링크를 따라 여는 GET처럼, 화면 전체를 옮기는 안전한 메서드의 요청에만 싣는다 | 링크로 들어온 사람은 알아보고, 남이 보낸 POST에는 싣지 않는다 |
+| `None` | 실을 수 있다. `Secure`가 함께 있어야 한다 | 다른 사이트 안에서도 쓰여야 하는 쿠키가 있다 |
+
+사이트는 호스트보다 넓은 말이다. 둘 다 HTTPS로 연 `a.example.com`과 `b.example.com`은 호스트가 달라도 같은 사이트다.
+
+폼에서 확인하는 방법도 있다. 쿠키가 왔다는 것만으로는 이 사이트의 폼에서 보낸 요청인지 알 수 없다. 그래서 세션마다 짐작하기 어려운 값을 만들어 세션과 폼에 함께 두고, 돌아온 값이 세션의 것과 같은지 본다. 다른 사이트는 이 값을 알 수 없다. 5절의 예에서는 이 검사를 생략했다.
 
 ---
 
-## 요약
+## 8. 로그인 한 번을 따라가기
 
-### 세션 트래킹 방법 비교
+애플리케이션을 빈 컨텍스트 경로에 올리고 6절의 설정을 적었다고 하자. 브라우저는 암호화된 연결로 요청하고, 처음에는 쿠키가 없다.
 
-| 방법 | 저장 위치 | 보안 | 용도 |
-|:-----|:-----|:-----|:-----|
-| hidden | HTML 폼 | 낮음 | 폼 데이터 전달 |
-| URL Rewriting | URL | 낮음 | 간단한 값 전달 |
-| 쿠키 | 클라이언트 | 보통 | 팝업 제한, 검색어 |
-| 세션 | 서버 | 높음 | 로그인, 인증 |
+| 요청 | 서버가 하는 일 | 브라우저가 가진 것 | 왜 |
+|:--|:-------|:----|:---|
+| `GET /me` | 세션이 없어 `/login`으로 보낸다 | 없다 | `getSession(false)`라 세션을 만들지 않는다 |
+| `GET /login` | 로그인 화면을 그린다 | 없다 | JSP에 `session="false"`를 적었다 |
+| `POST /login` | 세션을 만들고 아이디를 담고 `/me`로 보낸다 | 세션 ID | 응답의 `Set-Cookie`로 맡았다 |
+| `GET /me` | ID로 세션을 찾아 화면을 그린다 | 세션 ID | 요청에 ID가 실려 왔다 |
+| `POST /logout` | 세션을 없애고 `/login`으로 보낸다 | 쓸모없는 세션 ID | 쿠키를 지우지는 않았다 |
+| `GET /login` | 로그인 화면을 그린다 | 쓸모없는 세션 ID | 화면을 그리는 데 세션이 필요 없다 |
+| 다시 `GET /me` | 맞는 세션이 없어 `/login`으로 보낸다 | 쓸모없는 세션 ID | ID만으로는 아무것도 열리지 않는다 |
 
-### 쿠키 핵심
+네 번째 요청이 첫 번째와 다른 점은 실려 온 값 하나다(첫째 원리). 그 값은 브라우저에 맡긴 것이고(둘째 원리), 아이디는 서버에 있다(셋째 원리).
 
-| 항목 | 설명 |
-|:-----|:-----|
-| 저장 위치 | 클라이언트 PC (파일 또는 메모리) |
-| 생성 | `new Cookie(name, value)` |
-| 전송 | `response.addCookie(cookie)` |
-| 수신 | `request.getCookies()` |
-| 삭제 | `setMaxAge(0)` 후 재전송 |
-| 종류 | Persistence (파일), Session (메모리) |
+## 핵심 정리
 
-### 세션 핵심
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 상태가 없는 HTTP | 요청마다 단서를 실어야 이어진다 | 요청 하나의 뜻이 앞의 요청에 기대지 않는다 |
+| 쿠키 | 브라우저에 맡기고 돌려받는 글자 | 조건이 맞으면 브라우저가 싣는다 |
+| 쿠키의 속성 | 언제 어디로 돌려보낼지의 부탁 | 저장하고 싣는 일은 브라우저가 한다 |
+| 쿠키 지우기 | 이름, 도메인, 경로를 처음과 같게 하고 수명을 0으로 | 이름만으로는 같은 쿠키로 보지 않는다 |
+| 세션 | 내용은 서버에, ID는 브라우저에 | 사용자가 내용을 직접 고칠 수 없다 |
+| 로그인 | ID를 바꾸고 아이디를 담는다 | 전의 ID를 남이 알 수 있다 |
+| 로그아웃 | 세션을 없앤다 | 쿠키만 지우면 세션이 남는다 |
+| 세션의 수명 | 그 세션의 요청이 없는 채 지난 시간으로 끝낸다 | 브라우저가 닫힌 것을 알 수 없다 |
 
-| 항목 | 설명 |
-|:-----|:-----|
-| 저장 위치 | 서버 메모리 |
-| 식별 | JSESSIONID 쿠키 |
-| 생성 | `request.getSession()` |
-| 바인딩 | `session.setAttribute(name, obj)` |
-| 소멸 | `session.invalidate()` |
-| 기본 유효 시간 | 30분 |
+{{< callout type="info" >}}
+**용어 정리**
+- **상태가 없다**: 요청 하나의 뜻을 앞의 요청에 기대지 않고 해석할 수 있다는 HTTP의 성질
+- **지속 쿠키 / 세션 쿠키**: 끝나는 때를 정해 맡긴 쿠키 / 정하지 않아 브라우저의 세션과 함께 사라지는 쿠키
+- **세션**: 여러 요청을 같은 ID로 묶어 서버가 기억하는 것
+- **세션 ID**: 세션을 찾는 열쇠. 쿠키에 실을 때의 기본 이름은 `JSESSIONID`다
+- **URL 재작성**: 쿠키 대신 주소의 경로 끝에 세션 ID를 붙이는 방법
+- **세션 가로채기**: 로그인한 세션의 ID를 빼내 그 세션을 쓰는 공격
+- **세션 고정**: 미리 알던 세션 ID로 로그인하게 해, 로그인한 세션을 함께 쓰는 공격
+- **CSRF**: 다른 사이트의 화면 등이 사용자의 브라우저로 사용자가 뜻하지 않은 요청을 보내게 하는 공격
+{{< /callout >}}
