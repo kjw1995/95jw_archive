@@ -1,7 +1,7 @@
 ---
 title: "05. 의존관계 자동 주입"
-description: "스프링의 다양한 의존관계 주입 방법과 조회 빈이 2개 이상일 때의 해결 방법을 상세히 알아본다"
-summary: "생성자 주입, @Autowired, @Qualifier, @Primary, 롬복을 활용한 의존관계 주입"
+description: "생성자와 수정자와 필드로 받는 것의 차이, 후보가 여럿일 때 하나로 좁히는 순서, 없거나 여럿인 것을 받는 방법"
+summary: "생성자 주입, @Autowired, @Primary와 @Qualifier, 선택적 의존, List와 Map 주입, 순환 의존"
 date: 2025-01-06
 weight: 5
 aliases:
@@ -10,754 +10,383 @@ draft: false
 toc: true
 ---
 
-## 의존관계 주입의 큰 그림
+컨테이너는 빈을 만드는 과정에서 그 빈이 필요로 하는 다른 빈을 찾아 넣어 준다. 무엇을 넣을지 설정에 하나씩 적을 수도 있지만, 받는 쪽에 적힌 타입만 보고도 정할 수 있다. 이렇게 컨테이너가 받는 자리의 정보를 보고 알맞은 빈을 찾아 넣는 것이 자동 주입이다. 이 장은 어디로 받는지, 컨테이너가 무엇을 보고 고르는지, 고를 것이 없거나 여럿이면 어떻게 되는지를 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-스프링 컨테이너는 빈을 생성한 뒤 이들 사이의 의존관계를 자동으로 연결한다. 이 연결을 "어느 지점에서 수행할 것인가"에 따라 네 가지 주입 방식이 나뉜다.
+첫째, **꼭 필요한 것은 만들어질 때 받는다.** 필수 의존을 생성자로 받으면, 컨테이너는 그것을 구하지 못한 채 객체를 만들 수 없다.
 
-```
- ┌──────────────────┐
- │ 1. 빈 인스턴스   │
- │    생성           │
- └────────┬─────────┘
-          │
-          ▼
- ┌──────────────────┐
- │ 2. 의존관계 주입  │
- │    (아래 4가지)   │
- └────────┬─────────┘
-          │
-   ┌──────┼──────┬──────┐
-   ▼      ▼      ▼      ▼
- 생성자  수정자  필드   일반
- (권장)           (지양) 메서드
-```
+둘째, **하나를 받을 때는 타입으로 후보를 모으고, 남은 단서로 하나까지 좁힌다.** 하나로 좁혀지지 않으면 아무거나 넣지 않고 실패한다.
 
-각 방식은 주입 시점과 불변성 보장 여부가 다르다.
-
-| 방식 | 주입 시점 | 불변 보장 | 권장도 |
-|:-----|:----------|:----------|:-------|
-| 생성자 주입 | 객체 생성 시 | O (`final` 가능) | 권장 |
-| 수정자 주입 | setter 호출 시 | X | 선택적 의존에 한함 |
-| 필드 주입 | 리플렉션으로 직접 | X | 지양 |
-| 일반 메서드 주입 | 지정 메서드 호출 | X | 거의 사용 안 함 |
+셋째, **없을 수 있거나 여럿이라는 것은 받는 자리에 드러낸다.** 받는 타입과 표시가 "하나가 꼭 있어야 한다"인지 "없어도 된다"인지 "모두 달라"인지를 말한다.
 
 ---
 
-## 다양한 의존관계 주입 방법
+## 1. 어디로 받나
 
-### 1. 생성자 주입 (권장)
-
-생성자를 통해 의존관계를 주입받는 방법이다.
+빈은 생성자, 필드, 메서드로 다른 빈을 받는다. 메서드는 수정자여도 되고, 이름과 매개변수를 따로 정한 메서드여도 된다. 아래에서는 같은 것을 생성자, 수정자, 필드로 받는다.
 
 ```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    @Autowired
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
+interface DiscountPolicy {
+  int discount(int price);
 }
-```
-
-**특징**:
-- 생성자 호출 시점에 **딱 1번만** 호출된다.
-- **불변**, **필수** 의존관계에 사용한다.
-- 생성자가 1개이면 `@Autowired`를 **생략**할 수 있다 (스프링 4.3+).
-
-```java
-// @Autowired 생략 가능 (생성자가 1개인 경우)
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    // @Autowired 생략
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-### 2. 수정자 주입 (Setter 주입)
-
-setter 메서드를 통해 의존관계를 주입받는 방법이다.
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private MemberRepository memberRepository;
-    private DiscountPolicy discountPolicy;
-
-    @Autowired
-    public void setMemberRepository(MemberRepository memberRepository) {
-        this.memberRepository = memberRepository;
-    }
-
-    @Autowired
-    public void setDiscountPolicy(DiscountPolicy discountPolicy) {
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-**특징**:
-- **선택**, **변경** 가능성이 있는 의존관계에 사용한다.
-- 자바빈 프로퍼티 규약의 수정자 메서드 방식이다.
-
-```java
-// 선택적 주입 (주입 대상이 없어도 오류 발생하지 않음)
-@Autowired(required = false)
-public void setDiscountPolicy(DiscountPolicy discountPolicy) {
-    this.discountPolicy = discountPolicy;
-}
-```
-
-### 3. 필드 주입 (비권장)
-
-필드에 바로 주입하는 방법이다.
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    @Autowired
-    private MemberRepository memberRepository;
-
-    @Autowired
-    private DiscountPolicy discountPolicy;
-}
-```
-
-**특징**:
-- 코드가 간결하지만 **외부에서 변경이 불가능**하다.
-- **테스트하기 어렵다** (DI 컨테이너 없이 테스트 불가).
-- **사용하지 않는 것이 권장된다**.
-
-```java
-// ❌ 테스트 시 문제 발생
-@Test
-void test() {
-    OrderServiceImpl orderService = new OrderServiceImpl();
-    // memberRepository, discountPolicy가 null!
-    orderService.createOrder(...);  // NullPointerException
-}
-```
-
-{{< callout type="warning" >}}
-필드 주입은 순수 자바 코드로 인스턴스를 만들었을 때 의존성이 비어 있어 즉시 NPE로 이어진다. 예외적으로 테스트 코드나 `@Configuration` 같은 설정용 클래스에서만 사용한다.
-{{< /callout >}}
-
-### 4. 일반 메서드 주입
-
-일반 메서드를 통해 주입받는 방법이다.
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private MemberRepository memberRepository;
-    private DiscountPolicy discountPolicy;
-
-    @Autowired
-    public void init(MemberRepository memberRepository,
-                    DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-**특징**:
-- 한 번에 여러 필드를 주입받을 수 있다.
-- 일반적으로 잘 사용하지 않는다.
-
----
-
-## 생성자 주입을 선택해야 하는 이유
-
-### 1. 불변성 (Immutability)
-
-대부분의 의존관계는 애플리케이션 종료 시점까지 변하면 안 된다.
-
-```java
-// 생성자 주입: 불변 보장
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;    // final 키워드!
-    private final DiscountPolicy discountPolicy;        // final 키워드!
-
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-    // setter가 없으므로 변경 불가능
-}
-```
-
-### 2. 누락 방지
-
-수정자 주입을 사용하면 필수 의존관계 누락 시 런타임 오류가 발생한다.
-
-```java
-// 수정자 주입: 누락 가능
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private MemberRepository memberRepository;
-    private DiscountPolicy discountPolicy;
-
-    @Autowired
-    public void setMemberRepository(MemberRepository memberRepository) {
-        this.memberRepository = memberRepository;
-    }
-    // setDiscountPolicy 누락해도 컴파일 성공!
-}
-
-// 테스트
-@Test
-void createOrder() {
-    OrderServiceImpl orderService = new OrderServiceImpl();
-    orderService.setMemberRepository(new MemoryMemberRepository());
-    // setDiscountPolicy() 호출 안 함 → NullPointerException
-    orderService.createOrder(1L, "itemA", 10000);
-}
-```
-
-```java
-// 생성자 주입: 컴파일 오류로 누락 방지
-@Test
-void createOrder() {
-    // 컴파일 오류! 필수 파라미터 누락
-    OrderServiceImpl orderService = new OrderServiceImpl();
-}
-```
-
-### 3. final 키워드 사용
-
-생성자 주입만 `final` 키워드를 사용할 수 있다.
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        // discountPolicy 초기화 누락 시 컴파일 오류!
-    }
-}
-```
-
-> "컴파일 오류는 세상에서 가장 빠르고, 좋은 오류다!"
-
-### 4. 순환 참조 조기 발견
-
-생성자 주입은 빈 생성 시점에 의존관계를 확인하므로, 두 빈이 서로를 필요로 하는 **순환 참조**가 있으면 스프링 부트 2.6 이상에서 기동 자체가 실패한다. 수정자/필드 주입은 애플리케이션이 일단 뜨고 나서 런타임에 문제가 드러날 수 있어 발견이 늦다.
-
-```
- A (생성자 주입) ──필요──▶ B
- B (생성자 주입) ──필요──▶ A
-                │
-                ▼
- 기동 시점에 BeanCurrentlyInCreationException
-```
-
-### 5. 테스트 용이성
-
-생성자 주입은 순수 자바 코드로 의존성을 명시적으로 주입할 수 있어 스프링 컨테이너 없이 단위 테스트가 가능하다.
-
-```java
-@Test
-void createOrder_withMocks() {
-    // 스프링 컨테이너 없이 순수 자바 테스트
-    MemberRepository repo = new MemoryMemberRepository();
-    DiscountPolicy policy = new FixDiscountPolicy();
-
-    OrderServiceImpl service = new OrderServiceImpl(repo, policy);
-    // ... 검증
-}
-```
-
-{{< callout type="info" >}}
-**생성자 주입을 써야 하는 이유 한 줄 요약**
-
-불변(`final`) + 누락 컴파일 감지 + 순환 참조 기동 실패 + 테스트 용이성.
-이 네 가지는 다른 방식으로는 동시에 얻기 어렵다.
-{{< /callout >}}
-
----
-
-## 롬복과 최신 트렌드
-
-### @RequiredArgsConstructor
-
-롬복의 `@RequiredArgsConstructor`를 사용하면 `final`이 붙은 필드의 생성자를 자동으로 생성한다.
-
-```java
-// 기존 코드
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-```java
-// 롬복 적용
-@Component
-@RequiredArgsConstructor  // final 필드의 생성자 자동 생성
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    // 생성자 자동 생성됨!
-}
-```
-
-### 롬복 설정
-
-```groovy
-// build.gradle
-dependencies {
-    compileOnly 'org.projectlombok:lombok'
-    annotationProcessor 'org.projectlombok:lombok'
-    testCompileOnly 'org.projectlombok:lombok'
-    testAnnotationProcessor 'org.projectlombok:lombok'
-}
-```
-
-### 자주 사용하는 롬복 애노테이션
-
-| 애노테이션 | 설명 |
-|:-----------|:-----|
-| `@Getter` | getter 메서드 생성 |
-| `@Setter` | setter 메서드 생성 |
-| `@ToString` | toString() 메서드 생성 |
-| `@EqualsAndHashCode` | equals(), hashCode() 생성 |
-| `@NoArgsConstructor` | 기본 생성자 생성 |
-| `@AllArgsConstructor` | 모든 필드 생성자 생성 |
-| `@RequiredArgsConstructor` | final 필드 생성자 생성 |
-| `@Data` | Getter/Setter/ToString/Equals/HashCode 모두 생성 |
-| `@Builder` | 빌더 패턴 생성 |
-
-```java
-// 실무에서 자주 사용하는 조합
-@Component
-@RequiredArgsConstructor
-@Slf4j  // 로깅을 위한 log 필드 자동 생성
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    @Override
-    public Order createOrder(Long memberId, String itemName, int itemPrice) {
-        log.info("주문 생성: memberId={}, itemName={}", memberId, itemName);
-        // ...
-    }
-}
-```
-
----
-
-## 조회 빈이 2개 이상일 때
-
-### 문제 상황
-
-`@Autowired`는 타입으로 조회하므로, 같은 타입의 빈이 2개 이상이면 문제가 발생한다.
-
-```java
-@Component
-public class FixDiscountPolicy implements DiscountPolicy { }
 
 @Component
-public class RateDiscountPolicy implements DiscountPolicy { }
-```
+class ByConstructor {
+  final DiscountPolicy policy;
 
-```java
+  ByConstructor(DiscountPolicy policy) {
+    this.policy = policy;
+  }
+}
+
 @Component
-public class OrderServiceImpl implements OrderService {
+class BySetter {
+  DiscountPolicy policy;
 
-    @Autowired
-    private DiscountPolicy discountPolicy;  // 어떤 빈을 주입해야 할까?
+  @Autowired
+  void setPolicy(DiscountPolicy p) {
+    this.policy = p;
+  }
+}
+
+@Component
+class ByField {
+  @Autowired
+  DiscountPolicy policy;
 }
 ```
+
+| 자리 | 받는 때 | 받은 값으로 `final` 필드를 채울 수 있나 | 왜 |
+|:----|:-----|:------|:---|
+| 생성자 | 객체가 만들어질 때 | 있다 | 자바에서 `final` 필드는 생성이 끝날 때까지 값이 정해져야 한다 |
+| 필드 | 만들어진 뒤 | 없다 | 컨테이너가 리플렉션으로 넣는다. 그때는 `final` 필드를 채울 때가 지났다 |
+| 메서드 | 만들어진 뒤 | 없다 | 컨테이너가 메서드를 불러 넣는다. 매개변수가 여럿이어도 된다 |
+
+한 클래스에 적은 자리들의 순서는 다음과 같다.
 
 ```text
-NoUniqueBeanDefinitionException: No qualifying bean of type
-'hello.core.discount.DiscountPolicy' available: expected single matching
-bean but found 2: fixDiscountPolicy, rateDiscountPolicy
+ 생성자를 부른다 (생성자 주입)
+       │
+       ▼
+ 필드에 넣는다
+       │
+       ▼
+ 표시한 메서드를 부른다
+       │
+       ▼
+ 초기화 메서드를 부른다
 ```
 
-### 해결 방법 1: @Autowired 필드명 매칭
+그래서 필드나 메서드로 받을 의존은 생성자 안에서는 들어오기 전이다. 생성자에서 써야 하는 것은 생성자로 받아야 한다.
 
-`@Autowired`는 타입 매칭 후 결과가 2개 이상이면 필드명(또는 파라미터명)으로 빈 이름을 추가 매칭한다.
+### 1.1 생성자를 고르는 규칙
 
-```java
-// 필드명을 빈 이름으로 변경
-@Autowired
-private DiscountPolicy rateDiscountPolicy;  // rateDiscountPolicy 빈 주입
-```
-
-```java
-// 파라미터명으로 매칭
-@Autowired
-public OrderServiceImpl(MemberRepository memberRepository,
-                       DiscountPolicy rateDiscountPolicy) {
-    this.memberRepository = memberRepository;
-    this.discountPolicy = rateDiscountPolicy;
-}
-```
-
-**@Autowired 매칭 순서**:
-1. 타입 매칭
-2. 타입 매칭 결과가 2개 이상이면 필드명/파라미터명으로 빈 이름 매칭
-
-### 해결 방법 2: @Qualifier
-
-`@Qualifier`는 추가 구분자를 붙여주는 방법이다.
-
-```java
-@Component
-@Qualifier("mainDiscountPolicy")
-public class RateDiscountPolicy implements DiscountPolicy { }
-
-@Component
-@Qualifier("fixDiscountPolicy")
-public class FixDiscountPolicy implements DiscountPolicy { }
-```
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    @Autowired
-    public OrderServiceImpl(
-            MemberRepository memberRepository,
-            @Qualifier("mainDiscountPolicy") DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-**@Qualifier 매칭 순서**:
-1. `@Qualifier`끼리 매칭
-2. 빈 이름 매칭
-3. `NoSuchBeanDefinitionException` 예외 발생
-
-### 해결 방법 3: @Primary
-
-`@Primary`는 우선순위를 부여하는 방법이다.
-
-```java
-@Component
-@Primary  // 우선 선택됨
-public class RateDiscountPolicy implements DiscountPolicy { }
-
-@Component
-public class FixDiscountPolicy implements DiscountPolicy { }
-```
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    @Autowired  // RateDiscountPolicy 자동 주입 (@Primary)
-    private DiscountPolicy discountPolicy;
-}
-```
-
-### @Primary vs @Qualifier
-
-| 비교 | @Primary | @Qualifier |
-|:-----|:---------|:-----------|
-| 사용 위치 | 빈 선언부 | 주입 지점 |
-| 적합한 상황 | 메인으로 사용할 빈 | 서브로 사용할 빈 |
-| 우선순위 | 낮음 | 높음 |
-
-```java
-// 실무 활용 예시
-// 메인 데이터베이스: @Primary
-@Component
-@Primary
-public class MainDataSource implements DataSource { }
-
-// 서브 데이터베이스: @Qualifier
-@Component
-@Qualifier("subDataSource")
-public class SubDataSource implements DataSource { }
-
-// 사용
-@Service
-public class MemberService {
-
-    @Autowired
-    private DataSource mainDataSource;  // MainDataSource (@Primary)
-
-    @Autowired
-    @Qualifier("subDataSource")
-    private DataSource subDataSource;  // SubDataSource
-}
-```
-
-{{< callout type="info" >}}
-`@Qualifier`가 `@Primary`보다 우선한다. 즉, 기본은 `@Primary`로 설정해 두고, 특수한 경우에만 `@Qualifier`로 명시적으로 덮어쓰는 전략이 자연스럽다.
-{{< /callout >}}
+| 생성자 | 컨테이너가 쓰는 것 | 왜 |
+|:-----|:------------|:---|
+| 하나 | 그것. `@Autowired`가 없어도 된다 | 다른 방법이 없다 |
+| 여럿이고 하나에 `@Autowired` | 표시한 것 | 어느 것인지 말해 주었다. 기본값은 꼭 채워야 한다는 뜻이라, 채우지 못하면 다른 생성자로 넘어가지 않고 실패한다 |
+| 여럿이고 표시가 없다 | 매개변수가 없는 생성자. 그것도 없으면 실패한다 | 컨테이너가 뜻을 짐작하지 않는다 |
 
 ---
 
-## 커스텀 애노테이션 만들기
+## 2. 왜 생성자인가
 
-`@Qualifier("문자열")`은 컴파일 시 타입 체크가 되지 않는다. 애노테이션을 직접 만들어 해결할 수 있다.
+첫째 원리다. 꼭 필요한 의존을 생성자로 받으면 얻는 것이 있다.
+
+| 얻는 것 | 어떻게 | 왜 |
+|:-----|:----|:---|
+| 빠진 것을 일찍 앎 | 필수 의존을 구하지 못하면 객체가 만들어지지 않는다 | 쓸 때가 아니라 만들 때 드러난다 |
+| 바뀌지 않는 참조 | `final`로 둔다 | 싱글톤은 여러 스레드가 함께 쓴다. 의존을 도중에 다른 객체로 바꿀 수 없게 한다. 받은 객체의 상태까지 고정되지는 않는다 |
+| 컴파일러의 도움 | 인자를 빠뜨리거나 `final` 필드를 채우지 않으면 컴파일되지 않는다 | 실행하기 전에 안다 |
+| 컨테이너 없이 만들기 | `new`로 인자를 넣는다 | 테스트에서 원하는 구현을 바로 넣는다. 필드로만 받으면 `new`로 만들 때 무엇이 필요한지 드러나지 않고, 밖에서 닿지 않는 필드라면 채우는 데 리플렉션이 필요하다 |
+| 드러나는 의존 | 필요한 것이 생성자에 모두 적힌다 | 매개변수가 너무 많아지면 클래스가 하는 일이 많다는 신호가 된다. 필드로 받으면 이 신호가 약하다 |
+
+수정자로 받는 것이 맞는 자리도 있다. 없어도 동작하는 의존이나, 만든 뒤에 바꿀 수 있어야 하는 의존이다. 다만 `@Autowired`를 붙인 수정자도 기본은 꼭 있어야 한다는 뜻이다. 없어도 된다면 그 뜻을 따로 적고(4절), 받지 못했을 때의 동작을 정해 둔다.
+
+필드로 받는 코드는 짧다. 대신 그 짧음은 의존을 감추고 얻은 것이라, 업무 객체를 완성하는 일이 컨테이너 쪽에 기운다. 테스트 클래스처럼 실행 과정에서 컨테이너가 의존을 채워 주고 직접 조립할 일이 적은 자리에서는 이 부담이 작다.
+
+---
+
+## 3. 하나로 좁히기
+
+### 3.1 순서
+
+둘째 원리다. 받는 자리에 `DiscountPolicy`라고 적혀 있고 그것을 구현한 빈이 여럿이면, 컨테이너는 단서를 차례로 본다. 이 장에서 다루는 표시를 기준으로 하면 다음과 같다.
+
+```text
+ 타입과 한정자에 맞는 빈을 모은다
+   │ 여럿이면
+   ▼
+ @Primary가 붙은 것
+   │ 없으면
+   ▼
+ @Fallback이 없는 유일한 것
+   │ 없으면
+   ▼
+ 받는 자리의 이름과 같은 것
+   │ 없으면
+   ▼
+ 한정자가 가리킨 이름과 같은 것
+   │ 없으면
+   ▼
+ @Priority가 가장 높은 것
+   │ 없으면
+   ▼
+ 실패
+```
+
+| 단서 | 적는 곳 | 하는 말 | 왜 이 자리인가 |
+|:----|:-----|:-----|:----------|
+| 타입 | 받는 자리 | 이 역할이 필요하다 | 맞지 않는 타입은 넣을 수 없다. 제네릭의 타입 인자도 본다. `Store<Book>`을 받는 자리에 `Store<Member>`는 후보가 되지 않는다 |
+| `@Qualifier` | 받는 자리와 빈 | 그 가운데 이런 것이 필요하다 | 받는 쪽이 드러내 말한 조건이라 후보를 거르는 데 쓴다. 맞지 않으면 후보에서 빠진다 |
+| `@Primary` | 빈 | 남은 것 가운데 나를 써라 | 기본으로 쓸 것을 등록하는 쪽이 정한다 |
+| `@Fallback` | 빈 | 기본을 정할 때 나는 빼라 | 붙지 않은 후보가 하나뿐이면 그것으로 정해진다 |
+| 이름 | 받는 자리 | 매개변수나 필드의 이름과 같은 빈, 다음으로 한정자가 가리킨 이름과 같은 빈 | 앞의 표시로 정해지지 않았을 때 받는 자리에서 얻는 단서다 |
+| `@Priority` | 빈의 클래스 | 순위를 매긴다 | 값이 작을수록 높다. 이름으로도 정해지지 않았을 때 후보끼리 견준다 |
+
+앞에서 하나로 정해지면 뒤의 단서는 보지 않는다. `rate`에 `@Primary`가 붙어 있으면 매개변수의 이름을 `fix`로 적어도 `rate`가 들어간다. 이름이 고르는 힘을 갖는 것은 앞의 단서로 정해지지 않았을 때다. `@Qualifier("fix")`를 적으면 `@Primary`가 있어도 `fix`가 들어간다. 후보가 먼저 하나로 걸러지기 때문이다. 표시가 부딪히면 뒤로 넘어가지 않고 그 자리에서 실패하기도 한다. `@Primary`가 둘인 경우가 그렇다.
+
+### 3.2 기본과 예외
 
 ```java
-@Target({ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER,
-         ElementType.TYPE, ElementType.ANNOTATION_TYPE})
+@Configuration
+class PolicyConfig {
+
+  @Bean
+  @Primary
+  DiscountPolicy rate() {
+    return price -> price / 10;
+  }
+
+  @Bean
+  DiscountPolicy fix() {
+    return price ->
+        Math.min(price, 1000);
+  }
+}
+
+@Component
+class OrderService {
+  final DiscountPolicy policy;
+
+  OrderService(DiscountPolicy policy) {
+    this.policy = policy;
+  }
+}
+
+@Component
+class CouponService {
+  final DiscountPolicy policy;
+
+  CouponService(@Qualifier("fix")
+      DiscountPolicy policy) {
+    this.policy = policy;
+  }
+}
+```
+
+`OrderService`에는 `rate`가, `CouponService`에는 `fix`가 들어간다. 둘은 짝을 이룬다. 여러 곳에서 쓰는 기본은 `@Primary`로 한 번 정하고, 다른 것이 필요한 곳은 `@Qualifier`로 그 자리에 적는다. 모든 자리에 빈의 이름을 한정자로 적으면 기본을 바꿀 때 여러 자리를 함께 고쳐야 할 수 있다. 한정자로 거른 뒤에도 `@Primary`가 붙은 후보가 둘이면 하나로 정하지 못해 실패한다.
+
+`@Fallback`은 거꾸로 적는 방법이다. `fix`에 `@Fallback`을 붙이면 `rate`에 아무것도 붙이지 않아도 `rate`가 정해진다. 붙지 않은 후보가 하나뿐일 때의 이야기이고, 그런 후보가 여럿이면 이름과 순위를 더 본다.
+
+### 3.3 한정자
+
+컨테이너는 후보마다 한정자에 맞는지를 본다. `@Qualifier`에 적은 값은 그 빈에 붙인 한정자와 맞아도 되고, 빈의 이름과 맞아도 된다. 그래서 위의 예처럼 이름을 적을 수 있다. 한 빈에 한정자 `fix`가 붙어 있고 다른 빈의 이름이 `fix`면 둘 다 후보로 남는다. 한정자는 이름과 다른 것이기 때문이다. 이름은 컨테이너 안에서 하나를 가리키지만, 한정자는 성질을 말하는 표라 여러 빈에 같은 것을 붙일 수 있다.
+
+문자열은 오타를 컴파일러가 잡지 못한다. 한정자를 붙인 애노테이션을 만들면 값이 타입이 된다.
+
+```java
+@Target({ ElementType.TYPE,
+  ElementType.METHOD,
+  ElementType.FIELD,
+  ElementType.PARAMETER })
 @Retention(RetentionPolicy.RUNTIME)
-@Inherited
-@Documented
-@Qualifier("mainDiscountPolicy")
-public @interface MainDiscountPolicy {
+@Qualifier
+@interface ForMembers { }
+
+@Component
+@ForMembers
+class MemberDiscount
+    implements DiscountPolicy {
+  @Override
+  public int discount(int price) {
+    return price / 5;
+  }
+}
+
+@Component
+class MemberOrderService {
+  final DiscountPolicy policy;
+
+  MemberOrderService(@ForMembers
+      DiscountPolicy policy) {
+    this.policy = policy;
+  }
 }
 ```
 
-```java
-@Component
-@MainDiscountPolicy
-public class RateDiscountPolicy implements DiscountPolicy { }
-```
-
-```java
-@Component
-public class OrderServiceImpl implements OrderService {
-
-    @Autowired
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           @MainDiscountPolicy DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-{{< callout type="warning" >}}
-커스텀 애노테이션은 강력하지만, 스프링이 아닌 개발자의 규약이므로 남용하면 의미 파악이 오히려 어려워진다. "정말 타입 안전성이 중요한 소수의 지점"에만 도입한다.
-{{< /callout >}}
+| 방법 | 틀렸을 때 | 왜 |
+|:----|:------|:---|
+| 매개변수의 이름 | 이름을 바꾸면 조용히 다른 것이 들어가거나 빈을 만들 때 실패한다 | 이름을 다듬는 일이 조립을 바꾸는 일이 된다. 컴파일한 클래스에 이름이 남아 있어야 쓸 수 있다 |
+| `@Qualifier`의 문자열 | 맞는 빈이 없으면 빈을 만들 때 실패하고, 우연히 다른 빈과 맞으면 그 빈이 들어간다 | 컴파일러는 문자열의 뜻을 모른다 |
+| 직접 만든 애노테이션 | 없는 이름을 적으면 컴파일되지 않는다 | 컴파일러는 그 타입이 있는지를 안다. 맞는 빈이 있는지까지는 모른다 |
 
 ---
 
-## 조회한 빈이 모두 필요할 때 (List, Map)
+## 4. 없을 수 있는 것
 
-의도적으로 해당 타입의 스프링 빈이 모두 필요한 경우가 있다.
+셋째 원리의 앞부분이다. 하나를 적으면 "꼭 있어야 한다"는 뜻이라, 맞는 빈이 없으면 빈을 만들 수 없다. 없어도 된다면 받는 자리에서 그렇게 말한다.
 
-### 전략 패턴 구현
+```java
+interface CouponStore { }
+
+@Component
+class CheckoutService {
+  final Optional<CouponStore> coupons;
+  final ObjectProvider<CouponStore> any;
+
+  CheckoutService(
+      Optional<CouponStore> coupons,
+      ObjectProvider<CouponStore> p) {
+    this.coupons = coupons;
+    this.any = p;
+  }
+}
+```
+
+| 적는 법 | 없으면 | 왜 |
+|:-----|:----|:---|
+| `Optional<T>` | 빈 `Optional`이 들어온다 | 없을 수 있다는 것이 타입에 보인다 |
+| `ObjectProvider<T>` | 공급자가 들어온다. 없을 때 `getIfAvailable()`은 `null`을 주고 `getObject()`는 예외를 던진다 | 찾는 때를 미룬다. 필요할 때 찾거나, 쓸 때마다 새로 찾아야 하는 것에 맞는다 |
+| `@Nullable T` | `null`이 들어온다 | 받은 쪽이 `null`을 확인해야 한다 |
+| 수정자에 `@Autowired(required = false)` | 수정자가 불리지 않는다 | 필드에 미리 넣어 둔 기본값이 그대로 남는다 |
+
+마지막 둘은 비슷해 보여도 다르다. `@Nullable`은 매개변수 하나에 거는 것이라, 메서드를 부르면서 그 자리에 `null`을 넣는다. `required = false`는 메서드 전체에 거는 것이라, 인자 가운데 하나라도 구하지 못하면 메서드를 부르지 않는다.
+
+없어도 된다는 것은 맞는 빈이 하나도 없을 때의 이야기다. 후보가 여럿인데 하나로 좁혀지지 않으면 `Optional`, `@Nullable`, `required = false`로도 실패한다. `ObjectProvider`는 받을 수는 있지만, `getObject()`나 `getIfAvailable()`로 하나를 꺼낼 때 실패한다. 없는 것과 정하지 못한 것은 다르다.
+
+없을 수 있는 의존이 많아지면 그때마다 있고 없음을 나눠 처리하게 된다. 아무 일도 하지 않는 구현을 빈으로 두면 받는 쪽은 의존이 있는 것으로 다룰 수 있다. 없는 경우의 동작을 받는 쪽마다 적는 대신 한 클래스에 적는 것이다.
+
+---
+
+## 5. 여럿을 모두 받기
+
+셋째 원리의 뒷부분이다. 하나가 아니라 모두가 필요하면 모음으로 받는다.
 
 ```java
 @Component
-public class DiscountService {
+class DiscountRouter {
+  final Map<String, DiscountPolicy> map;
+  final List<DiscountPolicy> all;
 
-    private final Map<String, DiscountPolicy> policyMap;
-    private final List<DiscountPolicy> policies;
+  DiscountRouter(
+      Map<String, DiscountPolicy> m,
+      List<DiscountPolicy> all) {
+    this.map = m;
+    this.all = all;
+  }
 
-    @Autowired
-    public DiscountService(Map<String, DiscountPolicy> policyMap,
-                          List<DiscountPolicy> policies) {
-        this.policyMap = policyMap;
-        this.policies = policies;
-
-        System.out.println("policyMap = " + policyMap);
-        System.out.println("policies = " + policies);
+  int discount(String code, int price) {
+    DiscountPolicy p = map.get(code);
+    if (p == null) {
+      throw new
+        IllegalArgumentException(code);
     }
-
-    public int discount(Member member, int price, String discountCode) {
-        DiscountPolicy discountPolicy = policyMap.get(discountCode);
-        return discountPolicy.discount(member, price);
-    }
+    return p.discount(price);
+  }
 }
 ```
 
-```java
-// 테스트
-@Test
-void findAllBean() {
-    ApplicationContext ac = new AnnotationConfigApplicationContext(
-        AutoAppConfig.class, DiscountService.class);
+| 받는 타입 | 들어오는 것 | 왜 |
+|:------|:-------|:---|
+| `List<T>` | 맞는 빈 모두 | 순서가 필요하면 빈에 `@Order`를 붙인다. 값이 작을수록 앞에 온다. 하나를 고를 때의 단서는 아니다 |
+| `Map<String, T>` | 빈의 이름과 빈 | 이름으로 골라 쓸 수 있다. 순서는 `@Order`를 따르지 않는다 |
+| `T` 하나 | 하나로 좁힌 것 | 여럿이면 3절의 단서가 필요하다 |
 
-    DiscountService discountService = ac.getBean(DiscountService.class);
-    Member member = new Member(1L, "userA", Grade.VIP);
+모음은 하나를 고르는 자리가 아니다. 그래서 `@Primary`가 붙은 빈만 남지도, `@Fallback`이 붙은 빈이 빠지지도 않는다. 한정자는 여기서도 거르는 일을 한다. 받는 자리에 한정자를 붙이면 그 성질의 빈을 모두 받는다. 3.3절에서 같은 한정자를 여러 빈에 붙일 수 있다고 한 것이 이때 쓸모가 있다.
 
-    // 동적으로 할인 정책 선택
-    int fixDiscountPrice =
-        discountService.discount(member, 10000, "fixDiscountPolicy");
-    assertThat(fixDiscountPrice).isEqualTo(1000);
+맞는 빈이 하나도 없으면 어떻게 되는지는 받는 자리에 따라 다르다. 위의 예처럼 하나뿐인 생성자로 받으면 빈 모음이 들어오고, 필수인 필드나 수정자로 받으면 실패한다.
 
-    int rateDiscountPrice =
-        discountService.discount(member, 20000, "rateDiscountPolicy");
-    assertThat(rateDiscountPrice).isEqualTo(2000);
-}
-```
+모음으로 받으면 구현을 더하는 일이 받는 쪽을 바꾸지 않는다. 새 할인 정책을 빈으로 등록하면 `DiscountRouter`의 `Map`에 저절로 들어온다. 대신 무엇이 들어오는지는 이 클래스만 보아서는 알 수 없다.
+
+빈의 이름을 바깥에서 받은 값과 바로 견주면, 이름을 바꾸는 일이 바깥과의 약속을 바꾸는 일이 된다. 위의 예에서 `code`로 `rate`를 받는다면, 메서드의 이름 `rate`가 약속의 일부가 된 것이다. 역할에 코드를 돌려주는 메서드를 두고 그것으로 표를 만들면 둘이 떨어진다.
+
+---
+
+## 6. 순환 의존
+
+두 빈이 서로를 필요로 하면 고리가 생긴다. 첫째 원리대로 꼭 필요한 것을 만들어질 때 받으면, 서로가 먼저 있어야 하는 이 관계가 바로 드러난다. 두 빈이 모두 싱글톤이고 서로를 직접 받는 경우를 보자.
+
+| 받는 자리 | 무엇이 되나 | 왜 |
+|:------|:-------|:---|
+| 양쪽 모두 생성자 | 실패한다 | A의 생성자를 부르려면 B가, B의 생성자를 부르려면 A가 필요하다. 어느 쪽도 먼저 만들 수 없다 |
+| 양쪽 모두 필드나 수정자 | 스프링 프레임워크의 기본 설정에서는 이어진다. 스프링 부트는 기본으로 막는다 | 객체를 먼저 만들어 두고 나중에 채운다. 채워지지 않은 객체를 미리 건네는 셈이라, 초기화가 끝나지 않은 빈을 쓰게 될 수 있다 |
+| 한쪽만 생성자 | 위의 허용된 설정에서도 만드는 순서에 달렸다 | 필드로 받는 쪽부터 만들면 그 객체를 미리 건넬 수 있다. 생성자로 받는 쪽부터 만들면 건넬 객체가 없어 실패한다 |
+| 한쪽의 받는 자리에 `@Lazy` | 이어진다 | 진짜 빈 대신 프록시를 넣고, 부를 때 진짜를 찾는다. 만드는 도중에 부르면 고리가 다시 드러난다. 빈의 클래스에 붙인 `@Lazy`는 만드는 때를 미룰 뿐이라 이 일을 하지 않는다 |
 
 ```text
-출력:
-policyMap = {fixDiscountPolicy=FixDiscountPolicy@xxx,
-             rateDiscountPolicy=RateDiscountPolicy@xxx}
-policies = [FixDiscountPolicy@xxx, RateDiscountPolicy@xxx]
+ OrderService ─────▶ MemberService
+       ▲                   │
+       └───────────────────┘
+
+        겹치는 일을 떼어 낸다
+
+ OrderService ─────▶ MemberReader
+ MemberService ────▶ MemberReader
 ```
 
-### Map, List 주입 정리
-
-| 타입 | 설명 |
-|:-----|:-----|
-| `Map<String, Type>` | key: 빈 이름, value: 빈 객체 |
-| `List<Type>` | 해당 타입의 모든 빈을 리스트로 |
+고리는 주입 방법의 문제이기 전에 설계의 신호다. 서로를 필요로 하는 두 클래스는 한쪽의 변경이 다른 쪽에 미치기 쉽고, 하나만 떼어 시험하기도 어렵다. 서로를 필요로 하는 까닭이 겹치는 일에 있다면, 그림처럼 그 일을 셋째 클래스로 떼어 내 고리를 풀 수 있다. 한쪽이 부르는 대신 일어난 일을 알리게 하는 방법도 있다. 필드 주입이나 `@Lazy`는 고리를 없애는 것이 아니라 보이지 않게 한다.
 
 ---
 
-## 자동, 수동의 올바른 실무 운영 기준
+## 7. 주입이 일어나는 자리의 경계
 
-### 편리한 자동 기능을 기본으로 사용
+세 원리는 컨테이너가 주입을 맡은 객체에서 성립한다. `@Autowired`는 컨테이너가 처리하는 표시라, 컨테이너가 맡지 않은 객체에서는 아무 일도 하지 않는다.
 
-```java
-// 자동 빈 등록 (권장)
-@Controller
-public class MemberController { }
+| 상황 | 주입되나 | 왜 |
+|:----|:-----|:---|
+| 업무 코드가 `new`로 만들고 컨테이너에 맡기지 않은 객체 | 안 된다 | 표시를 보고 넣어 주는 것은 컨테이너의 후처리기다. `@Bean` 메서드가 `new`로 만들어 돌려준 객체는 컨테이너가 맡으므로 주입된다 |
+| `static` 필드 | 안 된다 | 주입은 객체마다 하는 일이다 |
+| 설정에 적어 둔 문자열이나 숫자 | `@Value`로 받는다 | 타입만으로는 어떤 설정값인지 알 수 없어, 받는 자리에 적는다 |
+| 싱글톤이 받은 프로토타입 | 한 번 | 주입은 받는 쪽을 만들 때 일어난다. 쓸 때마다 새로 받으려면 `ObjectProvider`처럼 찾는 때를 미룬다 |
+| `ApplicationContext` 같은 컨테이너 자신 | 된다 | 빈으로 등록한 것은 아니지만, 이 타입을 달라고 하면 자신을 건네도록 따로 적어 두었다 |
 
-@Service
-public class MemberServiceImpl implements MemberService { }
-
-@Repository
-public class MemoryMemberRepository implements MemberRepository { }
-```
-
-**자동 등록의 장점**:
-- 스프링 부트가 기본으로 제공한다.
-- 빈의 개수가 많아져도 관리가 편하다.
-- `@Component`만 붙이면 된다.
-
-### 수동 등록이 적합한 경우
-
-**1. 기술 지원 객체**
-
-```java
-// 기술 지원 빈은 수동 등록 권장
-@Configuration
-public class DataSourceConfig {
-
-    @Bean
-    public DataSource dataSource() {
-        return new HikariDataSource();
-    }
-
-    @Bean
-    public PlatformTransactionManager transactionManager() {
-        return new JpaTransactionManager();
-    }
-}
-```
-
-**기술 지원 빈의 특징**:
-- 애플리케이션 전반에 광범위하게 영향을 준다.
-- 문제 발생 시 어디서 발생했는지 파악이 어렵다.
-- 설정 정보에 명시적으로 드러나는 것이 유지보수에 유리하다.
-
-> "애플리케이션에 광범위하게 영향을 미치는 기술 지원 객체는 수동 빈으로 등록해서 딱! 설정 정보에 바로 나타나게 하는 것이 유지보수하기 좋다."
-
-**2. 다형성을 적극 활용하는 비즈니스 로직**
-
-```java
-// 여러 할인 정책을 Map으로 관리할 때
-// 수동 등록으로 한눈에 보이게 하는 것도 고려
-@Configuration
-public class DiscountPolicyConfig {
-
-    @Bean
-    public DiscountPolicy fixDiscountPolicy() {
-        return new FixDiscountPolicy();
-    }
-
-    @Bean
-    public DiscountPolicy rateDiscountPolicy() {
-        return new RateDiscountPolicy();
-    }
-}
-```
-
-또는 자동 등록을 사용하되 **특정 패키지에 모아두는** 방법도 있다.
-
-```
-discount
-├── DiscountPolicy.java       ← 인터페이스
-├── FixDiscountPolicy.java    ← @Component
-└── RateDiscountPolicy.java   ← @Component
-```
-
-### 정리
-
-| 구분 | 권장 방식 | 이유 |
-|:-----|:---------|:-----|
-| 비즈니스 로직 빈 | 자동 등록 | 개수가 많고 유사한 패턴 |
-| 기술 지원 빈 | 수동 등록 | 명확하게 드러내기 위함 |
-| 다형성 활용 빈 | 수동 등록 또는 패키지 묶기 | 한눈에 파악하기 위함 |
+자카르타 표준의 `@Inject`도 생성자, 필드, 메서드에 쓸 수 있다. `@Resource`는 필드와 수정자에 쓰고, 이름을 먼저 본다. 생성자가 하나인 클래스에서는 생성자에 어떤 표시도 적지 않아도 된다. 업무 클래스에 주입을 위한 표시가 하나도 없다는 것은 생성자 주입이 주는 또 하나의 값이다.
 
 ---
 
-## 정리
+## 8. 받는 자리 하나를 따라가기
 
-### 의존관계 주입 방법 비교
+`CouponService`의 `@Qualifier("fix") DiscountPolicy`에 무엇이 들어가는지를 3절의 단서로 좁혀 본다. 등록된 `DiscountPolicy`는 `rate`(`@Primary`), `fix`, `memberDiscount` 셋이다.
 
-| 방법 | 사용 시점 | 특징 |
-|:-----|:---------|:-----|
-| 생성자 주입 | 필수, 불변 | `final` 사용 가능, **권장** |
-| 수정자 주입 | 선택, 변경 가능 | 런타임에 변경 가능 |
-| 필드 주입 | - | 비권장 (테스트 어려움) |
-| 메서드 주입 | 특수한 경우 | 거의 사용하지 않음 |
+| 물음 | 답 | 왜 |
+|:----|:--|:---|
+| 몇 개를 받나 | 꼭 하나 | 모음도 `Optional`도 아니다 |
+| 타입에 맞는 것은 | 셋 모두 | 모두 `DiscountPolicy`다 |
+| 한정자에 맞는 것은 | `fix` | 빈의 이름이 한정자에 적은 값과 같다 |
+| 더 좁혀야 하나 | 아니다 | 하나가 남았다. `@Primary`까지 가지 않는다 |
+| 생성자를 부를 수 있나 | 그렇다 | `fix`의 객체가 만들어지기 전이라면 먼저 만든다 |
 
-### 조회 빈이 2개 이상일 때
+한정자가 없는 `OrderService`라면 거를 것이 없어 셋이 남고, 다음 단서인 `@Primary`로 `rate`가 정해진다. 만들어질 때 받았고(첫째 원리), 단서로 하나까지 좁혔고(둘째 원리), 받는 자리의 타입이 하나가 꼭 있어야 한다고 말했다(셋째 원리).
 
-| 방법 | 사용법 | 우선순위 |
-|:-----|:-------|:---------|
-| 필드명 매칭 | 필드명을 빈 이름으로 | - |
-| @Qualifier | 추가 구분자 | 높음 |
-| @Primary | 우선 빈 지정 | 낮음 |
+## 핵심 정리
 
-### 핵심 권장 사항
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 생성자 주입 | 만들어질 때 받는다 | 필수 의존이 빠지면 만들어지지 않고, 받은 것을 `final`로 둘 수 있다 |
+| 필드, 메서드 주입 | 만들어진 뒤에 받는다 | 생성자 안에서는 들어오기 전이다 |
+| 생성자가 하나면 | `@Autowired`를 적지 않아도 된다 | 고를 것이 없다 |
+| 좁히는 순서 | 타입과 한정자, `@Primary`, `@Fallback`, 이름, `@Priority` | 하나로 정해지면 멈추고, 끝까지 정해지지 않으면 실패한다 |
+| `@Qualifier`와 `@Primary` | 조건에 맞는 후보를 남긴다 / 남은 것 가운데 기본을 정한다 | 거르는 일이 고르는 일보다 먼저다 |
+| 없을 수 있는 것 | `Optional`, `ObjectProvider`, `@Nullable` | 하나를 적으면 꼭 있어야 한다는 뜻이다 |
+| 모두 받기 | `List`, `Map` | 구현을 더해도 받는 쪽이 바뀌지 않는다. 고르는 표시는 여기서 작용하지 않는다 |
+| 순환 의존 | 양쪽 모두 생성자로 받으면 빈을 만들 때 드러난다 | 서로를 만드는 데 필요한 객체를 먼저 만들 수 없다 |
 
-1. **생성자 주입**을 기본으로 사용한다.
-2. **롬복 `@RequiredArgsConstructor`** 로 보일러플레이트를 제거한다.
-3. 조회 빈 충돌 시 **`@Primary`**, **`@Qualifier`** 를 상황에 맞게 활용한다.
-4. 기술 지원 빈은 **수동 등록**을 고려한다.
-
----
-
-## 참고 자료
-
-- [Spring Framework - Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies.html)
-- [Project Lombok](https://projectlombok.org/)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)
+{{< callout type="info" >}}
+**용어 정리**
+- **자동 주입**: 받는 자리의 타입과 표시를 보고 컨테이너가 알맞은 빈을 찾아 넣는 일
+- **생성자 주입 / 필드 주입 / 메서드 주입**: 생성자의 인자 / 필드 / 메서드의 인자로 받는 방법. 수정자 주입은 메서드 주입의 한 모양이다
+- **한정자**: 같은 타입의 후보를 더 좁히려고 빈과 받는 자리에 붙이는 표
+- **`@Primary` / `@Fallback`**: 후보가 여럿일 때 기본으로 쓸 빈 / 기본을 정할 때 빠질 빈이라는 표시. `@Fallback`이 없는 후보가 하나뿐이면 그것이 기본이 된다
+- **`ObjectProvider`**: 빈을 바로 받지 않고, 필요할 때 찾아 꺼내는 공급자
+- **순환 의존**: 필요한 빈을 따라가면 처음 빈으로 돌아오는 관계
+{{< /callout >}}
