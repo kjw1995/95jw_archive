@@ -13,7 +13,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | 주제 | 설명 |
 |:-----|:-----|
 | [JSP](01-web-programming-jsp) | 요청과 응답, 정적과 동적, CGI와 서블릿 컨테이너, JSP의 변환 |
-| [웹 애플리케이션](02-web-application) | 디렉터리 구조, 배포 |
+| [웹 애플리케이션](02-web-application) | 정해진 구조와 WEB-INF, 배치 정보, 컨텍스트 경로, 배포 |
 | [서블릿](03-servlet) | 생명주기, 매핑 |
 | [서블릿 기초](04-servlet-basic) | 요청/응답 API, form, GET/POST |
 | [서블릿 비즈니스 로직](05-servlet-business-logic) | PreparedStatement, 커넥션풀, DAO |

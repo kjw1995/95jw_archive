@@ -1,753 +1,309 @@
 ---
-title: "웹 애플리케이션 이해하기"
-description: "웹 애플리케이션의 정의, 구조, 톰캣 컨테이너에서의 실행 방법을 상세히 알아본다"
-summary: "웹 애플리케이션 디렉터리 구조, WEB-INF, 컨텍스트, server.xml 설정"
+title: "02. 웹 애플리케이션 이해하기"
+description: "컨테이너가 알아보는 디렉터리의 모양, 직접 부를 수 있는 경로와 없는 경로, 애플리케이션을 나누는 컨텍스트"
+summary: "웹 애플리케이션의 구조와 WEB-INF, 클래스를 찾는 곳, web.xml과 애노테이션, 컨텍스트 경로와 배포"
 date: 2025-01-06
 weight: 2
 draft: false
 toc: true
 ---
 
-## 웹 애플리케이션이란?
+서블릿은 혼자서도 요청에 답할 수 있다. HTML과 이미지, JSP, 다른 클래스와 라이브러리가 함께 서비스를 이룰 수도 있다. 컨테이너가 하나로 받아 실행하는 이 묶음이 웹 애플리케이션이다. 받아서 실행하려면, 무엇이 어디에 있는지 물어보지 않고도 알 수 있어야 한다. 이 장은 그 약속된 모양과, 한 컨테이너에 여러 애플리케이션을 올려도 섞이지 않는 까닭을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.
 
-### 정의
+첫째, **웹 애플리케이션에는 정해진 디렉터리 구조가 있다.** 컨테이너는 만든 사람에게 묻지 않고, 놓인 자리를 보고 쓰임을 안다.
 
-웹 애플리케이션이란 기존의 **정적인 웹**의 기능을 그대로 사용하면서 **서블릿(Servlet)**, **JSP**, **자바 클래스**들을 추가하여 사용자에게 **동적인 서비스**를 제공하는 서버 프로그램이다.
+둘째, **브라우저가 직접 부를 수 있는 경로와 서버 안에서만 쓰는 경로가 나뉜다.** `/WEB-INF` 아래는 브라우저가 주소로 부를 수 없고, 서버의 코드를 거쳐야 쓰인다.
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      웹 애플리케이션                              │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────────┐    ┌─────────────────────────────────┐ │
-│  │    정적 웹 요소      │    │        동적 웹 요소             │ │
-│  │  - HTML             │ +  │  - Servlet (자바 CGI)          │ │
-│  │  - CSS              │    │  - JSP                         │ │
-│  │  - JavaScript       │    │  - Java Class                  │ │
-│  │  - 이미지           │    │                                 │ │
-│  └─────────────────────┘    └─────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-                    웹 컨테이너에서 실행
-                    (Tomcat, Jetty 등)
-```
-
-### 정적 웹 vs 동적 웹
-
-| 구분 | 정적 웹 | 동적 웹 (웹 애플리케이션) |
-|------|---------|-------------------------|
-| **콘텐츠** | 고정된 HTML 파일 | 요청에 따라 변하는 콘텐츠 |
-| **처리 위치** | 클라이언트 (브라우저) | 서버 (웹 컨테이너) |
-| **기술** | HTML, CSS, JS | Servlet, JSP, Java |
-| **예시** | 회사 소개 페이지 | 로그인, 게시판, 쇼핑몰 |
-| **데이터 처리** | 불가능 | DB 연동 가능 |
-
-### 웹 애플리케이션의 장점
-
-```java
-// 동적 웹의 예: 사용자별로 다른 응답
-@WebServlet("/greeting")
-public class GreetingServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest request,
-                        HttpServletResponse response) throws IOException {
-
-        String userName = request.getParameter("name");
-        String currentTime = new SimpleDateFormat("HH:mm:ss").format(new Date());
-
-        response.setContentType("text/html;charset=UTF-8");
-        PrintWriter out = response.getWriter();
-
-        out.println("<html><body>");
-        out.println("<h1>안녕하세요, " + userName + "님!</h1>");
-        out.println("<p>현재 시간: " + currentTime + "</p>");
-        out.println("</body></html>");
-    }
-}
-```
+셋째, **웹 애플리케이션을 한 곳에 올리면 컨텍스트 하나가 생긴다.** 컨텍스트는 주소의 앞부분으로 나뉘고, 저마다 자기 클래스와 상태를 가진다. 같은 묶음도 두 곳에 올리면 컨텍스트가 둘이다.
 
 ---
 
-## 웹 애플리케이션의 기본 구조
+## 1. 정해진 모양
 
-### 필수 디렉터리 구조
-
-웹 컨테이너에서 실행되는 모든 웹 애플리케이션은 **정해진 디렉터리 구조**를 따라야 한다.
-
-```
-myWebApp/                          ← 웹 애플리케이션 루트 디렉터리
-│
-├── index.html                     ← 정적 파일 (HTML, JSP)
-├── login.jsp
-├── style.css
-│
-└── WEB-INF/                       ← 핵심 디렉터리 (외부 접근 불가!)
-    │
-    ├── web.xml                    ← 배치 지시자 (Deployment Descriptor)
-    │
-    ├── classes/                   ← 컴파일된 자바 클래스
-    │   └── com/
-    │       └── example/
-    │           └── MyServlet.class
-    │
-    └── lib/                       ← JAR 라이브러리
-        ├── mysql-connector.jar
-        └── commons-io.jar
-```
-
-> **중요**: 이 구조를 따르지 않으면 컨테이너에서 웹 애플리케이션 실행 시 오류가 발생한다!
-
-### 구성 요소별 상세 설명
-
-#### 1. 루트 디렉터리
-
-```
-webShop/                    ← 웹 애플리케이션 이름 (고유해야 함)
-├── index.jsp               ← 직접 접근 가능
-├── product.jsp
-└── images/
-    └── logo.png
-```
-
-- 웹 애플리케이션의 최상위 폴더
-- **이름이 중복되면 안 됨**
-- HTML, JSP, 이미지 등 **클라이언트가 직접 접근**할 수 있는 파일 저장
-
-#### 2. WEB-INF 디렉터리
-
-```
-WEB-INF/                    ← 외부에서 접근 불가능!
-├── web.xml
-├── classes/
-└── lib/
-```
-
-**WEB-INF의 특징**:
-- **보안 디렉터리**: 브라우저에서 직접 접근 불가
-- 서블릿, 설정 파일 등 **서버 측 리소스** 저장
-- `http://localhost:8080/myApp/WEB-INF/web.xml` → **403 Forbidden**
-
-```java
-// WEB-INF 내부의 JSP는 forward로만 접근 가능
-@WebServlet("/secure")
-public class SecureServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest request,
-                        HttpServletResponse response)
-            throws ServletException, IOException {
-
-        // WEB-INF 내부의 JSP로 forward
-        RequestDispatcher dispatcher =
-            request.getRequestDispatcher("/WEB-INF/views/secure.jsp");
-        dispatcher.forward(request, response);
-    }
-}
-```
-
-#### 3. classes 디렉터리
-
-```
-WEB-INF/classes/
-└── com/
-    └── example/
-        ├── servlet/
-        │   ├── LoginServlet.class
-        │   └── LogoutServlet.class
-        ├── service/
-        │   └── UserService.class
-        └── dao/
-            └── UserDAO.class
-```
-
-- 컴파일된 **서블릿**과 **자바 클래스** 저장
-- **패키지 구조**를 그대로 반영
-- 클래스 로더가 자동으로 로드
-
-#### 4. lib 디렉터리
-
-```
-WEB-INF/lib/
-├── mysql-connector-java-8.0.27.jar    ← DB 드라이버
-├── gson-2.9.0.jar                     ← JSON 라이브러리
-├── log4j-core-2.17.0.jar              ← 로깅 라이브러리
-└── commons-fileupload-1.4.jar         ← 파일 업로드
-```
-
-- **JAR 파일** 저장
-- **클래스패스 자동 설정** (별도 설정 불필요)
-- 프레임워크, DB 드라이버, 유틸리티 라이브러리 등
-
-#### 5. web.xml (배치 지시자)
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee
-                             http://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
-         version="4.0">
-
-    <!-- 애플리케이션 기본 정보 -->
-    <display-name>My Web Application</display-name>
-    <description>웹 애플리케이션 예제</description>
-
-    <!-- 시작 페이지 설정 -->
-    <welcome-file-list>
-        <welcome-file>index.html</welcome-file>
-        <welcome-file>index.jsp</welcome-file>
-    </welcome-file-list>
-
-    <!-- 서블릿 등록 -->
-    <servlet>
-        <servlet-name>LoginServlet</servlet-name>
-        <servlet-class>com.example.servlet.LoginServlet</servlet-class>
-    </servlet>
-
-    <!-- 서블릿 URL 매핑 -->
-    <servlet-mapping>
-        <servlet-name>LoginServlet</servlet-name>
-        <url-pattern>/login</url-pattern>
-    </servlet-mapping>
-
-    <!-- 필터 설정 -->
-    <filter>
-        <filter-name>EncodingFilter</filter-name>
-        <filter-class>com.example.filter.EncodingFilter</filter-class>
-        <init-param>
-            <param-name>encoding</param-name>
-            <param-value>UTF-8</param-value>
-        </init-param>
-    </filter>
-
-    <filter-mapping>
-        <filter-name>EncodingFilter</filter-name>
-        <url-pattern>/*</url-pattern>
-    </filter-mapping>
-
-    <!-- 에러 페이지 설정 -->
-    <error-page>
-        <error-code>404</error-code>
-        <location>/error/404.jsp</location>
-    </error-page>
-
-    <error-page>
-        <error-code>500</error-code>
-        <location>/error/500.jsp</location>
-    </error-page>
-
-    <!-- 세션 타임아웃 설정 (분 단위) -->
-    <session-config>
-        <session-timeout>30</session-timeout>
-    </session-config>
-
-</web-app>
-```
-
-> **Servlet 3.0+**: 애노테이션을 사용하면 web.xml 없이도 서블릿 등록 가능
-
-```java
-// 애노테이션 기반 서블릿 등록 (web.xml 불필요)
-@WebServlet(
-    name = "LoginServlet",
-    urlPatterns = {"/login", "/signin"},
-    loadOnStartup = 1
-)
-public class LoginServlet extends HttpServlet {
-    // ...
-}
-```
-
-### 추가 디렉터리 (선택)
-
-실무에서는 기본 구조 외에 추가 디렉터리를 만들어 사용한다.
-
-```
-myWebApp/
-├── WEB-INF/
-│   ├── classes/
-│   ├── lib/
-│   ├── web.xml
-│   └── views/              ← JSP 파일 (보안)
-│       ├── user/
-│       └── admin/
-│
-├── css/                    ← 스타일시트
-│   ├── common.css
+```text
+shop/
+├── index.html
+├── css/
 │   └── main.css
-│
-├── js/                     ← 자바스크립트
-│   ├── jquery.min.js
-│   └── app.js
-│
-├── images/                 ← 이미지 파일
-│   ├── logo.png
-│   └── icons/
-│
-├── fonts/                  ← 웹 폰트
-│
-└── upload/                 ← 업로드 파일 저장
-```
-
-| 디렉터리 | 용도 |
-|---------|------|
-| `css/` | CSS 스타일시트 파일 |
-| `js/` | JavaScript 파일 |
-| `images/` | 이미지 파일 |
-| `fonts/` | 웹 폰트 파일 |
-| `upload/` | 사용자 업로드 파일 |
-| `WEB-INF/views/` | 보안이 필요한 JSP (forward로만 접근) |
-
----
-
-## 컨테이너에서 웹 애플리케이션 실행하기
-
-### 웹 컨테이너란?
-
-웹 컨테이너(Web Container)는 **서블릿과 JSP를 실행하고 관리**하는 환경이다.
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                         웹 서버 (Apache)                          │
-│                              │                                    │
-│                              ▼                                    │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │                    웹 컨테이너 (Tomcat)                      │  │
-│  │                                                             │  │
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │  │
-│  │  │  웹 앱 A    │  │  웹 앱 B    │  │  웹 앱 C    │        │  │
-│  │  │ (컨텍스트)  │  │ (컨텍스트)  │  │ (컨텍스트)  │        │  │
-│  │  └─────────────┘  └─────────────┘  └─────────────┘        │  │
-│  │                                                             │  │
-│  │  서블릿 라이프사이클 관리, 요청/응답 처리, 세션 관리         │  │
-│  └────────────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────┘
-```
-
-### 톰캣에 웹 애플리케이션 등록 방법
-
-#### 방법 1: webapps 폴더에 복사 (자동 배포)
-
-```
-CATALINA_HOME/              ← 톰캣 설치 디렉터리
-├── bin/
-├── conf/
-├── lib/
-├── logs/
-├── temp/
-├── webapps/                ← 여기에 웹 애플리케이션 복사
-│   ├── ROOT/
-│   ├── manager/
-│   ├── myWebApp/           ← 복사한 웹 애플리케이션
-│   │   ├── WEB-INF/
-│   │   └── ...
-│   └── myWebApp.war        ← 또는 WAR 파일 복사
-└── work/
-```
-
-**절차**:
-1. 웹 애플리케이션 폴더를 `webapps/`에 복사
-2. 톰캣 재시작
-3. 자동으로 인식하고 실행
-
-**WAR 파일 배포**:
-```bash
-# WAR 파일 생성
-cd myWebApp
-jar -cvf myWebApp.war *
-
-# webapps에 복사
-cp myWebApp.war $CATALINA_HOME/webapps/
-
-# 톰캣이 자동으로 압축 해제 후 배포
-```
-
-#### 방법 2: server.xml에 직접 등록 (수동 배포)
-
-개발 시에는 임의의 위치에 웹 애플리케이션을 두고 `server.xml`에 등록하는 방식이 편리하다.
-
-```xml
-<!-- CATALINA_HOME/conf/server.xml -->
-<Server port="8005" shutdown="SHUTDOWN">
-
-    <Service name="Catalina">
-
-        <Connector port="8080" protocol="HTTP/1.1" />
-
-        <Engine name="Catalina" defaultHost="localhost">
-
-            <Host name="localhost" appBase="webapps"
-                  unpackWARs="true" autoDeploy="true">
-
-                <!-- 여기에 컨텍스트 추가 -->
-                <Context path="/myapp"
-                         docBase="D:/projects/myWebApp"
-                         reloadable="true" />
-
-                <Context path="/shop"
-                         docBase="D:/workspace/webShop"
-                         reloadable="true" />
-
-            </Host>
-        </Engine>
-    </Service>
-</Server>
-```
-
----
-
-## 컨텍스트(Context)
-
-### 컨텍스트란?
-
-**컨텍스트(Context)**는 톰캣이 인식하는 **하나의 웹 애플리케이션 단위**이다.
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                      톰캣 컨테이너                                │
-│                                                                   │
-│  ┌─────────────────────────────────────────────────────────────┐ │
-│  │  컨텍스트 /shop      컨텍스트 /board     컨텍스트 /admin     │ │
-│  │      │                   │                   │               │ │
-│  │      ▼                   ▼                   ▼               │ │
-│  │  webShop 앱          boardApp 앱        adminApp 앱         │ │
-│  └─────────────────────────────────────────────────────────────┘ │
-│                                                                   │
-│  각 컨텍스트는 독립적으로 동작하며 서로 격리됨                    │
-└──────────────────────────────────────────────────────────────────┘
-```
-
-### 컨텍스트의 주요 특징
-
-| 특징 | 설명 |
-|------|------|
-| **1:1 매핑** | 웹 애플리케이션당 하나의 컨텍스트 |
-| **이름 유연성** | 웹 애플리케이션 폴더명과 다를 수 있음 |
-| **고유성** | 컨텍스트 이름은 중복 불가 |
-| **대소문자 구분** | `/MyApp`과 `/myapp`은 다름 |
-| **등록 위치** | server.xml에 등록 |
-
-### Context 태그 속성
-
-```xml
-<Context path="/myapp"
-         docBase="D:/projects/myWebApp"
-         reloadable="true"
-         crossContext="false"
-         privileged="false" />
-```
-
-| 속성 | 설명 | 예시 |
-|------|------|------|
-| `path` | URL에서 사용할 컨텍스트 경로 | `/myapp` |
-| `docBase` | 실제 웹 애플리케이션 위치 (WEB-INF 상위 폴더) | `D:/projects/myWebApp` |
-| `reloadable` | 소스 변경 시 자동 재로드 | `true` (개발), `false` (운영) |
-| `crossContext` | 다른 컨텍스트 접근 허용 | 기본값: `false` |
-| `privileged` | 톰캣 내부 서블릿 접근 허용 | 기본값: `false` |
-
-### 컨텍스트 등록 예제
-
-**프로젝트 구조**:
-```
-D:/workspace/
-├── webShop/
-│   ├── index.jsp
-│   └── WEB-INF/
-│       ├── web.xml
-│       ├── classes/
-│       └── lib/
-│
-└── boardApp/
-    ├── main.jsp
-    └── WEB-INF/
-        └── ...
-```
-
-**server.xml 설정**:
-```xml
-<Host name="localhost" appBase="webapps">
-
-    <!-- 쇼핑몰 애플리케이션 -->
-    <Context path="/shop"
-             docBase="D:/workspace/webShop"
-             reloadable="true">
-        <!-- 추가 설정 가능 -->
-        <Resource name="jdbc/mydb"
-                  auth="Container"
-                  type="javax.sql.DataSource"
-                  driverClassName="com.mysql.cj.jdbc.Driver"
-                  url="jdbc:mysql://localhost:3306/shopdb"
-                  username="root"
-                  password="1234" />
-    </Context>
-
-    <!-- 게시판 애플리케이션 -->
-    <Context path="/board"
-             docBase="D:/workspace/boardApp"
-             reloadable="true" />
-
-</Host>
-```
-
----
-
-## 웹 브라우저에서 요청하기
-
-### URL 구조
-
-```
-http://localhost:8080/shop/product/list.jsp?category=electronics&page=1
-└─┬─┘ └────┬────┘└─┬─┘└─┬─┘└───────┬──────┘└──────────────┬─────────────┘
-프로토콜   호스트   포트 컨텍스트   리소스 경로          쿼리 스트링
-```
-
-| 구성 요소 | 설명 | 예시 |
-|----------|------|------|
-| **프로토콜** | 통신 방식 | `http`, `https` |
-| **호스트** | 서버 주소 | `localhost`, `192.168.0.1`, `www.example.com` |
-| **포트** | 서비스 포트 (기본 80 생략 가능) | `8080`, `80` |
-| **컨텍스트** | 웹 애플리케이션 식별자 | `/shop`, `/board` |
-| **리소스 경로** | 요청 파일/서블릿 경로 | `/product/list.jsp` |
-| **쿼리 스트링** | 요청 파라미터 | `?category=electronics&page=1` |
-
-### 요청 예시
-
-```
-# 기본 페이지 요청
-http://localhost:8080/shop/
-
-# JSP 페이지 요청
-http://localhost:8080/shop/product/list.jsp
-
-# 서블릿 요청
-http://localhost:8080/shop/login
-
-# 정적 리소스 요청
-http://localhost:8080/shop/images/logo.png
-http://localhost:8080/shop/css/style.css
-```
-
----
-
-## 배포(Deploy)
-
-### 배포란?
-
-**배포(Deploy)**란 개발이 완료된 웹 애플리케이션을 **실제 서비스 환경에 설치하고 실행**하는 것이다.
-
-```
-┌─────────────────┐          ┌─────────────────┐          ┌─────────────────┐
-│   개발 환경      │   빌드    │    WAR 파일     │   배포    │   운영 서버     │
-│  (IDE/로컬)     │ ───────▶ │  (myapp.war)   │ ───────▶ │   (Tomcat)     │
-└─────────────────┘          └─────────────────┘          └─────────────────┘
-```
-
-### WAR 파일이란?
-
-**WAR (Web Application Archive)**: 웹 애플리케이션을 **하나의 파일로 압축**한 것
-
-```bash
-# WAR 파일 생성 (Maven)
-mvn clean package
-
-# WAR 파일 생성 (Gradle)
-./gradlew war
-
-# WAR 파일 생성 (수동)
-cd myWebApp
-jar -cvf myWebApp.war *
-```
-
-**WAR 파일 구조**:
-```
-myWebApp.war
-├── index.jsp
-├── META-INF/
-│   └── MANIFEST.MF
 └── WEB-INF/
     ├── web.xml
     ├── classes/
-    └── lib/
+    │   └── com/example/
+    │       └── CartServlet.class
+    ├── lib/
+    │   └── json.jar
+    └── views/
+        └── cart.jsp
 ```
 
-### 배포 방법 비교
+| 자리 | 놓는 것 | 왜 |
+|:----|:----|:---|
+| 루트 | HTML, 스타일시트, 이미지, 바로 부를 JSP | 놓인 경로로 요청할 수 있다 |
+| `WEB-INF/classes` | 컴파일한 클래스와 설정 파일 | 패키지 이름이 디렉터리가 되어, 클래스를 이름으로 찾을 수 있다 |
+| `WEB-INF/lib` | 라이브러리의 JAR 파일 | 넣어 두기만 하면 클래스를 찾는 곳에 더해진다 |
+| `WEB-INF/web.xml` | 배치 정보 | 어떤 주소에 어떤 서블릿을 이을지 같은 것을 적는다 |
+| `WEB-INF` 아래의 다른 이름 | 서버만 읽을 파일 | `views`는 약속된 이름이 아니라 만든 사람이 정한 것이다 |
 
-| 방법 | 장점 | 단점 | 용도 |
-|------|------|------|------|
-| **폴더 복사** | 간단함 | 대용량 시 느림 | 개발/테스트 |
-| **WAR 배포** | 하나의 파일로 관리 | 압축/해제 시간 | 운영 환경 |
-| **server.xml 등록** | 위치 자유로움 | 톰캣 설정 변경 필요 | 개발 환경 |
-| **톰캣 매니저** | 웹 UI로 배포 | 보안 설정 필요 | 원격 배포 |
+첫째 원리다. 설정에 "클래스는 여기, 라이브러리는 저기"라고 적지 않는다. 자리가 곧 뜻이다. 그래서 만든 도구나 사람이 달라도 같은 모양이면 어느 컨테이너에서든 같은 뜻으로 읽힌다.
 
-### 톰캣 매니저를 통한 배포
-
-```xml
-<!-- conf/tomcat-users.xml -->
-<tomcat-users>
-    <role rolename="manager-gui"/>
-    <role rolename="manager-script"/>
-    <user username="admin"
-          password="admin123"
-          roles="manager-gui,manager-script"/>
-</tomcat-users>
-```
-
-```
-http://localhost:8080/manager/html 에서 WAR 파일 업로드 가능
-```
+모두 있어야 하는 것은 아니다. 라이브러리를 쓰지 않으면 `lib`가 없어도 되고, 애노테이션으로 등록하면 `web.xml`이 없어도 된다. HTML 파일만 든 디렉터리도 웹 애플리케이션으로 실행된다. 정해진 것은 "있어야 한다"가 아니라 "있다면 그 자리"다.
 
 ---
 
-## 실습: 간단한 웹 애플리케이션 만들기
+## 2. 부를 수 있는 경로와 없는 경로
 
-### 1. 디렉터리 구조 생성
+둘째 원리다. 공개된 자리에 놓은 파일은 그 경로로 요청할 수 있다. 따로 막거나 다른 서블릿을 이어 두지 않았다면, `css/main.css`는 `/shop/css/main.css`로 부를 수 있다. 애플리케이션의 맨 위에 있는 `/WEB-INF`와 `/META-INF`, 그리고 그 아래의 경로는 예외다. 브라우저가 이 경로를 부르면 컨테이너는 파일이 있어도 없는 것과 같이 답한다.
 
-```bash
-mkdir -p myFirstApp/WEB-INF/classes
-mkdir -p myFirstApp/WEB-INF/lib
-mkdir -p myFirstApp/css
-mkdir -p myFirstApp/js
-```
+| 쓰는 방법 | 공개된 경로 | `/WEB-INF` 아래의 경로 | 왜 |
+|:----|:----|:----|:---|
+| 브라우저가 주소로 부른다 | 된다 | 안 된다 | 컨테이너가 이 경로의 직접 요청을 막는다 |
+| 서블릿이 `forward`나 `include`로 넘긴다 | 된다 | 된다 | 서버 안에서 처리할 대상으로 삼는 것은 막지 않는다 |
+| `ServletContext`의 `getResourceAsStream`으로 읽는다 | 된다 | 된다 | 애플리케이션이 자기 파일을 읽는 것이다 |
 
-### 2. web.xml 작성
+뒤의 둘은 하는 일이 다르다. 같은 JSP라도 `forward`로 넘기면 실행되어 응답을 만들고, `getResourceAsStream`으로 열면 실행하지 않고 파일의 내용 자체를 읽는다.
 
-```xml
-<!-- myFirstApp/WEB-INF/web.xml -->
-<?xml version="1.0" encoding="UTF-8"?>
-<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
-         version="4.0">
-
-    <display-name>My First Web Application</display-name>
-
-    <welcome-file-list>
-        <welcome-file>index.jsp</welcome-file>
-    </welcome-file-list>
-
-</web-app>
-```
-
-### 3. index.jsp 작성
-
-```jsp
-<!-- myFirstApp/index.jsp -->
-<%@ page language="java" contentType="text/html; charset=UTF-8"
-         pageEncoding="UTF-8"%>
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>My First Web App</title>
-    <link rel="stylesheet" href="css/style.css">
-</head>
-<body>
-    <h1>환영합니다!</h1>
-    <p>현재 시간: <%= new java.util.Date() %></p>
-
-    <form action="hello" method="get">
-        <label>이름: <input type="text" name="name"></label>
-        <button type="submit">인사하기</button>
-    </form>
-</body>
-</html>
-```
-
-### 4. 서블릿 작성
+안에 두는 까닭은 둘이다. 클래스와 설정에는 접속 정보처럼 내보이면 안 되는 것이 들어간다. 그리고 서블릿이 값을 마련해야 하는 JSP를 브라우저가 바로 부르면, 필요한 값이 없는 채로 그려지거나 오류가 날 수 있다.
 
 ```java
-// HelloServlet.java
-package com.example;
-
-import java.io.*;
-import javax.servlet.*;
-import javax.servlet.http.*;
-import javax.servlet.annotation.*;
-
-@WebServlet("/hello")
-public class HelloServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest request,
-                        HttpServletResponse response)
-            throws ServletException, IOException {
-
-        request.setCharacterEncoding("UTF-8");
-        response.setContentType("text/html;charset=UTF-8");
-
-        String name = request.getParameter("name");
-        if (name == null || name.isEmpty()) {
-            name = "손님";
-        }
-
-        PrintWriter out = response.getWriter();
-        out.println("<!DOCTYPE html>");
-        out.println("<html><head>");
-        out.println("<meta charset='UTF-8'>");
-        out.println("<title>인사</title>");
-        out.println("</head><body>");
-        out.println("<h1>안녕하세요, " + name + "님!</h1>");
-        out.println("<a href='index.jsp'>돌아가기</a>");
-        out.println("</body></html>");
-    }
+@WebServlet("/cart")
+public class CartServlet
+    extends HttpServlet {
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws ServletException,
+        IOException {
+    request.setAttribute("count", 3);
+    request
+      .getRequestDispatcher(
+        "/WEB-INF/views/cart.jsp")
+      .forward(request, response);
+  }
 }
 ```
 
-### 5. 컴파일 및 배포
-
-```bash
-# 서블릿 컴파일
-javac -cp $CATALINA_HOME/lib/servlet-api.jar \
-      -d myFirstApp/WEB-INF/classes \
-      HelloServlet.java
-
-# 톰캣에 배포 (방법 1: 복사)
-cp -r myFirstApp $CATALINA_HOME/webapps/
-
-# 또는 server.xml에 등록 (방법 2)
-```
-
-### 6. 접속 테스트
-
-```
-http://localhost:8080/myFirstApp/
-http://localhost:8080/myFirstApp/hello?name=홍길동
-```
+{{< callout type="warning" >}}
+**`WEB-INF`는 직접 요청을 막을 뿐, 보는 사람의 자격을 확인하지 않는다.** 로그인한 사람만 보아야 하는 화면을 안에 두어도, 서블릿이 자격을 확인하지 않고 넘기면 로그인하지 않은 사람도 볼 수 있다. 확인하는 일은 서블릿이나 그 앞의 필터처럼 요청을 먼저 받는 쪽의 몫이다.
+{{< /callout >}}
 
 ---
 
-## 정리
+## 3. 클래스를 찾는 곳
 
-### 웹 애플리케이션 핵심 개념
+자바는 클래스 로더에게 이름을 주고 클래스를 받는다. 컨테이너는 애플리케이션마다 클래스 로더를 따로 만든다. 다음은 무엇을 함께 쓰고 무엇을 따로 읽는지를 나타낸 것이다. 찾는 차례는 아니다.
 
-| 개념 | 설명 |
-|------|------|
-| **웹 애플리케이션** | 정적 웹 + 동적 요소 (Servlet, JSP) |
-| **WEB-INF** | 보안 디렉터리 (외부 접근 불가) |
-| **web.xml** | 배치 지시자 (설정 파일) |
-| **컨텍스트** | 톰캣이 인식하는 웹 앱 단위 |
-| **배포** | 웹 앱을 서버에 설치하고 실행 |
-
-### 필수 디렉터리 구조
-
-```
-웹앱이름/
-├── (정적 파일들)
-└── WEB-INF/           ← 필수!
-    ├── web.xml        ← 필수 (Servlet 3.0+ 선택)
-    ├── classes/       ← 필수
-    └── lib/           ← 필수
+```text
+ 자바와 서블릿 API (함께 쓴다)
+   │
+   ├── shop의 classes와 lib
+   │
+   └── blog의 classes와 lib
 ```
 
-### 배포 방법
+| 물음 | 답 | 왜 |
+|:----|:---|:---|
+| `classes`와 `lib`에 같은 이름의 클래스가 있으면 | `classes`의 것을 쓴다 | `classes`를 먼저 찾고 `lib`를 나중에 찾기로 정해져 있다 |
+| 두 애플리케이션이 저마다 다른 버전의 라이브러리를 담으면 | 저마다 자기 것을 쓴다 | 자기 클래스 로더가 자기 `lib`에서 읽는다 |
+| 두 애플리케이션의 클래스 로더가 같은 이름의 클래스를 저마다 정의하면 | `static` 필드도 따로 생긴다 | 이름이 같아도 정의한 클래스 로더가 다르면 자바는 다른 클래스로 본다 |
+| 서블릿 API는 누가 내놓나 | 컨테이너 | 컨테이너와 서블릿이 `Servlet` 같은 타입을 같은 클래스로 알아보아야 한다 |
 
-1. **webapps 폴더에 복사** → 자동 배포
-2. **server.xml에 Context 등록** → 수동 배포
-3. **WAR 파일 배포** → 운영 환경 권장
+마지막 줄이 라이브러리를 둘로 가르는 기준이다. 컨테이너와 애플리케이션이 만나는 데 쓰는 타입은 컨테이너의 것을 함께 쓰고, 애플리케이션 안에서만 쓰는 것은 애플리케이션이 담는다. 서블릿 API가 컴파일할 때는 필요해도 묶음에 담을 필요는 없는 까닭이다. 함께 쓰는 클래스라면 `static` 필드도 함께 쓰게 된다.
 
 ---
 
-## 참고 자료
+## 4. 배치 정보
 
-- [Apache Tomcat Documentation](https://tomcat.apache.org/tomcat-9.0-doc/)
-- [Java Servlet Specification](https://jakarta.ee/specifications/servlet/)
-- 자바 웹을 다루는 기술 (이병승)
+모양만으로 알 수 없는 것이 있다. 어떤 주소가 오면 어떤 서블릿을 부를지는 자리에 드러나지 않는다. 이런 것을 배치 정보라 한다. 클래스에 애노테이션으로 적거나 `web.xml`에 적을 수 있다. 2절의 `CartServlet`에서 등록에 필요한 부분만 남기면 이렇다.
+
+```java
+@WebServlet("/cart")
+public class CartServlet
+    extends HttpServlet { }
+```
+
+```xml
+<web-app
+  xmlns=
+"https://jakarta.ee/xml/ns/jakartaee"
+  version="6.0">
+  <servlet>
+    <servlet-name>cart</servlet-name>
+    <servlet-class>
+      com.example.CartServlet
+    </servlet-class>
+  </servlet>
+  <servlet-mapping>
+    <servlet-name>cart</servlet-name>
+    <url-pattern>/cart</url-pattern>
+  </servlet-mapping>
+</web-app>
+```
+
+앞의 것은 애노테이션이고, 뒤의 것은 `web.xml`이다. `web.xml`을 배치 서술자라 부른다. 서블릿에 이름을 붙이고, 그 이름을 주소에 잇는다.
+
+| 견줄 것 | 애노테이션 | `web.xml` | 왜 |
+|:----|:----|:----|:---|
+| 적는 곳 | 클래스 | 클래스 밖의 파일 | 가까이 두면 함께 읽히고, 떼어 두면 한곳에 모인다 |
+| 바꿀 때 | 클래스를 다시 컴파일한다 | 클래스는 그대로 두고 배치 정보만 바꾼다 | 애노테이션은 클래스의 일부다 |
+| 고칠 수 없는 클래스 | 적을 수 없다 | 등록할 수 있다 | 남이 만든 클래스에는 애노테이션을 붙일 수 없다 |
+| 필터의 차례 | 정할 수 없다 | 같은 방식으로 매핑한 필터는 적은 차례를 따른다 | 애노테이션에는 필터의 앞뒤를 적는 항목이 없고, 배치 서술자에서는 매핑을 적은 차례가 뜻을 갖는다 |
+
+함께 쓸 수도 있다. 이때 둘이 같은 서블릿을 말하는지는 클래스가 아니라 이름으로 가린다. 이름이 같고 `web.xml`에 그 서블릿의 주소를 적었으면, 그 주소가 애노테이션의 주소를 대신한다. 주소를 적지 않았으면 애노테이션의 주소가 남는다. 클래스에 적은 것은 기본값이고, 배치하는 쪽이 그것을 바꿀 수 있어야 하기 때문이다. 이름이 다르면 서로 다른 서블릿 둘이 된다. 애노테이션에 이름을 적지 않으면 패키지를 포함한 클래스 이름이 이름이 되므로, 위의 두 예를 한 애플리케이션에 그대로 함께 두면 이름이 다른 두 서블릿이 `/cart`를 두고 부딪혀 시작에 실패한다.
+
+라이브러리도 자기 배치 정보를 가져올 수 있다. `lib`에 넣은 JAR 안에 `META-INF/web-fragment.xml`이 있으면 컨테이너가 그것까지 합친다. JAR을 넣기만 했는데 서블릿이나 필터가 등록되는 까닭이다. `web-app`에 `metadata-complete="true"`를 적으면 `@WebServlet` 같은 배치 애노테이션과 라이브러리의 배치 정보를 합치지 않는다.
+
+`web.xml`은 서블릿 말고도 애플리케이션 전체에 걸리는 것을 적는 자리다. 디렉터리를 불렀을 때 대신 보여 줄 파일, 오류가 났을 때 보여 줄 화면, 요청이 없는 세션을 얼마나 두었다가 버릴지가 그렇다. 한 클래스의 일이 아니어서 붙일 클래스가 없는 것들이다.
+
+---
+
+## 5. 컨텍스트
+
+셋째 원리다. 컨테이너에 올린 애플리케이션 하나를 컨텍스트라 하고, 같은 호스트 안에서 컨텍스트를 가리키는 주소의 앞부분을 컨텍스트 경로라 한다.
+
+```text
+ /shop/cart/items?page=2
+
+ /shop    컨텍스트 경로
+ /cart    서블릿 경로
+ /items   나머지 경로
+ page=2   쿼리 문자열
+```
+
+컨테이너는 앞에서부터 차례로 정한다. 먼저 컨텍스트 경로로 애플리케이션을 고르고, 그 안에서 남은 경로로 서블릿이나 파일을 고른다. 위의 예와 다음 표는 서블릿을 `/cart/*`처럼 경로의 앞부분에 이었을 때의 모양이다.
+
+| 부분 | 읽는 메서드 | 정하는 쪽 | 왜 |
+|:----|:----|:----|:---|
+| 컨텍스트 경로 | `getContextPath()` | 배치하는 쪽 | 같은 묶음을 다른 경로에 올릴 수 있다 |
+| 서블릿 경로 | `getServletPath()` | 애플리케이션 | 매핑에 적은 앞부분이다 |
+| 나머지 경로 | `getPathInfo()` | 부르는 쪽 | 매핑의 앞부분 뒤에 더 붙은 것이다. 없으면 `null`이다 |
+| 쿼리 문자열 | `getQueryString()` | 부르는 쪽 | 컨텍스트와 서블릿을 고르는 데는 쓰이지 않는다. 뜻은 애플리케이션이 정한다 |
+
+컨텍스트 경로는 빈 문자열일 수도 있다. 그러면 위의 주소는 `/shop`이 빠진 `/cart/items?page=2`가 된다. `/shop`과 `/shop/admin`처럼 겹치는 경로에 따로 올리면, 더 길게 맞는 쪽이 요청을 받는다. 글자가 아니라 `/`로 나뉜 단위로 견주므로, `/shop`은 `/shopping`에 맞지 않는다.
+
+경로만 나뉘는 것이 아니다. 컨텍스트마다 따로 갖는 것이 있다.
+
+| 따로 갖는 것 | 나뉘지 않았다면 | 왜 |
+|:----|:----|:---|
+| 애플리케이션이 담은 클래스 | 한쪽의 라이브러리가 다른 쪽을 깨뜨린다 | 클래스 로더가 따로다 |
+| `ServletContext` | 이름이 같은 속성을 서로 덮어쓴다 | 애플리케이션 전체가 함께 쓰는 보관소다 |
+| 세션 | 한쪽에 담은 로그인 정보를 다른 쪽이 읽는다 | 세션은 컨텍스트에 속한다 |
+| 시작과 종료 | 하나를 바꾸려면 모두 멈춰야 한다 | 하나씩 올리고 내릴 수 있다 |
+
+나뉘는 데에도 한계가 있다. 한 컨테이너에 올린 애플리케이션이 같은 자바 프로세스에서 돌면 힙 메모리를 함께 쓴다. 하나가 메모리를 많이 쓰면 다른 쪽도 영향을 받을 수 있고, 프로세스가 끝나면 함께 멈춘다. 컨텍스트를 나누는 것만으로 메모리와 실행 환경까지 나뉘지는 않는다.
+
+---
+
+## 6. 주소에 컨텍스트 경로를 적는 자리
+
+경로를 배치하는 쪽이 정한다는 것은, 애플리케이션이 자기 앞에 무엇이 붙을지 모른다는 뜻이다. 그래서 `/`로 시작하는 경로를 적을 때, 그것이 애플리케이션 안에서 쓰일지 브라우저의 다음 요청에 쓰일지에 따라 기준이 달라진다.
+
+| 적는 자리 | 쓰이는 곳 | `/page`가 가리키는 것 | 왜 |
+|:----|:----|:----|:---|
+| `getRequestDispatcher("/page")` | 애플리케이션 안 | 이 애플리케이션의 `/page` | 이미 고른 컨텍스트 안에서 찾는다 |
+| `@WebServlet("/page")` | 애플리케이션 안 | 이 애플리케이션의 `/page` | 컨텍스트를 고른 뒤에 견준다 |
+| `<a href="/page">` | 브라우저의 다음 요청 | 서버의 맨 위에서 시작하는 `/page` | 브라우저는 컨텍스트를 모른다 |
+| `sendRedirect("/page")` | 브라우저의 다음 요청 | 서버의 맨 위에서 시작하는 `/page` | 응답에 실어 보내면 브라우저가 그 주소로 다시 요청한다 |
+
+브라우저가 요청할 주소를 이 애플리케이션 안의 것으로, 서버의 맨 위부터 적을 때는 컨텍스트 경로를 앞에 붙인다.
+
+```java
+@WebServlet("/done")
+public class DoneServlet
+    extends HttpServlet {
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    String base =
+      request.getContextPath();
+    response.sendRedirect(
+      base + "/cart");
+  }
+}
+```
+
+`/shop`이라고 글자로 적으면 돌아가지만, 다른 경로에 올리는 날 모두 어긋난다. 정하는 쪽이 아닌데 정해진 것처럼 적은 셈이다. `getContextPath()`로 물어보면 올린 곳에 맞는 답을 얻는다. 컨텍스트 경로가 비어 있을 때는 `/`가 아니라 빈 문자열을 주므로, 뒤에 `/cart`를 이어도 `/`가 겹치지 않는다.
+
+---
+
+## 7. 배포
+
+만든 애플리케이션을 컨테이너에 올려 요청을 받게 하는 일이 배포다. 옮기기 쉽게, 구조를 그대로 둔 채 파일 하나로 묶은 것이 WAR다. 1절의 예라면 `shop` 안의 `index.html`, `css`, `WEB-INF`가 WAR의 맨 위에 놓인다.
+
+배포의 큰 흐름은 이렇다.
+
+```text
+ 컨테이너가 묶음을 찾는다
+   │
+   ▼
+ 컨텍스트와 클래스 로더를 만든다
+   │
+   ▼
+ 배치 정보를 모은다
+   │
+   ▼
+ 리스너와 필터를 준비한다
+   │
+   ▼
+ 미리 만들 서블릿을 초기화한다
+   │
+   ▼
+ 요청을 받는다
+```
+
+미리 만들도록 적지 않은 서블릿은 처음 쓰일 때 만들 수 있다. 내릴 때는 요청을 그만 받고, 서블릿과 필터를 정리하고, 리스너에게 끝났음을 알린 뒤 클래스 로더를 놓는다.
+
+고친 애플리케이션을 다시 배포하면 `ServletContext`와 클래스 로더가 새로 생긴다. 고친 클래스만 바꿔 끼우는 것이 아니다. 그래서 `ServletContext`에 담아 둔 값과, 이전 클래스 로더가 정의한 클래스의 `static` 필드는 이어지지 않는다. 세션을 이어받을지는 교체하는 방식에 달렸다.
+
+컨텍스트 경로를 정하는 방법은 컨테이너와 올리는 방법에 따라 다르다.
+
+| 올리는 방법 | 컨텍스트 경로를 정하는 것 | 왜 |
+|:----|:----|:---|
+| 컨테이너가 살피는 디렉터리에 묶음을 넣는다 | 묶음의 이름 | 넣기만 하면 되도록 이름을 경로로 삼는다 |
+| 컨테이너에 묶음의 위치를 알려 준다 | 컨테이너의 설정 | 묶음의 이름과 경로를 떼어 놓을 수 있다 |
+| 애플리케이션이 컨테이너를 품고 스스로 띄운다 | 애플리케이션의 설정 | 시작 코드가 컨테이너를 만들고 자기를 등록한다 |
+
+앞의 둘은 컨테이너가 애플리케이션을 받아 실행하는 것이고, 마지막은 애플리케이션이 컨테이너를 라이브러리처럼 쓰는 것이다. 마지막 방법에서는 묶음의 모양이 1절과 다를 수 있다. 그래도 요청이 컨텍스트를 거쳐 서블릿에 닿는 것은 같다.
+
+---
+
+## 8. 주소 하나를 따라가기
+
+2절과 6절의 서블릿을 애노테이션으로 등록한 `shop`을 `/shop`에 올렸다고 하자. 브라우저가 `/shop/done`을 부른다.
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 컨텍스트 고르기 | `/shop`에 맞는 애플리케이션을 찾는다 | 주소의 앞부분이 애플리케이션을 가른다 |
+| 서블릿 고르기 | 남은 `/done`에 맞는 `DoneServlet`을 부른다 | 매핑에는 컨텍스트 경로가 들어가지 않는다 |
+| 주소 만들기 | `/shop`에 `/cart`를 이어 응답에 싣는다 | 브라우저의 다음 요청에 쓰일 주소다 |
+| 다시 요청 | 브라우저가 `/shop/cart`를 부른다 | 새 요청이라 컨텍스트부터 다시 고른다 |
+| 넘기기 | `CartServlet`이 `/WEB-INF/views/cart.jsp`로 넘긴다 | 애플리케이션 안에서 찾으므로 컨텍스트 경로를 붙이지 않는다 |
+| 응답 | JSP가 그린 HTML이 나간다 | 브라우저의 주소는 `/shop/cart` 그대로다 |
+
+JSP와 클래스는 정해진 자리에 있어서 찾을 수 있었고(첫째 원리), JSP는 넘겨받은 요청으로만 불렸으며(둘째 원리), 주소의 앞부분이 애플리케이션을 골랐다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 웹 애플리케이션 | 자원과 코드를 정해진 구조로 묶어 컨테이너가 하나로 실행하는 단위 | 컨테이너가 자리를 보고 쓰임을 안다 |
+| `/WEB-INF` | 브라우저가 직접 부를 수 없는 경로 | 서버만 쓸 것과 내보일 것을 가른다. 자격을 확인하지는 않는다 |
+| `classes`와 `lib` | 직접 만든 클래스와 라이브러리. `classes`를 먼저 찾는다 | 찾는 차례가 정해져 있다 |
+| 클래스 로더 | 애플리케이션마다 따로 있다 | 저마다 정의한 클래스와 그 `static` 필드가 섞이지 않는다 |
+| 배치 정보 | 애노테이션은 클래스에, `web.xml`은 밖에 적는다 | 배치하는 쪽이 기본값을 바꿀 수 있다 |
+| 컨텍스트 경로 | 애플리케이션을 고르는 주소의 앞부분 | 배치하는 쪽이 정하므로 코드에서는 물어서 쓴다 |
+| `/`로 시작하는 경로 | 매핑과 `forward`는 애플리케이션의 맨 위, 링크와 `sendRedirect`는 서버의 맨 위 | 브라우저는 컨텍스트를 모른다 |
+| 다시 배포 | `ServletContext`와 클래스 로더가 새로 생긴다 | 거기에 매여 있던 상태는 이어지지 않는다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **웹 애플리케이션**: 서블릿, JSP, 정적 파일, 클래스와 라이브러리를 정해진 구조로 묶어 컨테이너가 하나로 실행하는 것
+- **배치 서술자**: `WEB-INF/web.xml`. 서블릿의 등록과 애플리케이션 전체의 설정을 적는 파일
+- **컨텍스트 / 컨텍스트 경로**: 컨테이너에 올린 애플리케이션 하나 / 그것을 가리키는 주소의 앞부분
+- **`ServletContext`**: 애플리케이션이 컨테이너와 정보를 주고받고, 자기 파일을 찾고, 속성을 함께 쓰는 데 이용하는 객체
+- **WAR**: 웹 애플리케이션의 디렉터리 구조를 그대로 담은 파일
+- **배포**: 애플리케이션을 컨테이너에 올려 요청을 받게 하는 일
+- **클래스 로더**: 이름으로 클래스를 찾아 읽어 들이는 자바의 구성 요소
+{{< /callout >}}
