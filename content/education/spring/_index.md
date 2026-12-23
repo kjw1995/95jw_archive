@@ -21,7 +21,7 @@ sidebar:
 | [의존관계 주입](05-spring-dependency-injection) | 받는 자리, 하나로 좁히기, 순환 의존 |
 | [빈 생명주기](06-spring-bean-lifecycle) | 준비와 정리의 때, 콜백을 적는 세 방법과 차례 |
 | [빈 스코프](07-spring-bean-scope) | 같은 객체를 돌려주는 범위, 쓸 때 찾기, 스코프 프록시 |
-| [SpEL](08-spring-spel) | 표현식 언어 |
+| [SpEL](08-spring-spel) | 문자열로 적은 식, 문맥, 치환과 표현식 |
 
 ---
 

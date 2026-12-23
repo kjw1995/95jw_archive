@@ -1,7 +1,7 @@
 ---
-title: "08. Spring Expression Language (SpEL)"
-description: "런타임에 객체 그래프를 조회하고 조작하는 Spring 표현 언어의 구조와 사용법을 정리한다"
-summary: "#{}와 ${}의 차이, 리터럴과 연산자, EvaluationContext, @Value, Spring Security 연동, 보안 고려사항"
+title: "08. 스프링 표현 언어 (SpEL)"
+description: "문자열로 적어 실행 중에 푸는 식. 해석과 평가, 문맥, ${}와 #{}의 차이, 누가 쓴 문자열인지"
+summary: "SpEL의 해석과 평가, 문맥, @Value와 표현식, 프로퍼티 치환, 평가 문맥과 안전"
 date: 2025-01-20
 weight: 8
 aliases:
@@ -10,651 +10,291 @@ draft: false
 toc: true
 ---
 
-## 1. SpEL 개요
+자바 애노테이션의 문자열 자리에는 컴파일할 때 정해지는 상수만 적을 수 있다. 실행 중에 정해지는 값이나 다른 빈에서 꺼낸 값을 거기에 쓰려면, 식을 문자열로 적어 두고 실행 중에 풀 수 있어야 한다. 스프링 표현 언어(SpEL)가 그 식의 문법이고, 그것을 푸는 도구다. 이 장은 문자열이 값이 되기까지의 과정과, 같은 식이 자리마다 다른 뜻을 갖는 까닭, 그리고 아무 문자열이나 풀면 안 되는 까닭을 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### SpEL이란?
+첫째, **표현식은 실행 중에 풀리는 문자열이다.** 자바 컴파일러는 그 안을 검사하지 않는다. 틀린 것은 해석하거나 평가할 때 드러나고, 드러나지 않은 채 다른 값이 되기도 한다.
 
-SpEL(Spring Expression Language)은 런타임에 객체 그래프를 조회하고 조작할 수 있는 표현 언어이다. Jakarta Expression Language(EL)와 유사하지만 메서드 호출, 문자열 템플릿, 컬렉션 선택/투영 같은 기능을 추가로 제공한다.
+둘째, **이름의 뜻은 문맥이 정한다.** 식에 적은 이름이 무엇을 가리키는지, 무엇까지 할 수 있는지는 식이 아니라 푸는 쪽이 정한다.
 
-{{< callout type="info" >}}
-SpEL은 Spring Framework에 포함되어 있지만 Spring 컨테이너 없이도 독립적으로 사용할 수 있다. `spring-expression` 모듈만 있으면 된다.
-{{< /callout >}}
-
-### SpEL이 쓰이는 자리
-
-```
-   @Value    @PreAuthorize    XML/Java 설정
-     │            │                │
-     └────────────┼────────────────┘
-                  ▼
-          ┌──────────────┐
-          │  SpEL Engine │
-          │  Parser +    │
-          │  Context     │
-          └──────────────┘
-```
-
-| 활용 영역 | 예시 |
-|:---|:---|
-| `@Value` | 프로퍼티 주입, 동적 값 계산 |
-| Spring Security | `@PreAuthorize`, `@PostFilter` |
-| Bean 정의 | XML/Java 설정의 조건부 빈 |
-| Spring Integration | 메시지 라우팅 규칙 |
-| Spring Data | `@Query` 파라미터 바인딩 |
+셋째, **표현식을 쓰는 것은 코드를 쓰는 것이다.** 문자열을 쓴 사람이 누구인지가 안전을 가른다.
 
 ---
 
-## 2. `#{}`와 `${}`의 차이
-
-두 구문은 비슷해 보이지만 처리 주체와 시점이 완전히 다르다.
-
-```
-${...}   PropertySourcesPlaceholderConfigurer
-          → application.properties,
-            환경 변수, 시스템 프로퍼티
-          → 빈 정의 시점에 문자열 치환
-
-#{...}   SpEL 엔진
-          → 런타임 표현식 평가
-          → 메서드 호출, 연산, 빈 참조
-```
+## 1. 문자열이 값이 되기까지
 
 ```java
-// ${...} : 프로퍼티 플레이스홀더
-@Value("${app.name}")
-private String appName;
+record Address(String city) { }
 
-// #{...} : SpEL 표현식
-@Value("#{systemProperties['os.name']}")
-private String osName;
+record Member(String name, int age,
+    Address address) { }
 
-// 혼합 : SpEL 내부에서 프로퍼티 참조
-@Value("#{'${app.name}'.toUpperCase()}")
-private String upperAppName;
+class Greeter {
+  final ExpressionParser parser =
+    new SpelExpressionParser();
+
+  String greet(Member member) {
+    Expression exp =
+      parser.parseExpression(
+        "'Hi ' + name");
+    return exp.getValue(
+      member, String.class);
+  }
+}
 ```
+
+식 안의 `name`은 자바의 변수가 아니다. `getValue`에 넘긴 `member`에서 `name`이라는 프로퍼티를 찾는다.
+
+```text
+ "'Hi ' + name"
+   │ 해석한다
+   ▼
+ Expression (식의 구조)
+   │ 대상을 주고 평가한다
+   ▼
+ 값
+   │ 원하는 타입으로 바꾼다
+   ▼
+ String
+```
+
+| 단계 | 여기서 드러나는 잘못 | 왜 |
+|:----|:------|:---|
+| 해석 | 괄호가 맞지 않거나 식이 끝나지 않음 | 문법만 본다. 이름이 있는지는 모른다 |
+| 평가 | 없는 프로퍼티, `null`에서 꺼내기 | 대상이 있어야 이름을 찾을 수 있다 |
+| 변환 | 원하는 타입으로 바꿀 수 없음 | 식의 결과와 받는 타입이 다를 수 있다 |
+
+첫째 원리다. 자바로 적었다면 컴파일러가 잡았을 이름과 타입의 잘못이 여기서는 실행 중에 드러난다. 대신 식을 자료처럼 다룰 수 있다. 해석한 결과는 대상을 바꿔 가며 다시 평가할 수 있고, 식 자체를 코드 밖에 둘 수도 있다.
+
+---
+
+## 2. `${}`와 `#{}`
+
+`@Value`에 적는 문자열에는 두 가지 표시를 쓸 수 있다. 비슷해 보이지만 하는 일이 다르다.
+
+| 모양 | 하는 일 | 찾는 곳 | 왜 |
+|:----|:----|:----|:---|
+| `${app.name}` | 자리를 값으로 바꾼다 | 설정 파일, 환경 변수 같은 프로퍼티 | 이름에 맞는 문자열을 끼워 넣는 치환이다 |
+| `#{limits.max}` | 식을 풀어 결과를 얻는다 | 빈과 그 프로퍼티 | 계산하고 메서드를 부를 수 있는 표현식이다 |
+
+```java
+@Component
+class Limits {
+  int base = 7;
+
+  public int getMax() {
+    return base * 2;
+  }
+}
+
+@Component
+class Shop {
+  @Value("${app.name}")
+  String name;
+
+  @Value("${app.size:10}")
+  int size;
+
+  @Value("#{limits.max}")
+  int max;
+
+  @Value("#{'${app.name}'.length()}")
+  int nameLength;
+}
+```
+
+`${app.size:10}`의 콜론 뒤는 값이 없을 때 쓸 기본값이다. 마지막 필드는 둘을 함께 쓴다. 이때의 차례가 중요하다.
+
+```text
+ #{'${app.name}'.length()}
+   │ 먼저 치환한다
+   ▼
+ #{'shop'.length()}
+   │ 그다음 식을 푼다
+   ▼
+ 4
+```
+
+치환은 식을 모르고 글자를 끼워 넣는다. 그래서 이 예에서는 작은따옴표로 감싸야 문자열이 되고, 설정값에 작은따옴표가 들어 있으면 식이 깨지거나 뜻이 달라진다. 끼워 넣은 글자가 식의 일부가 되기 때문이다. 같은 까닭으로 `@Value`에 `${app.name}`만 적었어도, 설정값에 `#{...}`가 들어 있으면 그것이 식으로 풀린다. 치환한 문자열을 다시 식으로 푸는 자리에서는, 설정값을 쓰는 사람도 식을 쓸 수 있다.
+
+`@Value`에서 치환하지 않고 식 안에서 프로퍼티를 읽으려면 `#{environment['app.name']}`처럼 적는다. 이때 값은 글자로 끼워지지 않고 값으로 다뤄진다.
+
+---
+
+## 3. 문맥
+
+둘째 원리다. 식을 평가할 때는 문맥이 함께 필요하다. 문맥은 `EvaluationContext`이고, 식에 나온 이름을 무엇으로 볼지를 정한다. 1절에서는 직접 만들지 않았다. `getValue`에 대상만 주면 기본 문맥을 쓰고, 그 대상을 루트 객체로 삼는다.
+
+| 식에 적는 것 | 가리키는 것 | 왜 |
+|:----|:----|:---|
+| `name` | 평가하는 중인 대상의 프로퍼티 | 앞에 아무것도 없으면 그 대상에서 찾는다. 처음에는 루트 객체가 대상이다 |
+| `#limit` | 문맥에 넣어 둔 변수 | 루트에 없는 값을 따로 건넨다 |
+| `#root` | 루트 객체 | 대상이 바뀐 안쪽 식에서도 처음의 객체를 가리킨다 |
+| `#this` | 평가하는 중인 대상 | 모음의 원소를 하나씩 볼 때는 그 원소다 |
+| `@limits` | 이름이 `limits`인 빈 | 문맥에 넣어 둔, 빈을 찾는 방법에 맡긴다. 그것이 없는 문맥에서는 실패한다 |
+
+```java
+class AgeRule {
+  final Expression exp =
+    new SpelExpressionParser()
+      .parseExpression("age >= #limit");
+
+  boolean pass(Member m, int limit) {
+    var context =
+      new StandardEvaluationContext(m);
+    context.setVariable("limit", limit);
+    return exp.getValue(
+      context, Boolean.class);
+  }
+}
+```
+
+식은 하나인데 `Member`와 `limit`이 달라지면 결과가 달라진다. 식은 규칙을 적고, 문맥이 그 규칙에 들어갈 것을 댄다.
+
+`Member`에 없는 프로퍼티를 읽으면 실패하지만, 문맥에 없는 변수는 `null`로 풀린다. 변수 이름을 잘못 적으면 조용히 `null`이 된다. 크기를 견줄 때 `null`은 무엇보다도 작은 것으로 다뤄지므로, `age >= #limt`처럼 잘못 적은 규칙은 실패하지 않고 누구나 통과시킨다.
+
+---
+
+## 4. 식으로 할 수 있는 것
+
+### 4.1 값을 꺼내고 계산하기
+
+| 하는 일 | 식 | 왜 |
+|:----|:---|:---|
+| 이어서 꺼내기 | `address.city` | 게터, 레코드의 접근자, 공개 필드를 프로퍼티로 읽는다 |
+| 메서드 부르기 | `name.length()` | 공개된 메서드를 부른다 |
+| 비교와 논리 | `age >= 18 and name != 'kim'` | `&&` 대신 `and`, `<` 대신 `lt`를 쓸 수 있다. XML처럼 기호를 그대로 적기 어려운 자리를 위한 것이다 |
+| 고르기 | `age >= 18 ? 'adult' : 'minor'` | 자바의 삼항 연산자와 같다 |
+| 정적 멤버 | `T(Math).max(1, 2)` | `T()`는 클래스를 가리킨다. `java.lang`의 클래스는 패키지를 적지 않아도 된다 |
+| 만들기 | `new java.util.Date()` | 생성자도 부를 수 있다 |
+
+자바와 닮았지만 자바는 아니다. `^`는 거듭제곱이고, 문자열의 `==`는 참조가 아니라 값을 견준다. 정수끼리 나누면 자바처럼 정수가 나온다.
+
+### 4.2 `null`을 건너뛰기
+
+| 식 | `address`가 `null`이면 | 왜 |
+|:---|:----|:---|
+| `address.city` | 실패한다 | 없는 것에서 꺼낼 수 없다 |
+| `address?.city` | `null` | `?.`는 앞이 `null`이면 꺼내지 않고 `null`을 돌려준다 |
+| `address?.city.length()` | 실패한다 | `?.`는 붙인 자리에만 걸린다. 뒤의 접근까지 건너뛰지 않는다 |
+| `address?.city ?: 'none'` | `none` | `?:`는 앞이 `null`이거나 빈 문자열이면 뒤의 것을 쓴다 |
+
+### 4.3 모음에서 고르고 뽑기
+
+`members`는 `Member`를 담은 리스트다.
+
+| 식 | 결과 | 왜 |
+|:---|:----|:---|
+| `members.?[age > 20]` | 조건에 맞는 것 모두 | 대괄호 안의 식을 원소마다 평가한다 |
+| `members.^[age > 20]` | 맞는 것 가운데 첫째 | 하나만 필요하다. 맞는 것이 없으면 `null`이다 |
+| `members.$[age > 20]` | 맞는 것 가운데 마지막 | 하나만 필요하다. 맞는 것이 없으면 `null`이다 |
+| `members.![name]` | 원소마다 꺼낸 값의 모음 | 고르는 것이 아니라 바꾸는 것이다 |
+
+대괄호 안에서는 평가하는 중인 대상이 원소로 바뀐다. 그래서 `age`는 루트 객체가 아니라 원소의 나이다. 원소 자체를 견주려면 `scores.?[#this > 80]`처럼 `#this`를 쓰고, 처음의 루트 객체가 필요하면 `#root`로 가리킨다. 같은 이름의 뜻이 대상에 따라 달라지는 둘째 원리가 식 안에서도 일어난다.
+
+---
+
+## 5. 자리마다 다른 문맥
+
+스프링은 여러 애노테이션에서 표현식을 받는다. 문법은 같고 문맥이 다르다.
+
+| 자리 | 식이 볼 수 있는 것 | 왜 |
+|:----|:----|:---|
+| `@Value` | 빈과 환경 | 빈을 만들 때 넣을 값을 정한다 |
+| `@Cacheable`의 `key`, `condition` | 메서드의 인자와 대상 | 어떤 키로 찾고 담을지, 캐시를 쓸지를 정한다 |
+| `@EventListener`의 `condition` | 일어난 이벤트 | 받을 이벤트인지 정한다 |
+| `@PreAuthorize` | 사용자와 메서드의 인자 | 불러도 되는지 정한다 |
+
+그래서 한 자리에서 되던 식을 다른 자리로 옮기면 안 될 수 있다. 2절에서 `limits.max`라고만 적어도 됐던 것은, `@Value`의 문맥이 빈의 이름을 루트의 프로퍼티처럼 읽게 해 주기 때문이다. 루트가 다른 자리에서는 `@limits.max`처럼 빈이라고 밝혀야 한다.
+
+표시도 다르다. `@Value`의 `#{...}`는 "여기부터 여기까지가 식"이라는 표시다. 나머지 자리는 문자열 전체를 식으로 보므로 이 표시를 적지 않는다. 적으면 해석에 실패한다.
+
+푸는 때도 다르다. `@Value`의 식은 빈을 만들 때 풀려 필드에 들어간다. 나중에 원래의 값이 바뀌어도 필드는 그대로다. 나머지는 메서드 호출이나 이벤트를 처리하면서 필요할 때 풀린다.
+
+메서드의 인자를 `#id`처럼 매개변수의 이름으로 가리키려면 스프링이 그 이름을 알아낼 수 있어야 한다. 컴파일할 때 이름을 클래스에 남겨 두는 것이 그 방법이다. 자바에서는 매개변수의 이름을 바꿔도 부르는 쪽이 그대로지만, 그 이름을 적어 둔 식은 함께 고쳐야 한다.
+
+---
+
+## 6. 누가 쓴 문자열인가
+
+셋째 원리다. `T()`로 클래스를 가리키고 생성자와 메서드를 부를 수 있다면, 식은 프로그램이 할 수 있는 일을 할 수 있다. 개발자가 애노테이션에 적은 식이라면 자바 코드와 같은 신뢰를 받는다. 바깥에서 들어온 문자열을 식으로 풀면, 보낸 사람은 그 문맥이 허락한 것을 모두 할 수 있다. 클래스와 생성자와 메서드까지 열린 문맥이라면 코드를 실행할 권한을 준 것과 같다.
+
+| 문맥 | 할 수 있는 것 | 왜 |
+|:----|:----|:---|
+| `StandardEvaluationContext` | 프로퍼티, 메서드, 생성자, `T()`까지 | 개발자가 쓴 식을 위한 것이다 |
+| `SimpleEvaluationContext` | 만들 때 프로퍼티 접근의 범위와 메서드 호출을 허락할지를 고른다. 클래스를 이름으로 찾거나, 생성자를 부르거나, 빈을 가리킬 수는 없다 | 자료를 꺼내는 데 필요한 것만 연다 |
+
+```java
+class ColumnReader {
+  final ExpressionParser parser =
+    new SpelExpressionParser();
+
+  Object read(Member m, String path) {
+    var context =
+      SimpleEvaluationContext
+        .forReadOnlyDataBinding()
+        .build();
+    return parser.parseExpression(path)
+      .getValue(context, m);
+  }
+}
+```
+
+`read(m, "address.city")`는 값을 돌려주고, `read(m, "T(Math).PI")`는 실패한다. 문법은 같지만 문맥이 그 이름을 허락하지 않는다. 식은 쓸 수 있는 프로퍼티에 `name = 'kim'`처럼 값을 넣을 수도 있다. 레코드인 `Member`에는 어차피 쓸 수 없지만, 읽기 전용으로 만든 이 문맥에서는 쓸 수 있는 객체라도 값을 넣지 못한다. 둘째 원리가 안전의 수단이 되는 자리다.
 
 {{< callout type="warning" >}}
-`${}`는 PropertySources에서 값을 찾지 못하면 기본값이 없을 때 예외가 발생한다. `${app.name:default}` 형태로 기본값을 지정할 수 있다. `#{}`는 표현식 자체가 잘못되면 `SpelParseException`, 평가 시점에 문제가 있으면 `SpelEvaluationException`이 발생한다.
+**좁은 문맥은 위험을 줄일 뿐, 바깥의 문자열을 믿을 만하게 만들지는 않는다.** 허락한 프로퍼티는 모두 읽을 수 있고, 무거운 식으로 자원을 쓰게 할 수도 있다. 바깥에서 받을 것이 정해진 이름 가운데 하나라면, 식으로 풀지 않고 그 이름들과 견주는 것으로 충분하다.
 {{< /callout >}}
 
-### 동작 순서
-
-```
-1. ${...} 치환    application.properties 읽음
-                       │
-                       ▼
-2. #{...} 평가    SpEL 엔진이 결과를 계산
-                       │
-                       ▼
-3. 최종 값 주입    필드/파라미터에 대입
-```
+위험은 식을 통째로 받을 때만 생기지 않는다. 바깥의 값을 식의 문자열에 이어 붙여도 같다. 값은 변수로 건넨다. `"name == '" + input + "'"` 대신 `"name == #input"`으로 적고 `input`을 문맥에 넣으면, 받은 글자는 식이 되지 않고 값으로 남는다.
 
 ---
 
-## 3. SpEL 핵심 아키텍처
+## 7. 식으로 적을 것과 자바로 적을 것
 
-### 구성 요소
+| 견줄 것 | 표현식 | 자바 코드 | 왜 |
+|:----|:----|:----|:---|
+| 이름과 타입의 잘못 | 평가할 때 드러나거나, 드러나지 않는다 | 컴파일할 때 드러난다 | 문자열 안은 컴파일러가 보지 않는다 |
+| 이름을 바꿀 때 | 식에 적은 이름도 따로 확인해야 한다 | 빠뜨린 곳을 컴파일러가 알려 준다 | 식의 이름과 코드의 선언을 이어 주는 검사가 없다 |
+| 시험 | 쓰일 자리와 같은 문맥을 마련해 식을 푼다 | 인자를 주어 메서드를 부른다 | 식은 문맥이 있어야 뜻을 갖는다 |
+| 애노테이션의 문자열 자리 | 실행 중의 계산을 적을 수 있다 | 적을 수 없다 | 그 자리는 상수만 받는다 |
 
-```
- Expression String
-        │
-        ▼
-┌──────────────────┐
-│ ExpressionParser │  문자열 파싱
-└────────┬─────────┘
-         │
-         ▼
-┌──────────────────┐
-│    Expression    │  파싱 결과
-└────────┬─────────┘
-         │
-         ▼
-┌──────────────────┐
-│EvaluationContext │  변수, 빈, 루트
-└────────┬─────────┘
-         │
-         ▼
-     Result
-```
-
-| 구성 요소 | 역할 |
-|:---|:---|
-| `ExpressionParser` | 표현식 문자열을 `Expression`으로 변환 |
-| `Expression` | 파싱된 표현식, `getValue()`로 평가 |
-| `EvaluationContext` | 변수, 함수, 루트 객체, 빈 리졸버 보관 |
-
-### 기본 사용법
-
-```java
-ExpressionParser parser = new SpelExpressionParser();
-
-// 리터럴
-Expression exp = parser.parseExpression("'Hello World'");
-String msg = exp.getValue(String.class);
-
-// 메서드 호출
-exp = parser.parseExpression("'Hello'.concat(' World')");
-msg = exp.getValue(String.class);
-
-// 프로퍼티 접근
-exp = parser.parseExpression("'Hello'.bytes.length");
-int length = exp.getValue(Integer.class);
-```
-
-### EvaluationContext 활용
-
-```java
-Person person = new Person("John", 30);
-
-ExpressionParser parser = new SpelExpressionParser();
-StandardEvaluationContext context =
-    new StandardEvaluationContext(person);
-
-// 루트 객체 프로퍼티 접근
-String name = parser.parseExpression("name")
-    .getValue(context, String.class); // "John"
-
-// 메서드 호출 체이닝
-String upper = parser
-    .parseExpression("getName().toUpperCase()")
-    .getValue(context, String.class); // "JOHN"
-
-// 값 설정
-parser.parseExpression("name")
-    .setValue(context, "Jane");
-```
+식의 값어치는 자바를 적을 수 없는 자리에 짧은 규칙을 적게 해 주는 데 있다. 조건과 계산이 늘수록 문자열 안에서 이름과 타입의 잘못을 찾기 어려워진다. 규칙을 빈의 메서드로 옮기고 식에는 `@rules.canRead(#id)`처럼 부르는 것만 남기면, 판단하는 부분은 컴파일러의 검사를 받는다.
 
 ---
 
-## 4. 리터럴과 연산자
-
-### 지원 리터럴
-
-```java
-parser.parseExpression("'Hello'").getValue();       // 문자열
-parser.parseExpression("42").getValue();            // 정수
-parser.parseExpression("3.14").getValue();          // 실수
-parser.parseExpression("1e4").getValue();           // 지수
-parser.parseExpression("0xFFFF").getValue();        // 16진수
-parser.parseExpression("true").getValue();          // 불리언
-parser.parseExpression("null").getValue();          // null
-```
-
-### 산술 연산
-
-```java
-parser.parseExpression("2 + 3").getValue();     // 5
-parser.parseExpression("10 / 3").getValue();    // 3
-parser.parseExpression("10 % 3").getValue();    // 1
-parser.parseExpression("2 ^ 10").getValue();    // 1024
-parser.parseExpression("'Hi' + ' ' + 'You'")
-      .getValue();                              // "Hi You"
-```
-
-### 비교 · 논리 연산자
-
-| 연산 | 기호 | 텍스트 |
-|:---|:---|:---|
-| 같음 | `==` | `eq` |
-| 다름 | `!=` | `ne` |
-| 작음 | `<` | `lt` |
-| 작거나 같음 | `<=` | `le` |
-| 큼 | `>` | `gt` |
-| 크거나 같음 | `>=` | `ge` |
-| AND | `&&` | `and` |
-| OR | `||` | `or` |
-| NOT | `!` | `not` |
-
-```java
-parser.parseExpression("5 gt 3").getValue(Boolean.class);
-parser.parseExpression("(2 > 1) and (3 < 5)")
-      .getValue(Boolean.class);
-
-// 정규식 매칭
-parser.parseExpression("'5.00' matches '^\\d+\\.\\d{2}$'")
-      .getValue(Boolean.class);
-```
-
----
-
-## 5. 프로퍼티와 메서드 접근
-
-### 프로퍼티 체이닝
-
-```java
-Person person = new Person("John", 30);
-person.setAddress(new Address("Seoul", "Gangnam"));
-
-StandardEvaluationContext ctx =
-    new StandardEvaluationContext(person);
-
-// 단순 프로퍼티
-parser.parseExpression("name")
-      .getValue(ctx, String.class);     // "John"
-
-// 중첩 프로퍼티
-parser.parseExpression("address.city")
-      .getValue(ctx, String.class);     // "Seoul"
-
-// 값 변경
-parser.parseExpression("age").setValue(ctx, 35);
-```
-
-### 메서드 호출
-
-```java
-parser.parseExpression("'hello'.toUpperCase()")
-      .getValue(String.class);                    // "HELLO"
-
-parser.parseExpression("'hello'.substring(0, 3)")
-      .getValue(String.class);                    // "hel"
-
-// 체이닝
-parser.parseExpression("getName().toLowerCase()")
-      .getValue(ctx, String.class);
-```
-
-### T() 연산자로 타입 접근
-
-```java
-// 정적 필드
-Double pi = parser.parseExpression("T(Math).PI")
-    .getValue(Double.class);
-
-// 정적 메서드
-Integer max = parser.parseExpression("T(Math).max(10, 20)")
-    .getValue(Integer.class);
-
-// 시스템 프로퍼티
-String os = parser
-    .parseExpression("T(System).getProperty('os.name')")
-    .getValue(String.class);
-```
-
-### 생성자 호출
-
-```java
-parser.parseExpression("new java.util.ArrayList()")
-      .getValue(List.class);
-
-parser.parseExpression("new String('Hello')")
-      .getValue(String.class);
-```
-
----
-
-## 6. 변수와 사용자 정의 함수
-
-### 변수 정의
-
-```java
-StandardEvaluationContext ctx =
-    new StandardEvaluationContext();
-ctx.setVariable("greeting", "Hello");
-ctx.setVariable("name", "John");
-ctx.setVariable("age", 30);
-
-// #변수명으로 참조
-parser.parseExpression("#greeting + ', ' + #name + '!'")
-      .getValue(ctx, String.class); // "Hello, John!"
-
-parser.parseExpression("#age >= 18")
-      .getValue(ctx, Boolean.class); // true
-
-// #this (현재 평가 중인 객체), #root (루트 객체)
-ctx.setRootObject(Arrays.asList(1, 2, 3, 4, 5));
-parser.parseExpression("#this.?[#this % 2 == 0]")
-      .getValue(ctx, List.class); // [2, 4]
-```
-
-### 커스텀 함수 등록
-
-```java
-public class StringUtils {
-    public static String reverse(String in) {
-        return new StringBuilder(in).reverse().toString();
-    }
-}
-
-ctx.registerFunction("reverse",
-    StringUtils.class.getMethod("reverse", String.class));
-
-parser.parseExpression("#reverse('hello')")
-      .getValue(ctx, String.class); // "olleh"
-```
-
----
-
-## 7. 컬렉션 선택과 투영
-
-SpEL은 컬렉션에 대한 필터링·매핑 연산자를 제공한다.
-
-| 연산자 | 의미 | 예시 |
-|:---|:---|:---|
-| `.?[조건]` | 조건을 만족하는 모든 요소 | `#list.?[price > 100]` |
-| `.^[조건]` | 조건을 만족하는 첫 요소 | `#list.^[active]` |
-| `.$[조건]` | 조건을 만족하는 마지막 요소 | `#list.$[active]` |
-| `.![속성]` | 각 요소의 속성만 추출 | `#list.![name]` |
-
-### 선택(Selection) 예시
-
-```java
-List<Integer> numbers =
-    Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
-ctx.setVariable("nums", numbers);
-
-// 5 초과인 요소
-parser.parseExpression("#nums.?[#this > 5]")
-      .getValue(ctx, List.class); // [6, 7, 8, 9, 10]
-
-// 첫 번째 / 마지막
-parser.parseExpression("#nums.^[#this > 5]")
-      .getValue(ctx, Integer.class); // 6
-parser.parseExpression("#nums.$[#this > 5]")
-      .getValue(ctx, Integer.class); // 10
-```
-
-### 투영(Projection) 예시
-
-```java
-// 속성만 추출
-parser.parseExpression("#products.![name]")
-      .getValue(ctx, List.class);
-
-// 필터 + 투영
-parser.parseExpression("#products.?[price >= 1000].![name]")
-      .getValue(ctx, List.class);
-```
-
-### 인라인 컬렉션
-
-```java
-// 리스트
-parser.parseExpression("{1, 2, 3, 4, 5}")
-      .getValue(List.class);
-
-// 맵
-parser.parseExpression("{name: 'John', age: 30}")
-      .getValue(Map.class);
-
-// 중첩
-parser.parseExpression("{{1, 2}, {3, 4}}")
-      .getValue(List.class);
-```
-
----
-
-## 8. 조건 · 안전 연산자
-
-### 삼항 연산자와 Elvis 연산자
-
-```java
-// 삼항
-parser.parseExpression("#age >= 18 ? 'adult' : 'minor'")
-      .getValue(ctx, String.class);
-
-// Elvis: null이면 기본값
-ctx.setVariable("name", null);
-parser.parseExpression("#name ?: 'Unknown'")
-      .getValue(ctx, String.class); // "Unknown"
-```
-
-### Safe Navigation (`?.`)
-
-```java
-Person person = new Person("John", 30);
-person.setAddress(null);
-StandardEvaluationContext ctx =
-    new StandardEvaluationContext(person);
-
-// address가 null이어도 예외 없이 null 반환
-parser.parseExpression("address?.city")
-      .getValue(ctx, String.class); // null
-
-// Elvis와 조합
-parser.parseExpression("address?.city ?: 'Unknown'")
-      .getValue(ctx, String.class); // "Unknown"
-```
-
----
-
-## 9. EvaluationContext와 보안
-
-`EvaluationContext`는 SpEL 실행 환경을 제공한다. 어떤 구현체를 쓰느냐가 보안에 직결된다.
-
-| 구현체 | 기능 | 보안 |
-|:---|:---|:---|
-| `StandardEvaluationContext` | 리플렉션, 타입 참조, 생성자, 빈 리졸버 모두 허용 | 위험 |
-| `SimpleEvaluationContext` | 프로퍼티 접근, 사용자 정의 함수 일부만 허용 | 안전 |
-
-{{< callout type="warning" >}}
-사용자 입력을 그대로 SpEL 표현식으로 평가하면 원격 코드 실행(RCE)으로 이어질 수 있다. CVE-2022-22963, CVE-2022-22947 등이 대표 사례다. 외부 입력을 평가해야 한다면 반드시 `SimpleEvaluationContext`를 사용하고, `T()`·생성자·빈 참조가 금지되는지 확인한다.
-{{< /callout >}}
-
-```java
-// 신뢰된 내부 표현식
-StandardEvaluationContext trusted =
-    new StandardEvaluationContext();
-
-// 외부 입력을 평가할 때
-SimpleEvaluationContext safe = SimpleEvaluationContext
-    .forReadOnlyDataBinding()
-    .build();
-
-Expression exp = parser.parseExpression(userInput);
-Object result = exp.getValue(safe); // T(), new 불가
-```
-
----
-
-## 10. @Value와 SpEL
-
-### 기본 활용
-
-```java
-@Component
-public class ValueExamples {
-
-    @Value("#{100}")
-    private int defaultValue;
-
-    @Value("#{systemProperties['os.name']}")
-    private String osName;
-
-    @Value("#{T(java.lang.Math).PI}")
-    private double pi;
-
-    @Value("#{T(java.util.UUID).randomUUID().toString()}")
-    private String uuid;
-}
-```
-
-### 프로퍼티와 결합
-
-```java
-@Component
-public class CombinedConfig {
-
-    // ${}로 치환한 결과에 SpEL 적용
-    @Value("#{'${app.name}'.toUpperCase()}")
-    private String upperAppName;
-
-    // 기본값
-    @Value("${app.timeout:30}")
-    private int timeout;
-
-    // 조건부
-    @Value(
-        "#{'${spring.profiles.active}' == 'prod' ? 100 : 10}"
-    )
-    private int poolSize;
-
-    // 콤마 분리 리스트
-    @Value("#{'${app.servers}'.split(',')}")
-    private List<String> servers;
-}
-```
-
-### 빈 참조 (`@빈이름`)
-
-```java
-@Component
-public class BeanRefExamples {
-
-    @Value("#{@configService.timeout}")
-    private int timeout;
-
-    @Value("#{@configService.getServerUrl()}")
-    private String url;
-
-    @Value("#{@userService.users.?[active]}")
-    private List<User> activeUsers;
-}
-```
-
----
-
-## 11. Spring Security와 SpEL
-
-Method Security 애너테이션은 SpEL로 조건을 표현한다.
-
-```java
-@Service
-public class SecuredService {
-
-    @PreAuthorize("hasRole('ADMIN')")
-    public void adminOnly() { }
-
-    @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER')")
-    public void manageResources() { }
-
-    // 메서드 파라미터 바인딩
-    @PreAuthorize(
-        "#username == authentication.principal.username"
-    )
-    public User getUser(String username) { return null; }
-
-    // 반환값 기반
-    @PostAuthorize(
-        "returnObject.owner " +
-        "== authentication.principal.username"
-    )
-    public Document getDocument(Long id) { return null; }
-
-    // 컬렉션 필터링
-    @PostFilter(
-        "filterObject.visible or " +
-        "filterObject.owner == authentication.principal.username"
-    )
-    public List<Document> listAll() { return null; }
-}
-```
-
-### 커스텀 보안 빈 활용
-
-```java
-@Component("securityService")
-public class CustomSecurity {
-    public boolean isOwner(Long id, String username) {
-        return resourceRepo.findById(id)
-            .map(r -> r.getOwner().equals(username))
-            .orElse(false);
-    }
-}
-
-@Service
-public class ResourceService {
-    @PreAuthorize(
-        "@securityService.isOwner(" +
-        "#id, authentication.principal.username)"
-    )
-    public Resource get(Long id) { return null; }
-}
-```
-
----
-
-## 12. 템플릿 표현식
-
-문자열 안의 `#{...}` 구간만 평가하고 싶을 때 `TemplateParserContext`를 사용한다.
-
-```java
-ExpressionParser parser = new SpelExpressionParser();
-ParserContext tpl = new TemplateParserContext();
-
-StandardEvaluationContext ctx =
-    new StandardEvaluationContext();
-ctx.setVariable("user", "John");
-ctx.setVariable("count", 5);
-
-String msg = parser.parseExpression(
-        "Hello #{#user}! #{#count} messages.", tpl)
-    .getValue(ctx, String.class);
-// "Hello John! 5 messages."
-```
-
----
-
-## 13. 성능 고려사항
-
-### 표현식 캐싱
-
-`parseExpression()`은 비싸다. 동일한 표현식을 반복 평가한다면 `Expression` 객체를 캐시한다.
-
-```java
-@Component
-public class CachedEvaluator {
-
-    private final ExpressionParser parser =
-        new SpelExpressionParser();
-    private final Map<String, Expression> cache =
-        new ConcurrentHashMap<>();
-
-    public Object eval(String exp, EvaluationContext ctx) {
-        return cache
-            .computeIfAbsent(exp, parser::parseExpression)
-            .getValue(ctx);
-    }
-}
-```
-
-### 컴파일 모드
-
-```java
-SpelParserConfiguration config = new SpelParserConfiguration(
-    SpelCompilerMode.IMMEDIATE,
-    getClass().getClassLoader()
-);
-ExpressionParser parser = new SpelExpressionParser(config);
-```
-
-| 모드 | 동작 |
-|:---|:---|
-| `OFF` | 기본값, 항상 인터프리터로 실행 |
-| `IMMEDIATE` | 첫 평가 시 바로 컴파일 |
-| `MIXED` | 일정 횟수 인터프리터 실행 후 컴파일 |
+## 8. 식 하나를 따라가기
+
+`Shop`의 `@Value("#{'${app.name}'.length()}")`가 값이 되는 길이다. 프로퍼티 `app.name`은 `shop`이다.
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 컴파일 | 문자열로 남는다 | 컴파일러는 식인 줄 모른다 |
+| `Shop`을 만들 때 | 컨테이너가 `@Value`의 문자열을 읽는다 | 넣을 값을 정해야 한다 |
+| 치환 | `#{'shop'.length()}`가 된다 | `${}`는 글자를 끼워 넣는다 |
+| 해석 | 문자열 `shop`의 메서드를 부르는 구조가 된다 | `#{}` 안이 식이다 |
+| 평가 | 4를 얻는다 | 문맥이 메서드를 부르게 허락한다 |
+| 주입 | `int` 필드에 들어간다 | 받는 타입에 맞춘다 |
+
+식은 실행 중에야 풀렸고(첫째 원리), 할 수 있는 일은 문맥이 정했으며(둘째 원리), 끼워 넣은 글자도 식의 일부가 되었다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 표현식 | 실행 중에 풀리는 문자열 | 상수만 받는 자리에 규칙을 적는다 |
+| 해석과 평가 | 구조를 만들고, 대상을 주어 값을 얻는다 | 한 번 해석해 여러 대상에 쓸 수 있다 |
+| `${}`와 `#{}` | 글자를 끼워 넣는 치환 / 푸는 식 | 치환이 먼저라 끼운 글자가 식이 될 수 있다 |
+| 문맥 | 이름의 뜻과 할 수 있는 일을 정한다 | 같은 식도 자리마다 뜻이 다르다 |
+| 모음의 식 | `.?[]`는 고르고 `.![]`는 뽑는다 | 대괄호 안에서 대상이 원소로 바뀌어 원소의 이름을 바로 쓴다 |
+| 안전 | 바깥의 문자열을 식으로 풀지 않는다 | 식을 쓰는 사람은 문맥이 허락한 것을 모두 할 수 있다 |
+| 쓰는 범위 | 짧은 규칙과 이어 주기 | 문자열 안의 이름은 컴파일러가 검사하지 않는다 |
 
 {{< callout type="info" >}}
-컴파일 모드는 반복 호출되는 표현식에서 큰 성능 향상을 보인다. 다만 컴파일은 특정 제약(예: 타입이 확정된 경우)에만 동작하므로, 표현식이 충분히 단순한지 확인해야 한다.
+**용어 정리**
+- **SpEL**: 스프링 표현 언어. 실행 중에 객체의 값을 읽고 계산하는 식의 문법
+- **해석 / 평가**: 문자열을 식의 구조로 바꾸는 일 / 문맥을 주어 값을 얻는 일
+- **평가 문맥**: 루트 객체, 변수, 빈을 찾는 방법과 허용하는 기능을 담은 것
+- **루트 객체**: 평가를 시작할 때 주어진 대상. 안쪽 식에서는 `#root`로 가리킨다
+- **프로퍼티 치환**: `${}` 자리에 설정값의 글자를 끼워 넣는 일
+- **선택 / 투영**: 모음에서 조건에 맞는 원소를 고르는 일 / 원소마다 값을 뽑아 새 모음을 만드는 일
 {{< /callout >}}
-
----
-
-## 14. 정리
-
-| 항목 | 핵심 |
-|:---|:---|
-| `${}` vs `#{}` | 프로퍼티 치환 vs 런타임 표현식 |
-| Parser | `SpelExpressionParser` |
-| Context | `StandardEvaluationContext`(내부), `SimpleEvaluationContext`(외부 입력) |
-| 주요 연산자 | 산술·비교·논리, Elvis(`?:`), Safe(`?.`), T(), `@빈` |
-| 컬렉션 | `.?[]`, `.^[]`, `.$[]`, `.![]` |
-| 성능 | `Expression` 캐싱, 컴파일 모드 |
-
----
-
-## 참고 자료
-
-- [Spring Framework Reference - SpEL](https://docs.spring.io/spring-framework/reference/core/expressions.html)
-- [Baeldung - Spring Expression Language Guide](https://www.baeldung.com/spring-expression-language)
-- [Spring Security Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)

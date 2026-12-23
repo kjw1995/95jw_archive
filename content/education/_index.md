@@ -58,7 +58,7 @@ cascade:
 | [의존관계 주입](spring/05-spring-dependency-injection) | 생성자 주입과 후보를 좁히는 단서 |
 | [빈 생명주기](spring/06-spring-bean-lifecycle) | 준비와 정리의 때, 콜백의 차례 |
 | [빈 스코프](spring/07-spring-bean-scope) | 프로토타입과 웹 스코프, 스코프 프록시 |
-| [SpEL](spring/08-spring-spel) | 표현식 언어 |
+| [SpEL](spring/08-spring-spel) | 문자열로 적은 식과 문맥 |
 | [Spring Batch](spring/batch/) | 배치 처리 기초 |
 | [Spring Security](spring/security/) | 보안 개념과 구현 |
 
