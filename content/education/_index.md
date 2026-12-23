@@ -51,7 +51,7 @@ cascade:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [핵심 원리](spring/01-spring-core-solid) | SOLID와 객체 지향 설계 |
+| [핵심 원리](spring/01-spring-core-solid) | 역할과 구현, SOLID와 주입 |
 | [컨테이너와 빈](spring/02-spring-container-bean) | ApplicationContext 이해하기 |
 | [싱글톤](spring/03-spring-singleton-container) | 싱글톤 패턴과 CGLIB |
 | [컴포넌트 스캔](spring/04-spring-component-scan) | 자동 빈 등록 |

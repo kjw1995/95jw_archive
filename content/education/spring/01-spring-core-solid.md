@@ -1,7 +1,7 @@
 ---
 title: "01. 스프링 핵심 개념과 SOLID 원칙"
-description: "스프링의 탄생 배경, 핵심 철학, 그리고 객체 지향 설계의 SOLID 원칙을 상세히 알아본다"
-summary: "EJB의 한계를 극복하고 등장한 스프링의 역사와 좋은 객체 지향 설계를 위한 SOLID 원칙의 이해"
+description: "역할과 구현의 분리, SOLID 원칙, 제어의 역전과 의존관계 주입이 하나로 이어지는 길"
+summary: "다형성만으로는 남는 문제와, 그것을 푸는 조립 코드와 스프링 컨테이너"
 date: 2025-01-06
 weight: 1
 aliases:
@@ -10,587 +10,467 @@ draft: false
 toc: true
 ---
 
-## 자바 진영의 변화와 스프링의 탄생
+애플리케이션은 객체들이 서로 일을 맡기며 돌아간다. 주문을 처리하는 객체는 할인을 계산하는 객체와 회원을 찾는 객체를 쓴다. 이때 누가 누구를 만들고 이어 주는지에 따라, 할인 방법 하나를 바꾸는 일이 한 줄로 끝나기도 하고 여러 클래스로 번지기도 한다. 스프링은 이 "만들고 잇는 일"을 맡는 프레임워크다. 이 장은 그 일을 왜 따로 떼어 내는지를 객체 지향 설계에서 출발해 설명한다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### EJB의 문제점과 새로운 대안
+첫째, **역할과 구현을 나누면, 쓰는 쪽은 구현의 세부를 몰라도 된다.** 쓰는 쪽이 인터페이스라는 약속에만 의존하면, 그 약속을 지키는 구현은 무엇이든 같은 방법으로 쓸 수 있다.
 
-과거 Enterprise Java Beans(EJB)는 복잡성과 불편함 때문에 "EJB 지옥"이라 불렸다. EJB는 다음과 같은 문제점을 가졌다.
+둘째, **구현을 고르는 일은 쓰는 쪽 밖에 있어야 한다.** 인터페이스로 받아도 그 자리에 놓을 객체를 쓰는 쪽이 직접 만들면, 구현의 이름이 다시 쓰는 쪽에 들어온다. 고르고 이어 주는 일을 밖으로 옮기고, 쓰는 객체는 필요한 객체를 밖에서 받는다. 이렇게 받는 방법이 의존관계 주입이다.
 
-- **복잡한 설정**: XML 기반의 방대한 설정이 필요하다.
-- **무거운 컨테이너 의존**: EJB 컨테이너 없이 테스트가 불가능하다.
-- **침습적 API**: 애플리케이션 코드가 EJB 인터페이스를 구현해야 한다.
-- **생산성 저하**: 단순한 기능을 만들기 위해서도 복잡한 코드가 필요하다.
-
-```java
-// EJB 2.x 시절의 복잡한 코드 예시
-public class OrderServiceBean implements SessionBean {
-    private SessionContext context;
-
-    public void setSessionContext(SessionContext ctx) {
-        this.context = ctx;
-    }
-
-    public void ejbCreate() { }
-    public void ejbRemove() { }
-    public void ejbActivate() { }
-    public void ejbPassivate() { }
-
-    // 실제 비즈니스 로직
-    public void createOrder(Order order) {
-        // 주문 생성 로직
-    }
-}
-```
-
-이에 대한 대안으로 **스프링**과 **하이버네이트**가 등장했다.
-
-- 하이버네이트는 EJB 엔티티빈을 대체하고 JPA 표준 정의에 기여했다.
-- 스프링은 EJB 컨테이너를 대체하며 "단순함의 승리"를 이끌었다.
-
-### 스프링의 역사
-
-| 연도 | 이벤트 |
-|:-----|:-------|
-| 2002년 | 로드 존슨의 책 출간, EJB 문제점 지적 |
-| 2003년 | 스프링 프레임워크 1.0 출시 (XML 기반 설정) |
-| 2009년 | 스프링 3.0 출시 (자바 코드 설정 지원) |
-| 2014년 | 스프링 부트 1.0 출시 |
-| 2017년 | 스프링 5.0 출시 (리액티브 프로그래밍 지원) |
-| 2022년 | 스프링 부트 3.0 출시 (Java 17 필수, Jakarta EE 9+) |
-
-### 스프링이 제시한 핵심 개념
-
-```java
-// POJO (Plain Old Java Object) - 순수 자바 객체
-public class OrderService {
-    private final OrderRepository orderRepository;
-
-    // 의존성 주입을 통해 외부에서 주입받음
-    public OrderService(OrderRepository orderRepository) {
-        this.orderRepository = orderRepository;
-    }
-
-    public void createOrder(Order order) {
-        orderRepository.save(order);
-    }
-}
-```
-
-**스프링의 핵심 철학**:
-- **POJO 기반 개발**: 순수 자바 객체로 비즈니스 로직을 구현한다.
-- **제어의 역전(IoC)**: 객체의 생성과 생명주기 관리를 프레임워크에 위임한다.
-- **의존관계 주입(DI)**: 외부에서 의존 객체를 주입한다.
-
-{{< callout type="info" >}}
-스프링은 특정 API에 종속되지 않는 POJO를 전제로 한다. 이 덕분에 프레임워크 버전이 바뀌어도 비즈니스 로직 코드를 거의 수정하지 않고 유지할 수 있다.
-{{< /callout >}}
+셋째, **업무 객체는 자기를 조립하는 쪽을 모르게 한다.** 객체가 필요한 것을 생성자로 받기만 하면, 스프링이 조립하든 테스트가 조립하든 같은 코드로 돈다.
 
 ---
 
-## 스프링 생태계
+## 1. 스프링이 맡는 일
 
-### 스프링 프레임워크 구조
+프레임워크가 업무 코드에 자기 인터페이스를 구현하라고 요구하면, 업무 규칙과 프레임워크의 규칙이 한 클래스에 섞인다.
 
+```java
+// 프레임워크가 정한 규칙(예)
+interface ManagedComponent {
+  void onActivate(Object context);
+  void onRelease();
+}
+
+class TangledOrderService
+    implements ManagedComponent {
+
+  private Object context;
+
+  @Override
+  public void onActivate(Object ctx) {
+    this.context = ctx;
+  }
+
+  @Override
+  public void onRelease() { }
+
+  int total(int price, int count) {
+    return price * count;
+  }
+}
 ```
-┌────────────────────────────────┐
-│        Spring Boot             │
-├────────────────────────────────┤
-│ Data │ Security │ Cloud │ ...  │
-├────────────────────────────────┤
-│      Spring Framework          │
-│  ┌──────┐ ┌──────┐ ┌──────┐    │
-│  │ Core │ │ Web  │ │ Data │    │
-│  │DI/IoC│ │ MVC  │ │Access│    │
-│  └──────┘ └──────┘ └──────┘    │
+
+이 클래스에서 업무는 `total` 하나다. 나머지는 프레임워크가 부르려고 있는 메서드다. `total`만 쓰려고 해도 프레임워크의 인터페이스가 있어야 컴파일되고, 업무 메서드가 `context`까지 쓰게 되면 시험할 때 프레임워크가 하던 일을 흉내 내야 한다. 이렇게 프레임워크의 요구가 업무 코드에 스며드는 성질을 침투성이라고 한다.
+
+스프링은 업무 객체를 평범한 자바 객체로 둘 수 있게 한다. 특정 프레임워크의 상속 구조나 실행 방식에 묶이지 않는 이런 객체를 POJO라고 부른다. 클래스에 스프링의 애노테이션이 붙어 있어도 `new`로 객체를 만들 수 있다. 다만 애노테이션은 표시이므로, 직접 만든 객체에 스프링이 그 표시를 보고 제공하는 기능까지 따라오지는 않는다. 셋째 원리의 바탕이 이것이다. 업무 객체가 자기를 조립하는 쪽을 몰라도 되도록, 객체를 만들고 잇는 일과 여러 객체에 공통으로 필요한 부가 기능을 업무 코드 밖에 둘 수 있다.
+
+| 스프링이 맡는 일 | 내용 | 왜 |
+|:-----------|:---|:---|
+| 조립 (IoC, DI) | 객체를 만들고 서로 이어 준다 | 객체마다 필요한 것을 찾아 만들면, 구현을 고르는 코드가 여러 클래스에 흩어진다 |
+| 부가 기능 분리 (AOP) | 트랜잭션이나 기록처럼 여러 곳에 되풀이되는 일을 업무 메서드 밖에서 끼워 넣는다 | 업무 메서드마다 같은 앞뒤 처리가 들어가면, 하나를 고칠 때 모두 고쳐야 한다 |
+| 기술의 추상화 | 트랜잭션, 데이터 접근 예외처럼 기술마다 다른 것을 같은 모양으로 다룬다 | 업무 코드가 특정 기술의 API와 예외를 알면, 기술을 바꿀 때 업무 코드도 바뀐다 |
+
+셋은 업무 코드가 알아야 할 것을 줄인다는 점에서 방향이 같다. 이 장은 첫째 일인 조립을 다룬다. 조립을 맡은 쪽은 객체를 이어 주는 자리에 있으므로, 원래 객체 대신 부가 기능을 두른 객체를 넣거나 같은 역할을 하는 기술별 구현을 골라 넣을 수 있다.
+
+---
+
+## 2. 역할과 구현
+
+주문이 할인을 요청한다고 하자. 주문이 알아야 하는 것은 "회원과 가격을 주면 깎을 금액을 돌려준다"는 약속이고, 금액을 어떻게 계산하는지는 몰라도 된다. 약속이 역할이고, 계산 방법이 구현이다. 자바에서는 역할을 인터페이스로, 구현을 클래스로 적는다.
+
+역할의 약속에는 메서드의 모양만이 아니라 받는 값의 조건과 결과의 의미도 들어간다. 여기서는 가격이 0 이상의 정수이고, 할인액은 0 이상이며 가격을 넘지 않고, 계산한 할인액에서 1원 미만의 부분은 버린다고 정한다.
+
+```java
+enum Grade { BASIC, VIP }
+
+record Member(Long id, Grade grade) { }
+
+// 역할
+interface DiscountPolicy {
+  int discount(Member m, int price);
+}
+
+// 구현: 정한 금액을 깎는다
+class FixDiscountPolicy
+    implements DiscountPolicy {
+
+  @Override
+  public int discount(
+      Member m, int price) {
+    return m.grade() == Grade.VIP
+        ? Math.min(price, 1000) : 0;
+  }
+}
+
+// 구현: 비율로 깎는다
+class RateDiscountPolicy
+    implements DiscountPolicy {
+
+  @Override
+  public int discount(
+      Member m, int price) {
+    return m.grade() == Grade.VIP
+        ? price / 10 : 0;
+  }
+}
+```
+
+첫째 원리다. 주문이 `DiscountPolicy` 타입으로 할인을 받으면, 변수에 어떤 구현이 들어 있든 호출하는 코드는 같다. 실제로 불리는 메서드는 실행할 때 그 객체의 클래스가 정한다. 이것이 다형성이다. 두 구현은 계산하는 방법이 달라도 같은 약속을 지키므로 서로의 자리에 올 수 있다.
+
+| 물음 | 역할이 답하는 것 | 구현이 답하는 것 | 왜 나누나 |
+|:----|:-----------|:-----------|:------|
+| 무엇을 아는가 | 이름, 받는 값, 돌려주는 값, 지켜야 할 의미 | 계산과 저장의 방법 | 쓰는 쪽은 의미만 알면 된다 |
+| 언제 바뀌나 | 쓰는 쪽이 기대하는 것이 바뀔 때 | 방법이 바뀔 때 | 방법은 더 쉽게 바뀐다. 바뀌는 것끼리 모아야 번지지 않는다 |
+| 바뀌면 누가 고치나 | 바뀐 약속에 기대는 사용처와 구현 | 그 구현 | 역할은 여럿이 기대는 것이라 바꾸기 비싸다 |
+
+그래서 역할과 구현을 나누는 설계에서는 역할을 안정되게 정하는 일이 중요하다. 인터페이스가 구현의 사정을 드러내면(예를 들어 매개변수에 특정 데이터베이스의 타입이 있으면), 구현을 바꿀 때 인터페이스도 바뀌고 나눈 보람이 없어진다.
+
+---
+
+## 3. SOLID
+
+SOLID는 변경이 번지지 않게 코드를 나누는 다섯 원칙의 머리글자다. 다섯은 따로 떨어진 규칙이 아니라, 무엇을 기준으로 나누고 어느 쪽으로 의존할지를 다른 각도에서 말한 것이다.
+
+| 원칙 | 묻는 것 | 어기면 | 왜 |
+|:----|:-----|:----|:---|
+| 단일 책임 (SRP) | 이 클래스를 바꾸라고 요구하는 쪽이 하나인가 | 상관없는 요구가 같은 클래스를 고친다 | 한쪽을 위한 변경이 다른 쪽을 깨뜨릴 수 있다 |
+| 개방-폐쇄 (OCP) | 기능을 더할 때 있던 코드를 고쳐야 하는가 | 더할 때마다 쓰는 쪽을 고친다 | 고친 코드는 다시 확인해야 한다 |
+| 리스코프 치환 (LSP) | 하위 타입이 상위 타입의 약속을 의미까지 지키는가 | 타입은 맞는데 결과가 틀린다 | 쓰는 쪽은 상위 타입의 약속만 보고 짰다 |
+| 인터페이스 분리 (ISP) | 쓰지 않는 메서드에도 의존하는가 | 쓰지 않는 메서드의 변경이 번진다 | 인터페이스는 거기에 기대는 모두를 묶는다 |
+| 의존관계 역전 (DIP) | 규칙이 세부에 기대는가 | 세부를 바꾸면 규칙도 바뀐다 | 세부가 규칙보다 더 쉽게 바뀐다 |
+
+### 3.1 단일 책임 원칙
+
+책임은 하는 일의 개수가 아니라 누구의 어떤 요구 때문에 바뀌는지로 센다. 메서드가 여럿이어도 같은 업무를 맡은 사람들의 요구를 따르면 한 책임일 수 있고, 메서드가 둘뿐이어도 서로 상관없는 요구를 따르면 두 책임이다.
+
+```java
+// 요구하는 쪽이 둘이다
+class Invoice {
+  // 정산 담당이 규칙을 바꿀 때
+  int total(int price, int count) {
+    return price * count;
+  }
+  // 화면 담당이 모양을 바꿀 때
+  String toHtml(int total) {
+    return "<b>" + total + "</b>";
+  }
+}
+```
+
+나누면 `InvoiceCalculator`와 `InvoicePrinter`가 된다. 계산 규칙을 고친 변경은 출력을 건드리지 않는다. 거꾸로 한 요구를 따르는 것을 잘게 쪼개면, 그 요구를 처리하려고 여러 클래스를 고쳐야 한다. 나누는 기준은 크기가 아니다.
+
+### 3.2 개방-폐쇄 원칙
+
+어떤 변화에 대해, 있던 모듈을 고치지 않고 기능을 넓힐 수 있게 하라는 원칙이다. 넓힐 수 있다는 것이 열려 있다는 뜻이고, 그 모듈을 쓰는 쪽에게 안정되어 있다는 것이 닫혀 있다는 뜻이다. 할인 방법의 변화에 대해 주문을 닫으려면, 주문이 할인의 역할에만 기대고 어떤 구현을 쓸지는 밖에서 정하게 한다(4절). 그러면 새 할인 방법은 `DiscountPolicy`를 구현한 클래스를 하나 더하는 일이 되고, 고치는 곳은 구현을 고르는 자리뿐이다.
+
+모든 변화에 닫을 수는 없다. 할인이 아니라 주문의 절차가 바뀌면 주문을 고쳐야 한다. 그래서 이 원칙은 어떤 변화에 대비할지를 고르는 일이기도 하다.
+
+### 3.3 리스코프 치환 원칙
+
+컴파일러는 메서드의 모양이 맞는지를 본다. 의미까지 맞는지는 보지 못한다. 리스코프 치환 원칙은 상위 타입에 기대어 짠 코드가 하위 타입의 객체를 받아도 옳게 돌아야 한다는 것이다.
+
+```java
+class Rectangle {
+  protected int w, h;
+  void setWidth(int v) { w = v; }
+  void setHeight(int v) { h = v; }
+  int area() { return w * h; }
+}
+
+class Square extends Rectangle {
+  @Override
+  void setWidth(int v) { w = h = v; }
+  @Override
+  void setHeight(int v) { w = h = v; }
+}
+
+class Resizer {
+  // 한 변을 바꿔도 다른 변은 그대로
+  static int fiveByFour(Rectangle r) {
+    r.setWidth(5);
+    r.setHeight(4);
+    return r.area();
+  }
+}
+```
+
+`fiveByFour`에 `Rectangle`을 주면 20이고 `Square`를 주면 16이다. 수학에서 정사각형은 직사각형이지만, "한 변을 바꿔도 다른 변은 그대로"라는 약속에 기댄 코드에게는 대신할 수 없는 타입이다. `setHeight`를 부른 뒤에 너비까지 바뀌었으므로, 호출 뒤의 보장을 어긴 것이다.
+
+하위 타입이 지켜야 하는 약속 가운데 셋은 다음과 같다.
+
+| 지켜야 하는 것 | 뜻 | 왜 |
+|:---------|:--|:---|
+| 받는 조건을 더 까다롭게 하지 않는다 | 상위 타입이 받는 값을 하위 타입이 거절하지 않는다 | 쓰는 쪽은 상위 타입의 조건만 지켜 부른다 |
+| 호출 뒤의 보장을 줄이지 않는다 | 상위 타입이 약속한 반환값과 상태의 변화를 하위 타입도 지킨다 | 쓰는 쪽은 그것을 믿고 다음 일을 한다. 위의 예가 깨뜨린 것이 이것이다 |
+| 불변 조건을 깨지 않는다 | 상위 타입의 모든 유효한 상태에서 성립하는 조건은 하위 타입에서도 성립한다 | 쓰는 쪽은 객체가 어떤 상태에 있든 그 조건이 참이라고 본다 |
+
+첫째 원리가 성립하려면 이 원칙이 필요하다. 구현을 갈아 끼울 수 있다는 말은 모든 구현이 같은 약속을 지킬 때 참이다. 가격보다 큰 할인액을 돌려주는 `DiscountPolicy`는 컴파일은 되지만 주문을 틀리게 만든다.
+
+### 3.4 인터페이스 분리 원칙
+
+쓰는 쪽은 자기가 쓰지 않는 메서드에 의존하지 않아야 한다. 역할이 다른 메서드를 한 인터페이스에 모으면, 한쪽만 쓰는 코드도 다른 쪽의 선언에 의존하게 된다. 한쪽만 할 수 있는 구현은 나머지를 빈 메서드나 예외로 채워야 하는 문제도 생긴다.
+
+```java
+// 두 역할이 한 인터페이스에 있다
+interface OfficeMachine {
+  void print(String doc);
+  void fax(String doc);
+}
+
+// 쓰는 쪽에 맞춰 나눈다
+interface Printer {
+  void print(String doc);
+}
+
+interface Fax {
+  void fax(String doc);
+}
+
+// 둘 다 하는 기계는 둘 다 구현한다
+class OfficeCopier
+    implements Printer, Fax {
+  @Override
+  public void print(String doc) {
+    // 구현은 생략했다
+  }
+
+  @Override
+  public void fax(String doc) {
+    // 구현은 생략했다
+  }
+}
+```
+
+나누는 기준은 구현이 아니라 쓰는 쪽이다. 출력만 하는 코드가 `Printer`만 받으면, 팩스의 메서드가 바뀌어도 그 코드는 영향을 받지 않고, 어떤 구현이 와도 되는지가 타입에 드러난다.
+
+### 3.5 의존관계 역전 원칙
+
+주문의 규칙은 상위 수준이고, 금액을 저장하는 방법은 하위 수준이다. 의존관계 역전 원칙은 둘로 되어 있다. 상위 수준은 하위 수준에 직접 의존하지 않고, 둘 다 추상에 의존한다. 그리고 추상이 세부에 의존하지 않고 세부가 추상에 의존한다. "역전"은 의존의 화살표를 두고 하는 말이다.
+
+```text
+[역전 전]
+ 주문 규칙 ──────▶ 데이터베이스 저장
+
+[역전 후]
+ 주문 규칙 ──────▶ 저장 역할
+                       ▲
+                       │ 구현
+                 데이터베이스 저장
+```
+
+실행할 때의 호출은 여전히 주문에서 저장으로 간다. 뒤집힌 것은 소스 코드의 의존이다. 역전 뒤에는 저장 쪽이 역할에 맞추고, 역할의 모양은 그것을 쓰는 주문 쪽의 필요가 정한다. 인터페이스를 두더라도 거기에 특정 데이터베이스의 타입이 드러나면, 추상이 세부에 의존하는 것이라 둘째 조건을 지키지 못한다. 저장 구현을 고르는 일까지 밖으로 옮겨야(둘째 원리) 주문은 저장 역할에만 의존할 수 있다.
+
+---
+
+## 4. 구현은 누가 고르나
+
+### 4.1 인터페이스만으로는 모자라다
+
+```java
+class DirectOrderService {
+  // 역할로 받지만 구현도 고른다
+  private final DiscountPolicy policy
+      = new FixDiscountPolicy();
+
+  int pay(Member m, int price) {
+    int off = policy.discount(m, price);
+    return price - off;
+  }
+}
+```
+
+`policy`의 타입은 역할이다. 그런데 이 클래스에는 `FixDiscountPolicy`라는 이름도 들어 있다. 비율 할인으로 바꾸려면 이 줄을 고쳐야 한다. 다형성은 구현을 같은 방법으로 쓰게 해 주지만, 구현을 누가 고를지는 정하지 않는다.
+
+| 원칙 | 이 코드에서 | 왜 |
+|:----|:-------|:---|
+| 의존관계 역전 | 어겼다 | 역할에도, 구현에도 의존한다. `new`에는 구체적인 클래스의 이름이 필요하다 |
+| 개방-폐쇄 | 어겼다 | 구현을 바꾸는 일이 쓰는 쪽을 고치는 일이 된다 |
+| 단일 책임 | 섞였다 | 주문의 절차와 할인 방법의 선택이 서로 다른 요구로 바뀐다면 책임이 둘이다 |
+
+`new`를 쓰는 것이 잘못은 아니다. 바뀔 수 있다고 본 구현을, 그것을 쓰는 업무 코드가 고르는 것이 문제다.
+
+### 4.2 고르는 일을 밖으로
+
+둘째 원리다. 쓰는 쪽은 필요한 것을 생성자로 받기만 한다.
+
+```java
+class OrderService {
+  private final DiscountPolicy policy;
+
+  OrderService(DiscountPolicy p) {
+    this.policy = p;
+  }
+
+  int pay(Member m, int price) {
+    int off = policy.discount(m, price);
+    return price - off;
+  }
+}
+```
+
+`OrderService`에는 구현의 이름이 없다. 어떤 구현이 올지는 이 클래스가 모르고, 알 필요도 없다. 고르고 이어 주는 일은 따로 둔 클래스가 맡는다.
+
+```java
+class PlainAppConfig {
+
+  DiscountPolicy discountPolicy() {
+    // 구현을 고르는 곳은 여기다
+    return new RateDiscountPolicy();
+  }
+
+  OrderService orderService() {
+    return new OrderService(
+        discountPolicy());
+  }
+}
+```
+
+```text
+┌───────────────┐  쓴다  ┌─────────────┐
+│ OrderService  ├───────▶│ Discount    │
+└───────▲───────┘        │ Policy      │
+        │ 만들고 넣는다  └──────▲──────┘
+┌───────┴───────┐               │ 구현
+│ PlainApp      │ 만든다 ┌──────┴──────┐
+│ Config        ├───────▶│ RateDiscount│
+└───────────────┘        │ Policy      │
+                         └─────────────┘
+```
+
+애플리케이션이 두 부분으로 나뉘었다. 하나는 업무를 처리하는 객체들이고, 다른 하나는 그 객체들을 만들고 잇는 조립 코드다. 구현의 이름을 아는 것은 조립 코드뿐이라, 할인 방법을 바꾸는 변경은 조립 코드 한 곳에서 끝난다. 필요한 객체를 밖에서 받는 이 방법이 의존관계 주입(DI)이다.
+
+의존에는 두 가지가 있다. 소스 코드의 의존은 클래스에 적힌 타입으로 정해져 실행하지 않아도 보인다. `OrderService`는 `DiscountPolicy`에 의존한다. 실행할 때의 의존은 실제로 이어진 객체로 정해진다. 조립 코드를 바꾸면 `OrderService`의 소스 코드는 그대로 둔 채 이어지는 객체를 바꿀 수 있다. 다만 생성자가 구체 클래스를 받으면, 주입을 해도 소스 코드의 의존은 구현을 향한다.
+
+---
+
+## 5. 제어의 역전과 스프링 컨테이너
+
+### 5.1 세 말의 관계
+
+| 말 | 무엇인가 | 답하는 물음 | 왜 구별하나 |
+|:--|:------|:-------|:-------|
+| 의존관계 역전 (DIP) | 설계 원칙 | 무엇에 의존할까 | 추상에 의존하라고 할 뿐, 구현을 어떻게 넣을지는 말하지 않는다 |
+| 제어의 역전 (IoC) | 제어를 누가 쥐는지에 관한 성질 | 누가 만들고, 누가 부르나 | 객체의 생성이나 실행의 흐름을 바깥에 맡긴다. 주입보다 넓은 말이다 |
+| 의존관계 주입 (DI) | 그 가운데 한 방법 | 필요한 객체를 어떻게 마련하나 | 필요한 객체를 밖에서 넣어 준다. 컨테이너 없이 손으로도 할 수 있다 |
+
+주입에서 넘어가는 것은 필요한 객체를 마련하는 일이다. 받은 객체를 부르는 것은 여전히 `OrderService`다. 웹 요청이 왔을 때 프레임워크가 내가 적은 메서드를 부르는 것은 다른 종류의 역전으로, 실행의 흐름이 넘어간 것이다. 스프링에는 두 가지가 다 있다.
+
+### 5.2 조립 코드를 대신 맡는 컨테이너
+
+`PlainAppConfig` 같은 조립 코드가 하는 일은 애플리케이션이 커져도 모양이 같다. 필요한 순서대로 만들고, 서로 넣어 주고, 다 쓰면 정리한다. 스프링 컨테이너는 이 일을 맡는다. 우리는 무엇을 어떻게 만들지를 설정으로 적고, 그 설정을 부르고 이어 주고 관리하는 일은 컨테이너가 한다.
+
+```java
+@Configuration
+class AppConfig {
+
+  @Bean
+  DiscountPolicy discountPolicy() {
+    return new RateDiscountPolicy();
+  }
+
+  @Bean
+  OrderService orderService(
+      DiscountPolicy policy) {
+    return new OrderService(policy);
+  }
+}
+```
+
+컨테이너가 관리하는 객체를 빈이라고 부른다. `@Bean`은 메서드가 돌려준 객체를 컨테이너가 빈으로 관리하게 하는 표시다. 컨테이너는 `orderService` 메서드를 부를 때 매개변수의 타입을 보고 `DiscountPolicy` 빈을 찾아 넘긴다. `OrderService`와 `RateDiscountPolicy`는 앞의 것과 같은 클래스다. 스프링의 타입은 조립을 적은 `AppConfig`에만 있다. 셋째 원리다. 업무 객체가 조립하는 쪽을 모르므로, 테스트에서는 컨테이너 없이 생성자에 원하는 구현을 넣어 만들 수 있다.
+
+| 컨테이너가 더해 주는 것 | 내용 | 왜 |
+|:--------------|:---|:---|
+| 만드는 순서와 연결 | 누가 누구를 필요로 하는지를 보고 순서를 정한다 | 객체가 늘어도 순서를 사람이 맞추지 않는다 |
+| 객체의 수 관리 | 기본으로 한 컨테이너 안에서 등록한 빈마다 객체 하나를 만들어 함께 쓴다 | 쓸 때마다 같은 객체를 다시 만들지 않는다 |
+| 시작과 끝의 처리 | 만들고 이어 준 뒤, 그리고 닫을 때 정한 메서드를 부른다 | 연결을 열고 닫는 일을 알맞은 때에 한다 |
+| 끼워 넣기 | 프록시로 부가 기능을 적용한 빈이면, 원래 객체를 감싼 객체를 대신 넣어 준다 | 업무 코드와 부르는 코드를 고치지 않고 부가 기능을 더한다 |
+
+표의 뒤의 셋은 손으로 적은 조립 코드로도 할 수 있지만 되풀이해서 적어야 하는 일이다. 컨테이너를 쓰는 이유는 주입 자체보다, 객체를 한곳에서 관리할 때 얻는 것에 있다.
+
+### 5.3 원칙과 스프링
+
+| 원칙 | 스프링이 돕는 것 | 사람이 정해야 하는 것 | 왜 |
+|:----|:-----------|:--------------|:---|
+| 개방-폐쇄, 의존관계 역전 | 구현을 고르는 일을 설정으로 옮긴다 | 어디에 역할을 둘지 | 주입할 자리는 설계가 만든다. 구체 클래스를 생성자로 받으면 주입을 해도 구현에 의존한다 |
+| 단일 책임 | 조립을 떼어 내 업무 객체에 업무만 남긴다 | 업무의 책임을 나누는 기준 | 누구의 요구로 바뀌는지는 업무를 아는 사람이 안다 |
+| 인터페이스 분리 | 한 객체가 여러 역할을 해도, 쓰는 쪽이 적은 인터페이스에 맞는 빈을 찾아 넣어 준다 | 인터페이스를 나누는 기준 | 무엇을 한 역할로 묶을지는 쓰는 쪽을 보고 정한다 |
+| 리스코프 치환 | 구현을 갈아 끼울 자리를 준다 | 구현마다 약속을 지키는 것 | 컨테이너는 넣을 대상을 고를 뿐, 구현이 약속의 의미까지 지키는지는 확인하지 않는다 |
+
+스프링을 쓴다고 객체 지향 설계가 저절로 되는 것은 아니다. 스프링이 없애 주는 것은 역할과 구현을 나눈 설계를 실제로 조립할 때 드는 수고다.
+
+---
+
+## 6. 스프링의 구성
+
+스프링이라는 이름은 하나의 라이브러리가 아니라 여러 프로젝트를 함께 가리킨다.
+
+```text
+┌───────────────┬────────────────┐
+│ 스프링 부트   │ 데이터, 보안,  │
+│ 구성과 실행   │ 배치 등        │
+├───────────────┴────────────────┤
+│ 스프링 프레임워크              │
+│ 웹, 데이터 접근, 테스트        │
+│ ┌────────────────────────────┐ │
+│ │ 컨테이너 (IoC, DI), AOP    │ │
+│ └────────────────────────────┘ │
 └────────────────────────────────┘
 ```
 
-### 핵심 모듈별 기능
+| 부분 | 맡는 일 | 왜 나뉘어 있나 |
+|:--|:-----|:----------|
+| 컨테이너와 AOP | 빈을 만들고 잇고, 필요하면 부가 기능을 끼워 넣는다 | 여러 기능에 필요한 객체를 한곳에서 조립하고 관리하는 바탕이다 |
+| 웹, 데이터 접근, 테스트 | 요청 처리, 트랜잭션과 예외 변환, 컨테이너를 띄운 시험 | 필요한 것만 골라 쓸 수 있게 모듈로 나뉘어 있다 |
+| 분야마다의 프로젝트 | 저장소 구현의 생성, 인증과 권한, 대량 처리 | 분야마다 바뀌는 속도와 필요한 사람이 다르다 |
+| 스프링 부트 | 클래스패스와 설정값, 이미 등록된 빈을 보고 조건에 맞는 구성을 적용한다. 웹 애플리케이션이면 내장 서버까지 갖춰 실행할 수 있다 | 되풀이되는 조합의 설정을 손으로 적지 않게 한다 |
 
-| 모듈 | 주요 기능 |
-|:-----|:---------|
-| Core | DI 컨테이너, AOP, 이벤트, 리소스 관리 |
-| Web | Spring MVC, WebFlux (리액티브), REST API |
-| Data Access | JDBC, 트랜잭션, ORM 지원 (JPA, Hibernate) |
-| Test | 통합 테스트, 모킹 지원 |
-
-### 스프링 부트의 특징
-
-```java
-@SpringBootApplication  // 핵심 애노테이션
-public class MyApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(MyApplication.class, args);
-    }
-}
-```
-
-`@SpringBootApplication`은 다음 애노테이션을 포함한다.
-
-```java
-@Target(ElementType.TYPE)
-@Retention(RetentionPolicy.RUNTIME)
-@SpringBootConfiguration
-@EnableAutoConfiguration  // 자동 구성
-@ComponentScan            // 컴포넌트 스캔
-public @interface SpringBootApplication {
-}
-```
-
-**스프링 부트의 장점**:
-- 단독 실행 가능한 애플리케이션을 만들 수 있다 (내장 톰캣 포함).
-- 자동 구성(Auto Configuration)을 통해 설정을 최소화한다.
-- 외부 설정이 간소화되어 있다(`application.properties`).
-- 프로덕션 준비 기능(메트릭, 헬스 체크 등)을 제공한다.
+스프링 부트는 컨테이너를 대신하는 것이 아니라 그 위에서 설정을 채운다. 자동 구성도 어떤 객체를 만들어 어디에 이을지를 정하는 조립의 한 방법이다. 구성마다 조건이 붙어 있어서, 예를 들어 어떤 타입의 빈이 없을 때만 적용되는 구성은 그 타입의 빈을 직접 등록하면 적용되지 않는다. 업무 객체가 조립하는 쪽을 몰라도 된다는 셋째 원리는 부트에서도 같다.
 
 ---
 
-## 좋은 객체 지향 설계의 원칙
+## 7. 추상화의 비용
 
-### 객체 지향 프로그래밍의 핵심
+역할을 나누는 일에도 값이 든다. 인터페이스를 거치면 부르는 코드만 읽어서는 실제로 어떤 구현이 불리는지 알기 어려워 조립 코드까지 보아야 한다. 구현이 하나이고 의존의 방향이나 역할을 따로 나눌 까닭도 없다면, 인터페이스는 읽을 것을 늘린다.
 
-> "객체 지향 프로그래밍은 프로그램을 유연하고 변경 용이하게 만든다."
+| 상황 | 역할을 두는 쪽 | 두지 않는 쪽 | 왜 |
+|:----|:---------|:--------|:---|
+| 구현이 바뀔 까닭이 보인다 | 얻는 것이 크다 | 바꿀 때 쓰는 쪽을 고친다 | 할인 정책이나 저장 방법처럼 업무나 환경에 따라 달라지는 자리다 |
+| 바깥과 만나는 자리 | 같은 역할의 대역을 넣어 시험할 수 있다 | 구체 클래스의 생김새에 따라 대신하기 어려울 수 있다 | 데이터베이스나 외부 API처럼 느리거나 다루기 어려운 것을 떼어 낸다 |
+| 구현이 하나이고 바뀔 까닭도 없다 | 읽을 것만 늘 수 있다 | 구체 클래스로 충분하다 | 구현이 둘이 될 때 인터페이스를 뽑아내도 된다. 주입으로 받고 있었다면 쓰는 쪽의 변경이 작다 |
 
-```java
-// 역할(인터페이스)과 구현(클래스)의 분리
-public interface DiscountPolicy {
-    int discount(Member member, int price);
-}
-
-// 구현 클래스 1: 정액 할인
-public class FixDiscountPolicy implements DiscountPolicy {
-    private int discountFixAmount = 1000;
-
-    @Override
-    public int discount(Member member, int price) {
-        if (member.getGrade() == Grade.VIP) {
-            return discountFixAmount;
-        }
-        return 0;
-    }
-}
-
-// 구현 클래스 2: 정률 할인
-public class RateDiscountPolicy implements DiscountPolicy {
-    private int discountPercent = 10;
-
-    @Override
-    public int discount(Member member, int price) {
-        if (member.getGrade() == Grade.VIP) {
-            return price * discountPercent / 100;
-        }
-        return 0;
-    }
-}
-```
-
-**다형성의 핵심**: 클라이언트는 역할(인터페이스)에만 의존하므로 구현이 변경되어도 영향받지 않는다.
+역할을 미리 두는 것과 필요할 때 뽑아내는 것 사이에는 정답이 없다. 다만 필요한 것을 생성자로 받아 두면 나중에 나누기가 쉽다. 둘째 원리대로 구현을 고르는 일이 이미 밖에 있기 때문이다.
 
 ---
 
-## SOLID 원칙
+## 8. 변경 하나를 따라가기
 
-SOLID는 로버트 C. 마틴이 정리한 객체 지향 설계의 다섯 가지 원칙이다. 각 원칙은 "변경에 강한 코드"를 만들기 위한 서로 다른 관점을 제공한다.
+정액 할인만 있던 애플리케이션에 비율 할인으로 바꿔 달라는 요구가 왔다고 하자. 구조에 따라 무엇이 바뀌는지 견줘 본다.
 
-### 한눈에 보기
+| 구조 | 새로 적는 것 | 고치는 것 | 왜 |
+|:----|:-------|:------|:---|
+| 주문 안에서 할인을 계산 | 없다 | 주문의 계산 코드 | 규칙과 절차가 한 메서드에 있다. 할인만 따로 시험할 수 없다 |
+| 역할은 나눴지만 주문이 `new` | `RateDiscountPolicy` | 정액 할인을 `new`로 만드는 클래스마다 | 구현을 고르는 자리가 쓰는 쪽에 있다(4.1절) |
+| 조립 코드가 주입 | `RateDiscountPolicy` | 조립 코드 한 곳 | 구현을 고르는 자리가 하나다(4.2절) |
+| 컨테이너가 주입 | `RateDiscountPolicy` | 설정 한 곳 | 바뀌는 곳은 위와 같다. 만드는 순서와 관리를 컨테이너가 맡는다(5절) |
 
-| 원칙 | 핵심 한 줄 | 위반의 결과 |
-|:-----|:-----------|:------------|
-| SRP | 한 클래스는 하나의 책임 | 변경 파급 효과 증가 |
-| OCP | 확장에는 열리고 변경에는 닫힘 | 기능 추가마다 기존 코드 수정 |
-| LSP | 하위 타입은 상위 타입을 대체 가능 | 다형성 호출이 예기치 않게 동작 |
-| ISP | 클라이언트별로 인터페이스 분리 | 불필요한 구현 강제, 빈 메서드 양산 |
-| DIP | 추상에 의존, 구체에 의존하지 않기 | 구현 변경 시 상위 모듈까지 수정 |
+둘째와 셋째의 차이는 고치는 곳의 수보다 고치는 곳의 종류에 있다. 앞에서는 업무 코드를 고치고, 뒤에서는 조립 코드를 고친다. 역할과 구현을 나누고(첫째 원리), 구현을 고르는 일을 밖으로 옮기고(둘째 원리), 업무 객체가 조립하는 쪽을 모르게 한(셋째 원리) 결과다. 컨테이너는 원칙을 더 잘 지키게 하는 것이 아니라, 그렇게 나눈 설계를 관리하는 일을 맡는다.
 
-### 1. SRP (Single Responsibility Principle) — 단일 책임 원칙
+## 핵심 정리
 
-> "한 클래스는 하나의 책임만 가져야 한다."
-
-**왜 필요한가**: 여러 책임이 한 클래스에 몰리면 한쪽의 변경이 다른 쪽에 영향을 준다. 책임을 분리하면 변경 파급이 한 클래스 안에 갇힌다.
-
-```java
-// ❌ 잘못된 예: 여러 책임을 가진 클래스
-public class UserService {
-    public void createUser(User user) { /* 사용자 생성 */ }
-    public void sendEmail(String email, String content) { /* 이메일 발송 */ }
-    public void generateReport() { /* 보고서 생성 */ }
-}
-
-// ✅ 올바른 예: 책임 분리
-public class UserService {
-    public void createUser(User user) { /* 사용자 생성 */ }
-}
-
-public class EmailService {
-    public void sendEmail(String email, String content) { /* 이메일 발송 */ }
-}
-
-public class ReportService {
-    public void generateReport() { /* 보고서 생성 */ }
-}
-```
-
-**핵심**: 변경이 있을 때 파급 효과가 적어야 한다. 하나의 클래스는 하나의 이유로만 변경되어야 한다.
-
-### 2. OCP (Open/Closed Principle) — 개방-폐쇄 원칙
-
-> "소프트웨어 요소는 확장에는 열려 있으나 변경에는 닫혀 있어야 한다."
-
-**왜 필요한가**: 요구사항이 변해도 기존 코드를 건드리지 않고 새 코드를 추가하는 것만으로 대응할 수 있어야 한다. 이는 인터페이스 기반 설계와 다형성으로 달성한다.
-
-```java
-// 인터페이스 (역할)
-public interface MemberRepository {
-    void save(Member member);
-    Member findById(Long id);
-}
-
-// 구현 1: 메모리 저장소
-public class MemoryMemberRepository implements MemberRepository {
-    private static Map<Long, Member> store = new HashMap<>();
-
-    @Override
-    public void save(Member member) {
-        store.put(member.getId(), member);
-    }
-
-    @Override
-    public Member findById(Long id) {
-        return store.get(id);
-    }
-}
-
-// 구현 2: JDBC 저장소 (확장)
-public class JdbcMemberRepository implements MemberRepository {
-    private final DataSource dataSource;
-
-    @Override
-    public void save(Member member) {
-        // JDBC로 저장
-    }
-
-    @Override
-    public Member findById(Long id) {
-        // JDBC로 조회
-    }
-}
-```
-
-```java
-// 클라이언트 코드는 변경 없이 동작
-public class MemberService {
-    private final MemberRepository memberRepository;  // 인터페이스에 의존
-
-    public MemberService(MemberRepository memberRepository) {
-        this.memberRepository = memberRepository;
-    }
-
-    public void join(Member member) {
-        memberRepository.save(member);  // 구현이 바뀌어도 이 코드는 변경 없음
-    }
-}
-```
-
-{{< callout type="warning" >}}
-클라이언트 코드가 구체 클래스를 직접 `new`로 생성하면 OCP는 즉시 깨진다. "확장 포인트"는 반드시 외부 설정(예: `AppConfig`)에서 결정되어야 한다.
-{{< /callout >}}
-
-### 3. LSP (Liskov Substitution Principle) — 리스코프 치환 원칙
-
-> "프로그램의 객체는 정확성을 깨뜨리지 않으면서 하위 타입의 인스턴스로 바꿀 수 있어야 한다."
-
-**왜 필요한가**: 다형성을 보장하려면 하위 타입이 상위 타입의 규약(behavioral contract)을 지켜야 한다. 컴파일러는 타입만 검사하지만 LSP는 "의미"까지 요구한다.
-
-```java
-// ❌ LSP 위반 예시
-public class Rectangle {
-    protected int width;
-    protected int height;
-
-    public void setWidth(int width) { this.width = width; }
-    public void setHeight(int height) { this.height = height; }
-    public int getArea() { return width * height; }
-}
-
-public class Square extends Rectangle {
-    @Override
-    public void setWidth(int width) {
-        this.width = width;
-        this.height = width;  // 정사각형이므로 높이도 변경
-    }
-
-    @Override
-    public void setHeight(int height) {
-        this.height = height;
-        this.width = height;  // 정사각형이므로 너비도 변경
-    }
-}
-
-// 문제 발생!
-Rectangle rect = new Square();
-rect.setWidth(5);
-rect.setHeight(4);
-System.out.println(rect.getArea());  // 예상: 20, 실제: 16
-```
-
-```java
-// ✅ LSP 준수: 인터페이스 규약을 지킴
-public interface Car {
-    void accelerate();  // 엑셀을 밟으면 앞으로 가야 함
-}
-
-public class NormalCar implements Car {
-    @Override
-    public void accelerate() {
-        // 앞으로 이동 (규약 준수)
-    }
-}
-
-// 뒤로 가는 자동차는 LSP 위반!
-public class BackwardCar implements Car {
-    @Override
-    public void accelerate() {
-        // 뒤로 이동 (규약 위반!)
-    }
-}
-```
-
-### 4. ISP (Interface Segregation Principle) — 인터페이스 분리 원칙
-
-> "특정 클라이언트를 위한 인터페이스 여러 개가 범용 인터페이스 하나보다 낫다."
-
-**왜 필요한가**: 크고 두꺼운 인터페이스는 구현체에게 쓰지도 않는 메서드까지 강제한다. 클라이언트 관점에서 필요한 만큼만 노출하면 결합도가 낮아지고 변경 범위도 좁아진다.
-
-```java
-// ❌ 잘못된 예: 범용 인터페이스
-public interface SmartDevice {
-    void print();
-    void scan();
-    void fax();
-    void copy();
-}
-
-// 프린터는 fax 기능이 필요 없음
-public class SimplePrinter implements SmartDevice {
-    @Override
-    public void print() { /* 구현 */ }
-
-    @Override
-    public void scan() { throw new UnsupportedOperationException(); }
-
-    @Override
-    public void fax() { throw new UnsupportedOperationException(); }
-
-    @Override
-    public void copy() { throw new UnsupportedOperationException(); }
-}
-```
-
-```java
-// ✅ 올바른 예: 분리된 인터페이스
-public interface Printer {
-    void print();
-}
-
-public interface Scanner {
-    void scan();
-}
-
-public interface Fax {
-    void fax();
-}
-
-// 필요한 인터페이스만 구현
-public class SimplePrinter implements Printer {
-    @Override
-    public void print() { /* 구현 */ }
-}
-
-public class AllInOnePrinter implements Printer, Scanner, Fax {
-    @Override
-    public void print() { /* 구현 */ }
-
-    @Override
-    public void scan() { /* 구현 */ }
-
-    @Override
-    public void fax() { /* 구현 */ }
-}
-```
-
-### 5. DIP (Dependency Inversion Principle) — 의존관계 역전 원칙
-
-> "프로그래머는 추상화에 의존해야지, 구체화에 의존하면 안 된다."
-
-**왜 필요한가**: 상위 정책(비즈니스 로직)이 하위 구현(인프라·기술 세부사항)에 직접 의존하면 기술이 바뀔 때마다 정책이 흔들린다. 상위와 하위가 공통된 추상(인터페이스)에 의존하면 방향이 "역전"되어 구현 교체가 자유로워진다.
-
-```java
-// ❌ DIP 위반: 구체 클래스에 의존
-public class OrderServiceImpl implements OrderService {
-    // 구체 클래스에 직접 의존
-    private DiscountPolicy discountPolicy = new FixDiscountPolicy();
-
-    public Order createOrder(Long memberId, String itemName, int itemPrice) {
-        int discountPrice = discountPolicy.discount(member, itemPrice);
-        return new Order(memberId, itemName, itemPrice, discountPrice);
-    }
-}
-```
-
-```java
-// ✅ DIP 준수: 추상화(인터페이스)에 의존
-public class OrderServiceImpl implements OrderService {
-    // 인터페이스에만 의존 (구체 클래스를 모름)
-    private final DiscountPolicy discountPolicy;
-
-    // 외부에서 주입받음 (DI)
-    public OrderServiceImpl(DiscountPolicy discountPolicy) {
-        this.discountPolicy = discountPolicy;
-    }
-
-    public Order createOrder(Long memberId, String itemName, int itemPrice) {
-        int discountPrice = discountPolicy.discount(member, itemPrice);
-        return new Order(memberId, itemName, itemPrice, discountPrice);
-    }
-}
-```
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| POJO | 프레임워크의 상속 구조나 실행 방식에 묶이지 않는 객체 | 프레임워크를 띄우지 않고도 만들고 시험할 수 있다 |
+| 역할과 구현 | 약속과 방법을 나눈다 | 쓰는 쪽이 방법의 변경에서 떨어진다 |
+| SRP | 요구하는 쪽으로 나눈다 | 한 요구가 다른 요구의 코드를 깨지 않는다 |
+| OCP | 정한 변화에 대해, 있던 모듈을 고치지 않고 넓힌다 | 고친 모듈은 쓰는 쪽까지 다시 확인해야 한다 |
+| LSP | 하위 타입은 상위 타입의 약속을 의미까지 지킨다 | 갈아 끼울 수 있다는 말의 전제다 |
+| ISP | 쓰는 쪽에 맞춰 인터페이스를 나눈다 | 쓰지 않는 메서드의 변경이 번지지 않는다 |
+| DIP | 규칙은 세부에 직접 의존하지 않고, 둘 다 추상에 의존한다 | 추상의 모양은 쓰는 쪽의 필요가 정한다 |
+| 다형성의 한계 | 구현을 누가 고를지는 정하지 않는다 | 업무 코드가 직접 고르면 구현을 바꿀 때 업무 코드도 고친다 |
+| DI | 필요한 객체를 밖에서 넣어 준다 | 이어지는 객체를 업무 코드 밖에서 바꾼다 |
+| IoC | 만드는 일이나 부르는 흐름을 바깥이 쥔다 | 주입보다 넓은 말이다 |
+| 스프링 컨테이너 | 조립과 관리를 맡는다 | 한곳에서 관리해 순서, 수, 시작과 끝, 끼워 넣기를 얻는다 |
 
 {{< callout type="info" >}}
-**DIP → IoC → DI 의 연결고리**
-
-DIP는 "무엇을 해야 하는가(원칙)"이고, IoC는 "누가 제어를 갖는가(흐름)"이며, DI는 "어떻게 구현하는가(기법)"이다. 스프링 컨테이너는 이 세 개념을 한꺼번에 실현한다. DIP를 지키려면 구현 선택권을 외부로 넘겨야 하고(IoC), 그 선택을 실제로 주입해 주는 장치가 DI이다.
+**용어 정리**
+- **POJO**: 특정 프레임워크의 상속 구조나 실행 방식에 묶이지 않는 평범한 자바 객체
+- **침투성**: 프레임워크의 요구가 업무 코드에 스며드는 성질
+- **다형성**: 같은 타입으로 부른 메서드가 실제 객체의 클래스에 따라 다르게 동작하는 성질
+- **SOLID**: 단일 책임, 개방-폐쇄, 리스코프 치환, 인터페이스 분리, 의존관계 역전
+- **의존관계**: 한쪽이 자기 일을 하려고 다른 쪽의 타입이나 기능을 필요로 하는 관계. 소스 코드의 것과 실행할 때의 것이 있다
+- **조립 코드**: 객체를 만들고 서로 이어 주는 일만 하는 코드
+- **의존관계 주입 (DI)**: 필요한 객체를 스스로 만들지 않고 밖에서 받는 방법
+- **제어의 역전 (IoC)**: 객체의 생성이나 호출의 흐름을 바깥이 쥐는 것
+- **컨테이너**: 객체를 만들고 이어 주고 관리하는 쪽. 스프링에서는 그 객체를 빈이라 부른다
+- **AOP**: 여러 곳에 되풀이되는 부가 기능을 업무 코드에서 떼어 내 끼워 넣는 방법
 {{< /callout >}}
-
----
-
-## OCP와 DIP 위반 문제 해결
-
-### 문제 상황
-
-역할과 구현을 분리하더라도 클라이언트 코드가 구체 클래스를 직접 선택하면 OCP와 DIP를 위반한다.
-
-```java
-public class OrderServiceImpl implements OrderService {
-    // 인터페이스에 의존하지만...
-    // private DiscountPolicy discountPolicy = new FixDiscountPolicy();
-
-    // 구현체 변경 시 클라이언트 코드를 수정해야 함 → OCP 위반!
-    private DiscountPolicy discountPolicy = new RateDiscountPolicy();
-}
-```
-
-### 해결: 관심사의 분리
-
-객체 생성 및 연관관계 설정을 담당하는 별도의 설정 클래스가 필요하다.
-
-```java
-// 설정 클래스: "공연 기획자" 역할
-@Configuration
-public class AppConfig {
-
-    @Bean
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
-
-    @Bean
-    public OrderService orderService() {
-        return new OrderServiceImpl(memberRepository(), discountPolicy());
-    }
-
-    @Bean
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
-
-    @Bean
-    public DiscountPolicy discountPolicy() {
-        // 할인 정책 변경 시 이곳만 수정하면 됨
-        return new RateDiscountPolicy();
-    }
-}
-```
-
-```java
-// 클라이언트 코드: 구체 클래스를 전혀 모름
-public class OrderServiceImpl implements OrderService {
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    // 생성자를 통해 주입받음 (무엇이 주입될지 모름)
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-### 의존관계 다이어그램
-
-**변경 전 (DIP 위반)**
-
-```
-┌──────────────┐
-│ OrderService │
-│    Impl      │
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│DiscountPolicy│  (인터페이스)
-└──────────────┘
-       ▲
-       │ new
-┌──────────────┐
-│ FixDiscount  │  (구체 생성)
-│   Policy     │
-└──────────────┘
-```
-
-**변경 후 (DIP 준수)**
-
-```
-┌──────────────┐      ┌──────────────┐
-│ OrderService │─────▶│DiscountPolicy│
-│    Impl      │      │ (인터페이스)  │
-└──────▲───────┘      └──────────────┘
-       │ 주입
-┌──────┴───────┐
-│  AppConfig   │  구현 선택·주입
-└──────────────┘
-```
-
----
-
-## 정리
-
-### 스프링과 객체 지향
-
-- 스프링은 **좋은 객체 지향 애플리케이션**을 개발할 수 있게 도와주는 프레임워크다.
-- **DI 컨테이너**를 통해 OCP, DIP를 지키면서 개발할 수 있다.
-- 클라이언트 코드 변경 없이 기능을 확장할 수 있다.
-
-### SOLID 원칙 요약
-
-| 원칙 | 핵심 내용 | 스프링 지원 |
-|:-----|:---------|:------------|
-| SRP | 한 클래스는 하나의 책임 | - |
-| OCP | 확장에 열림, 변경에 닫힘 | DI로 구현체 교체 용이 |
-| LSP | 하위 타입 대체 가능 | 인터페이스 기반 설계 권장 |
-| ISP | 인터페이스 분리 | - |
-| DIP | 추상화에 의존 | DI 컨테이너로 자동 주입 |
-
-### 핵심 인용구
-
-> "스프링은 다음 기술로 다형성 + OCP, DIP를 가능하게 지원한다."
-> - DI (Dependency Injection): 의존관계 주입
-> - DI 컨테이너 제공
-
----
-
-## 참고 자료
-
-- [스프링 공식 문서](https://docs.spring.io/spring-framework/reference/)
-- [SOLID 원칙 - Wikipedia](https://en.wikipedia.org/wiki/SOLID)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)

@@ -14,7 +14,7 @@ sidebar:
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [SOLID 원칙](01-spring-core-solid) | 스프링의 탄생 배경과 객체 지향 설계 |
+| [SOLID 원칙](01-spring-core-solid) | 역할과 구현의 분리, SOLID, 제어의 역전과 주입 |
 | [컨테이너와 빈](02-spring-container-bean) | ApplicationContext, 빈 등록과 조회 |
 | [싱글톤](03-spring-singleton-container) | 싱글톤 패턴과 @Configuration |
 | [컴포넌트 스캔](04-spring-component-scan) | 자동 빈 등록과 필터 |
