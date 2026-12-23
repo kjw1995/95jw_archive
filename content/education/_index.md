@@ -56,7 +56,7 @@ cascade:
 | [싱글톤](spring/03-spring-singleton-container) | 싱글톤 빈과 무상태, 프록시 |
 | [컴포넌트 스캔](spring/04-spring-component-scan) | 표시를 찾아 등록하기, 범위와 필터 |
 | [의존관계 주입](spring/05-spring-dependency-injection) | 생성자 주입과 @Autowired |
-| [빈 생명주기](spring/06-spring-bean-lifecycle) | 초기화와 소멸 콜백 |
+| [빈 생명주기](spring/06-spring-bean-lifecycle) | 준비와 정리의 때, 콜백의 차례 |
 | [빈 스코프](spring/07-spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
 | [SpEL](spring/08-spring-spel) | 표현식 언어 |
 | [Spring Batch](spring/batch/) | 배치 처리 기초 |

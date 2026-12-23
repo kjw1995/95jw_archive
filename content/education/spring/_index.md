@@ -19,7 +19,7 @@ sidebar:
 | [싱글톤](03-spring-singleton-container) | 하나를 함께 쓰는 까닭, 무상태, @Configuration의 프록시 |
 | [컴포넌트 스캔](04-spring-component-scan) | 표시를 찾아 등록하기, 범위와 필터, 이름 충돌 |
 | [의존관계 주입](05-spring-dependency-injection) | 생성자 주입, @Autowired |
-| [빈 생명주기](06-spring-bean-lifecycle) | 초기화와 소멸 콜백 |
+| [빈 생명주기](06-spring-bean-lifecycle) | 준비와 정리의 때, 콜백을 적는 세 방법과 차례 |
 | [빈 스코프](07-spring-bean-scope) | 싱글톤, 프로토타입, 프록시 |
 | [SpEL](08-spring-spel) | 표현식 언어 |
 

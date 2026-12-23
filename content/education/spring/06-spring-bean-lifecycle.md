@@ -1,7 +1,7 @@
 ---
 title: "06. 빈 생명주기 콜백"
-description: "스프링 빈의 생명주기와 초기화/소멸 콜백 설정 방법을 상세히 알아본다"
-summary: "@PostConstruct, @PreDestroy, InitializingBean, DisposableBean, @Bean initMethod/destroyMethod"
+description: "빈이 일할 준비를 마치는 때와 자원을 내려놓는 때. 생성과 초기화를 나누는 까닭과 콜백을 적는 세 방법"
+summary: "@PostConstruct와 @PreDestroy, initMethod와 destroyMethod, 콜백의 순서, 소멸이 불리지 않는 경우"
 date: 2025-01-06
 weight: 6
 aliases:
@@ -10,424 +10,309 @@ draft: false
 toc: true
 ---
 
-## 1. 빈 생명주기 콜백이 필요한 이유
+어떤 객체는 만들어졌다고 바로 일할 수 있는 것이 아니다. 받은 값으로 쓸 자료를 미리 갖추거나 외부에 연결을 맺어야 하고, 끝날 때는 맺은 연결을 끊어야 한다. 빈을 만들고 없애는 것이 컨테이너이므로, 준비할 때와 정리할 때를 아는 것도 컨테이너다. 컨테이너는 그때에 빈의 메서드를 불러 준다. 이것이 생명주기 콜백이다. 이 장은 그때가 언제이고, 콜백을 어떻게 적으며, 어떤 때에 불리지 않는지를 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### 초기화와 정리 작업
+첫째, **만드는 일과 준비하는 일은 다르다.** 생성자는 객체를 올바른 상태로 만들고, 준비는 필요한 것을 모두 받은 뒤에 한다.
 
-데이터베이스 커넥션 풀이나 네트워크 소켓처럼 비용이 큰 리소스는 애플리케이션 시작 시점에 미리 연결을 맺어두고, 종료 시점에 안전하게 끊어주는 로직이 필요하다. 스프링은 이 시점에 개발자의 코드를 실행해주는 **생명주기 콜백**을 제공한다.
+둘째, **때를 아는 것은 컨테이너이고, 할 일을 아는 것은 빈이다.** 빈은 할 일을 메서드로 적어 두고, 부르는 것은 컨테이너에 맡긴다.
+
+셋째, **컨테이너는 자기가 끝까지 맡은 빈만 정리한다.** 컨테이너가 끝까지 맡지 않는 객체는 그 수명을 맡은 쪽이 정리한다.
+
+---
+
+## 1. 생성과 초기화
+
+### 1.1 받기 전에 쓰면
 
 ```java
-public class NetworkClient {
+class Settings {
+  String url() {
+    return "http://pay.example.com";
+  }
+}
 
-    private String url;
+class EagerClient {
+  @Autowired
+  Settings settings;
 
-    public NetworkClient() {
-        System.out.println("생성자 호출, url = " + url);
-        connect();
-        call("초기화 연결 메시지");
-    }
+  EagerClient() {
+    // 받기 전이라 비어 있다
+    connect(settings);
+  }
 
-    public void setUrl(String url) {
-        this.url = url;
-    }
-
-    public void connect() {
-        System.out.println("connect: " + url);
-    }
-
-    public void call(String message) {
-        System.out.println("call: " + url + ", msg=" + message);
-    }
-
-    public void disconnect() {
-        System.out.println("close: " + url);
-    }
+  void connect(Settings s) {
+    // s가 null이다
+  }
 }
 ```
 
+필드나 수정자로 받는 의존은 객체가 만들어진 뒤에 들어온다. 생성자가 도는 동안에는 비어 있으므로, 거기서 쓰면 빈 값을 쓰게 된다. 생성자로 받으면 이 문제는 없다. 그래도 생성자에서 연결까지 맺는 것이 알맞은지는 다른 문제다.
+
+| 구분 | 생성자 | 초기화 콜백 | 왜 |
+|:----|:----|:-------|:---|
+| 하는 일 | 객체가 성립하는 데 필요한 상태를 만든다 | 받은 것을 확인하고, 그것으로 자료와 연결을 갖춘다 | 앞의 것은 객체로 있기 위한 일이고, 뒤의 것은 일하기 위한 준비다 |
+| 도는 때의 빈 | 필드와 수정자 주입이 끝나지 않았다 | 주입이 끝났다 | 준비에 필요한 것이 모두 있어야 한다 |
+| 실패하면 | 객체가 없다 | 객체는 있지만 빈으로 쓰이지 않는다 | 어느 쪽이든 컨테이너는 그 빈을 내놓지 않는다 |
+| 컨테이너 없이 만들 때 | 함께 돈다 | 돌지 않는다. 직접 불러야 한다 | 테스트에서 연결 없이 객체만 만들 수 있다 |
+
+첫째 원리다. 생성자가 값을 받아 필드에 넣는 데서 끝나면, 객체를 만드는 일은 가볍고 실패할 까닭도 적다. 연결은 맺는 때를 따로 정할 수 있다. 생성자로 받은 값을 확인하거나 간단히 계산하는 일까지 콜백으로 옮길 필요는 없다. 나눌 까닭이 있는 것은 주입이 모두 끝나야 할 수 있는 일과, 바깥 자원을 잡는 일이다.
+
+### 1.2 빈 하나의 일생
+
+```text
+ 객체 생성과 생성자 주입
+   │
+   ▼
+ 필드와 메서드 주입
+   │
+   ▼
+ 초기화 콜백
+   │
+   ▼
+ 쓰임
+   │
+   ▼
+ 소멸 콜백
+   │
+   ▼
+ 컨테이너가 놓음
+```
+
+싱글톤은 미루라고 적지 않으면 컨테이너가 시작할 때 위쪽 세 단계를 거치고, 컨테이너가 닫힐 때 아래쪽 두 단계를 거친다. 만들기를 미룬 빈은 필요해졌을 때 위쪽 세 단계를 거친다. 단계는 빈마다 따로 나아간다. 모든 빈을 만들고 나서 모든 빈을 초기화하는 것이 아니라, 한 빈이 초기화까지 마친 뒤에 다음 빈이 만들어지기도 한다.
+
+---
+
+## 2. 콜백을 적는 세 방법
+
+둘째 원리다. 때는 컨테이너가 알고 있으므로, 빈은 무엇을 부를지만 알려 준다.
+
+### 2.1 애노테이션
+
 ```java
+class PaymentClient {
+  final Settings settings;
+  boolean connected;
+
+  PaymentClient(Settings settings) {
+    this.settings = settings;
+  }
+
+  @PostConstruct
+  void connect() {
+    connected = true;
+  }
+
+  @PreDestroy
+  void disconnect() {
+    connected = false;
+  }
+}
+```
+
+`@PostConstruct`와 `@PreDestroy`는 스프링이 아니라 자카르타 표준의 애노테이션이다. 클래스는 스프링의 타입을 알지 못하고, 메서드의 이름도 마음대로 짓는다. 이 표시를 읽어 부르는 일은 컨테이너의 후처리기가 한다.
+
+### 2.2 `@Bean`의 속성
+
+```java
+class LegacyPool {
+  void warmUp() { }
+  void release() { }
+}
+
 @Configuration
-static class LifeCycleConfig {
-    @Bean
-    public NetworkClient networkClient() {
-        NetworkClient client = new NetworkClient();
-        client.setUrl("http://hello-spring.dev");
-        return client;
-    }
+class PoolConfig {
+
+  @Bean(initMethod = "warmUp",
+     destroyMethod = "release")
+  LegacyPool pool() {
+    return new LegacyPool();
+  }
 }
 ```
 
+고칠 수 없는 클래스에는 애노테이션을 붙일 수 없다. 부를 메서드의 이름을 설정에 적으면, 클래스를 그대로 두고 콜백을 건다. 이름은 문자열이라, 틀리면 컴파일할 때가 아니라 그 빈을 만들 때 드러난다.
+
+### 2.3 인터페이스
+
+```java
+class CallbackClient implements
+    InitializingBean, DisposableBean {
+  @Override
+  public void afterPropertiesSet() {
+    // 준비한다
+  }
+
+  @Override
+  public void destroy() {
+    // 정리한다
+  }
+}
 ```
-생성자 호출, url = null
-connect: null
-call: null, msg=초기화 연결 메시지
+
+| 방법 | 적는 곳 | 스프링에 묶이나 | 왜 |
+|:----|:-----|:--------|:---|
+| `@PostConstruct`, `@PreDestroy` | 클래스의 메서드 | 묶이지 않는다. 표준 애노테이션만 안다 | 클래스가 자기 준비를 스스로 말한다. 다른 컨테이너도 이 표준을 따르면 같은 뜻으로 읽는다 |
+| `@Bean`의 `initMethod`, `destroyMethod` | 설정 | 묶이지 않는다 | 클래스를 고치지 않아도 된다. 대신 클래스만 보아서는 콜백이 있는지 모른다 |
+| `InitializingBean`, `DisposableBean` | 클래스가 구현 | 묶인다 | 이름과 모양이 정해져 있고 스프링의 타입이 코드에 들어온다. 스프링 자신의 클래스처럼 어차피 스프링에 묶인 코드에 맞는다 |
+
+세 방법을 한 빈에 함께 쓰면 애노테이션, 인터페이스, `@Bean`의 속성 차례로 불리고, 소멸도 같은 차례다. 같은 메서드를 두 방법으로 가리키면 한 번만 불린다. 준비하는 코드가 여러 방법에 흩어지면, 코드만 보아서는 무엇이 먼저인지 알 수 없고 이 규칙까지 알아야 한다.
+
+---
+
+## 3. 소멸 메서드의 추론
+
+`@Bean`에 `destroyMethod`를 적지 않아도 컨테이너는 돌려받은 객체를 살펴본다. 매개변수가 없는 공개 메서드 `close`와 `shutdown`을 차례로 찾아, 먼저 찾은 하나를 소멸 콜백으로 삼는다. 다만 객체가 `DisposableBean`을 구현했으면 찾지 않는다. 정리하는 방법을 이미 말했기 때문이다. 추론은 소멸에만 있다. `init`이라는 이름의 메서드가 있어도 초기화 콜백이 되지는 않는다.
+
+| 빈 | 닫을 때 | 왜 |
+|:--|:----|:---|
+| `@Bean`으로 등록, 공개된 `close()`나 `shutdown()`이 있다 | 부른다 | 연결을 쥔 라이브러리의 객체는 이런 이름의 메서드를 갖는 것이 관례다. 적는 것을 잊어도 자원이 정리된다 |
+| `AutoCloseable`을 구현했다 | 부른다 | 닫을 수 있다는 것이 타입에 드러나 있다. 스캔으로 등록해도 마찬가지다 |
+| 스캔으로 등록, `close()`가 있지만 `AutoCloseable`이 아니다 | 부르지 않는다 | 이름만으로 찾는 것은 `@Bean`의 기본값이다. 내 클래스에는 `@PreDestroy`로 뜻을 직접 적을 수 있어 짐작할 까닭이 적다 |
+| `@Bean(destroyMethod = "")` | 추론으로는 부르지 않는다. `AutoCloseable`이어도 그렇다 | 짐작하지 말라고 적은 것이다. `@PreDestroy`나 `DisposableBean`으로 직접 적은 콜백은 그대로 불린다 |
+
+추론을 꺼야 하는 자리는 컨테이너가 닫으면 안 되는 객체다. 다른 곳에서 수명을 관리하는 자원을 빈으로 빌려 왔다면, 이 컨테이너가 닫힐 때 그것까지 닫아서는 안 된다. 셋째 원리의 다른 면이다. 누가 만들었는지가 아니라 누가 끝까지 맡았는지가 정리할 쪽을 정한다.
+
+반대로 `close`라는 이름의 메서드가 자원을 놓는 일이 아니라 "가게 문을 닫는다" 같은 업무라면, 컨테이너가 닫힐 때 그 업무가 저절로 돌게 된다. 이름이 우연히 맞아도 추론은 가리지 않는다.
+
+---
+
+## 4. 차례
+
+### 4.1 빈 하나 안에서
+
+둘째 원리에서 말한 때를 자세히 본다. 초기화 콜백의 앞뒤에는 컨테이너의 다른 일이 있다.
+
+```text
+ 객체 생성과 생성자 주입
+   │
+   ▼
+ 필드와 메서드 주입
+   │
+   ▼
+ 후처리기: 초기화 앞
+ (@PostConstruct는 여기서 불린다)
+   │
+   ▼
+ afterPropertiesSet, initMethod
+   │
+   ▼
+ 후처리기: 초기화 뒤
+ (프록시로 감싸는 일은 여기서)
+   │
+   ▼
+ 다른 빈에게 건넨다
 ```
+
+빈이 자기 이름이나 컨테이너를 받으려고 `Aware` 계열의 인터페이스를 구현했다면, 그것을 받는 일도 초기화 콜백보다 앞선다.
+
+트랜잭션 같은 기능을 더하는 프록시는 초기화가 끝난 뒤에 씌워진다. 그래서 초기화 콜백 메서드에 그런 기능을 붙여도 걸리지 않는다. 컨테이너가 부르는 것은 감싸기 전의 객체다. 콜백 안에서 자기 메서드를 부르는 것도 마찬가지인데, 이쪽은 때와 관계가 없다. 객체가 자기 메서드를 직접 부르면 초기화가 끝난 뒤에도 프록시를 거치지 않는다.
+
+초기화가 끝난 싱글톤은, 그때까지 채운 값이 다른 스레드에서도 보이도록 건네진다. 그 뒤에 값이 바뀌면, 바뀐 값이 다른 스레드에서 보이는 것까지 컨테이너가 보장하지는 않는다.
+
+### 4.2 빈 사이에서
+
+| 때 | 차례 | 왜 |
+|:--|:---|:---|
+| 초기화 | 필요한 빈이 먼저 마치고, 그것을 받는 빈이 나중에 마친다 | 준비되지 않은 것을 받으면 준비에 쓸 수 없다 |
+| 소멸 | 받은 빈이 먼저, 필요했던 빈이 나중 | 정리하는 동안에도 받은 것을 쓸 수 있어야 한다. 마지막 기록을 남기려면 연결이 살아 있어야 한다 |
+
+서로를 필요로 하는 고리가 없는 싱글톤끼리의 이야기다. 앞의 것은 초기화를 마치는 차례이지 생성자가 도는 차례가 아니다. 필드로 받는 빈은 자기 생성자가 먼저 돌고, 넣을 것을 찾을 때 필요한 빈이 만들어지기도 한다.
+
+주입으로 이어지지 않았지만 차례가 필요한 빈도 있다. 한 빈이 파일을 만들고 다른 빈이 그 파일을 읽는 경우처럼, 의존이 코드에 드러나지 않는 관계다. `@DependsOn`은 그런 의존을 적는 자리이고, 초기화와 소멸의 차례에 함께 반영된다.
+
+### 4.3 다른 빈까지 준비된 뒤에
+
+초기화 콜백은 자기 빈이 준비됐다는 것만 말한다. 다른 빈들은 만들어지지 않았을 수도 있다. 다른 빈까지 준비된 뒤에 할 일은 다른 자리에 적는다. 컨테이너가 시작할 때 미리 만드는 싱글톤과 자동으로 시작하는 빈을 기준으로, 아래로 갈수록 늦다.
+
+| 자리 | 도는 때 | 맞는 일 | 왜 |
+|:----|:-----|:----|:---|
+| 초기화 콜백 | 자기 주입이 끝났을 때 | 자기 자원의 준비 | 자기 것만 있으면 된다 |
+| `SmartInitializingSingleton` | 미루지 않은 싱글톤이 모두 만들어졌을 때 | 다른 빈들을 살펴 등록하는 일 | 미루지 않은 싱글톤은 초기화와 프록시까지 갖춰져 있다 |
+| `SmartLifecycle` | 그 뒤에 시작하고, 닫을 때는 소멸 콜백보다 먼저 멈춘다 | 요청이나 메시지를 받기 시작하고 그만 받는 일 | 받는 문을 먼저 닫아야, 자원을 정리하는 동안 새 일이 들어오지 않는다 |
+| `ContextRefreshedEvent`를 듣기 | 위의 시작까지 끝났을 때 | 준비된 애플리케이션으로 하는 첫 일 | 컨테이너의 시작이 끝났음을 알리는 이벤트다 |
+
+`SmartLifecycle`의 정지는 소멸이 아니다. 빈은 그대로 있고, 멈춘 것은 다시 시작할 수 있다. 서로 의존하지 않는 빈끼리는 단계 값이 작은 쪽이 먼저 시작하고 나중에 멈춘다.
+
+초기화 콜백이 끝나야 그 빈의 준비가 끝난다. 콜백에서 오래 걸리는 일을 하면 그 빈을 기다리는 쪽이 늦어진다. 시작할 때 만드는 빈이라면 컨테이너의 시작도 늦어진다. 준비되지 않은 빈을 내놓지 않는다는 약속의 값이다.
+
+---
+
+## 5. 소멸이 불리지 않는 때
+
+셋째 원리다. 소멸 콜백은 컨테이너가 맡은 빈을 정리할 때 불린다. 싱글톤이라면 컨테이너가 닫힐 때다. 정리하는 과정을 거치지 않거나 맡은 빈이 아니면 불리지 않는다.
+
+| 경우 | 소멸 콜백 | 왜 |
+|:----|:------|:---|
+| 컨테이너를 닫지 않고 프로그램이 끝남 | 불리지 않는다 | 닫으라는 말을 받지 못했다. 자바가 끝날 때 닫도록 종료 훅을 등록할 수 있고, 스프링 부트는 이것을 기본으로 한다 |
+| 프로세스가 강제로 죽음 | 불리지 않는다 | 자바 코드가 돌 틈이 없다 |
+| 프로토타입 빈 | 초기화는 불리고 소멸은 불리지 않는다 | 컨테이너는 만들어 건넨 뒤 붙들고 있지 않다. 언제 다 썼는지는 받은 쪽만 안다 |
+| `new`로 만들고 컨테이너에 맡기지 않은 객체 | 둘 다 불리지 않는다 | 컨테이너가 모르는 객체다. `@Bean` 메서드가 `new`로 만들어 돌려준 객체는 맡긴 것이다 |
+| 초기화에 실패한 빈 | 그 빈의 소멸은 불리지 않는다. 그 실패로 컨테이너의 시작이 취소되면, 앞서 준비를 마친 싱글톤의 것은 불린다 | 준비가 끝난 것만 정리할 대상으로 적어 둔다 |
+
+마지막 줄에서 조심할 것이 있다. 초기화 콜백이 연결을 둘 맺다가 둘째에서 실패하면, 첫째 연결은 소멸 콜백이 정리해 주지 않는다. 콜백 안에서 맺은 것은 실패할 때 그 안에서 되돌려야 한다.
 
 {{< callout type="warning" >}}
-생성자 시점에는 아직 `setUrl()` 이 호출되지 않았기 때문에 `url` 이 `null` 이다. 즉, 의존관계 주입이 끝나지 않은 상태에서 초기화 작업을 하면 정상 동작할 수 없다. 초기화는 DI 완료 이후 시점에 수행해야 한다.
+**소멸 콜백은 정리의 기회이지 보장이 아니다.** 정전이나 강제 종료에서는 불리지 않는다. 연결을 끊거나 남은 작업을 마무리하는 일은 콜백에 맡길 수 있다. 반드시 남아야 하는 자료의 보존을 이 콜백 한 번에만 맡기면, 불리지 않았을 때 그 자료를 잃는다.
 {{< /callout >}}
+
+한 빈의 소멸 콜백이 예외를 던져도 컨테이너는 나머지 빈의 정리를 이어 간다. 컨테이너가 시작할 때와 반대다. 시작할 때는 하나라도 준비되지 않으면 멈추는 것이 안전하고, 닫을 때는 하나가 실패해도 나머지를 정리하는 것이 낫다.
 
 ---
 
-## 2. 스프링 빈의 생명주기
+## 6. 무엇을 어디에 두나
 
-### 전체 흐름
+첫째 원리로 만드는 일과 준비하는 일을 가르고, 셋째 원리로 누가 정리할지를 가른다.
 
-```
-  스프링 컨테이너 생성
-         │
-         ▼
-     빈 인스턴스 생성
-         │
-         ▼
-     의존관계 주입 (DI)
-         │
-         ▼
-     초기화 콜백
-         │
-         ▼
-       사용 중
-         │
-         ▼
-     소멸 전 콜백
-         │
-         ▼
-    컨테이너 종료
-```
+| 할 일 | 자리 | 왜 |
+|:----|:---|:---|
+| 필수 의존을 받고 값을 확인 | 생성자 | 틀린 값으로는 객체가 만들어지지 않는다 |
+| 내 클래스의 연결을 맺고 끊기 | `@PostConstruct`, `@PreDestroy` | 클래스 안에서 짝이 보인다 |
+| 라이브러리 객체의 준비와 정리 | `initMethod`와 `destroyMethod` | 클래스를 고칠 수 없다. 소멸 메서드는 추론에 맡길 수도 있다 |
+| 주입받지 않은 다른 빈까지 준비돼야 하는 일 | 4.3절의 뒤쪽 자리 | 초기화 때에는 다른 빈이 없을 수 있다 |
+| 업무 자료의 저장 | 업무가 일어난 때 | 닫히는 때에 맡기면 잃을 수 있다 |
+| 빌려 온 자원 | 정리하지 않는다 | 수명을 맡은 쪽이 정리한다 |
 
-### 생성과 초기화의 분리
+초기화 콜백과 `@PreDestroy` 메서드에는 매개변수를 적을 수 없다. 콜백은 주입을 받는 자리가 아니고, 필요한 것은 이미 주입으로 받았다. 콜백이 길어지고 갈래가 많아지면, 그 준비 자체가 하나의 책임이라는 뜻일 수 있다. 준비하는 일을 맡은 클래스를 따로 두고 그것을 주입받으면, 쓰는 클래스에는 준비된 것만 들어온다.
 
-| 단계 | 역할 |
-|:---|:---|
-| 생성자 | 필수 파라미터 세팅, 메모리 할당, 객체 구성 |
-| 초기화 콜백 | 주입된 의존성을 활용한 외부 연결, 무거운 작업 |
+---
+
+## 7. 빈 하나를 따라가기
+
+2.1절의 `PaymentClient`와 그것이 받는 `Settings`를 미루지 않은 싱글톤으로 등록했다고 하자. `PaymentClient`가 시작부터 끝까지 지나는 길이다.
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 컨테이너 시작 | `Settings`를 먼저 만들고 초기화한다 | `PaymentClient`의 생성자가 그것을 받는다 |
+| 생성자 | `settings`가 채워지고, `connected`는 거짓이다 | 받기만 했고 연결하지 않았다 |
+| 주입 | 더 넣을 것이 없다 | 필드나 메서드로 받는 것이 없다 |
+| `connect()` | `connected`가 참이 된다 | 컨테이너가 `@PostConstruct`를 보고 부른다 |
+| 다른 빈에 들어감 | 연결된 클라이언트를 받는다 | 초기화가 끝난 뒤에 건네진다 |
+| 컨테이너 닫기 | 이 클라이언트를 받은 빈이 먼저 정리된다 | 정리하는 동안에도 클라이언트를 쓸 수 있다 |
+| `disconnect()` | `connected`가 거짓이 된다 | 컨테이너가 `@PreDestroy`를 보고 부른다 |
+| `Settings` | `PaymentClient`가 정리된 뒤에 놓인다 | 끊는 동안에도 설정이 필요할 수 있다 |
+
+받는 일과 연결하는 일이 다른 때에 일어났고(첫째 원리), 클래스는 할 일만 적고 때는 컨테이너가 정했으며(둘째 원리), 컨테이너가 닫혔기에 끊는 일이 불렸다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 생성과 초기화 | 객체가 성립하게 하는 일 / 일할 준비를 갖추는 일 | 필요한 것을 모두 받은 뒤에 준비한다 |
+| 콜백 | 때는 컨테이너가, 할 일은 빈이 안다 | 만들고 닫는 것이 컨테이너다 |
+| `@PostConstruct`, `@PreDestroy` | 내 클래스의 준비와 정리 | 표준이라 스프링의 타입에 묶이지 않는다 |
+| `initMethod`, `destroyMethod` | 고칠 수 없는 클래스의 준비와 정리 | 이름을 설정에 적는다 |
+| 추론 | `@Bean`은 `close`나 `shutdown`을, 스캔한 빈은 `AutoCloseable`의 `close`를 부른다 | 적는 것을 잊어도 정리된다. 빌려 온 자원이면 꺼야 한다 |
+| 소멸의 차례 | 받은 빈이 먼저, 필요했던 빈이 나중 | 정리하는 동안 받은 것을 쓸 수 있다 |
+| 초기화 콜백의 범위 | 자기 빈의 준비까지 | 다른 빈과 프록시는 없을 수 있다 |
+| 프로토타입 | 초기화만 불린다 | 컨테이너가 끝을 모른다 |
+| 소멸의 한계 | 정리하는 과정을 거쳐야 불린다 | 정리의 기회이지 보장이 아니다 |
 
 {{< callout type="info" >}}
-생성자에서 바로 커넥션을 열거나 외부 API 를 호출하면, (1) 아직 DI 가 끝나지 않아 필드가 `null` 일 수 있고, (2) 객체 생성과 리소스 연결이 뒤섞여 테스트가 어려워진다. **생성과 초기화는 분리**하는 것이 유지보수 관점에서 유리하다.
+**용어 정리**
+- **생명주기 콜백**: 빈의 정해진 때에 컨테이너가 불러 주는 메서드
+- **초기화 콜백 / 소멸 콜백**: 주입이 끝난 뒤에 불리는 것 / 컨테이너가 빈을 정리할 때 불리는 것
+- **소멸 메서드 추론**: 따로 적지 않아도 `@Bean`이 돌려준 객체의 `close`나 `shutdown`, `AutoCloseable`의 `close`를 소멸 콜백으로 삼는 것
+- **후처리기**: 빈의 초기화 앞뒤에 끼어들어 다듬거나 바꾸는 빈
+- **종료 훅**: 자바 프로그램이 끝날 때 돌도록 등록해 둔 코드
+- **`@DependsOn`**: 주입으로 드러나지 않는 의존을 적어 차례를 정하는 표시
 {{< /callout >}}
-
-```java
-public class NetworkClient {
-
-    private String url;
-
-    public NetworkClient() {
-        System.out.println("생성자 호출, url = " + url);
-    }
-
-    public void setUrl(String url) { this.url = url; }
-
-    // 초기화: 외부 연결 담당
-    public void init() {
-        System.out.println("init");
-        connect();
-        call("초기화 연결 메시지");
-    }
-
-    // 소멸: 연결 종료 담당
-    public void close() {
-        System.out.println("close");
-        disconnect();
-    }
-}
-```
-
----
-
-## 3. 생명주기 콜백의 3가지 방법
-
-스프링은 아래 세 가지 방법을 제공한다.
-
-### 방법 1: InitializingBean / DisposableBean 인터페이스
-
-스프링 초창기 방식이며, 지금은 거의 쓰지 않는다.
-
-```java
-public class NetworkClient
-    implements InitializingBean, DisposableBean {
-
-    private String url;
-
-    public NetworkClient() { }
-
-    public void setUrl(String url) { this.url = url; }
-
-    @Override
-    public void afterPropertiesSet() throws Exception {
-        // DI 완료 시점에 호출
-        connect();
-        call("초기화 연결 메시지");
-    }
-
-    @Override
-    public void destroy() throws Exception {
-        // 빈 소멸 시점에 호출
-        disconnect();
-    }
-}
-```
-
-### 방법 2: @Bean 의 initMethod / destroyMethod
-
-설정 정보에 초기화/소멸 메서드 이름을 지정한다.
-
-```java
-public class NetworkClient {
-
-    public void init() {
-        connect();
-        call("초기화 연결 메시지");
-    }
-
-    public void close() {
-        disconnect();
-    }
-}
-```
-
-```java
-@Configuration
-static class LifeCycleConfig {
-
-    @Bean(initMethod = "init", destroyMethod = "close")
-    public NetworkClient networkClient() {
-        NetworkClient client = new NetworkClient();
-        client.setUrl("http://hello-spring.dev");
-        return client;
-    }
-}
-```
-
-#### destroyMethod 의 추론 기능
-
-`@Bean` 의 `destroyMethod` 기본값은 `"(inferred)"` 이다. 스프링은 `close` 또는 `shutdown` 이라는 이름의 메서드를 자동으로 찾아 호출한다.
-
-```java
-// HikariDataSource 는 close() 를 가지고 있음 → 자동 호출됨
-@Bean
-public DataSource dataSource() {
-    return new HikariDataSource(config);
-}
-
-// 추론 기능을 끄고 싶다면
-@Bean(destroyMethod = "")
-public NetworkClient networkClient() { /* ... */ }
-```
-
-### 방법 3: @PostConstruct / @PreDestroy (권장)
-
-가장 간단하고 널리 쓰이는 방법이다. `jakarta.annotation` (또는 스프링 부트 2.x 이하는 `javax.annotation`) 패키지의 표준 애노테이션을 사용한다.
-
-```java
-public class NetworkClient {
-
-    @PostConstruct
-    public void init() {
-        connect();
-        call("초기화 연결 메시지");
-    }
-
-    @PreDestroy
-    public void close() {
-        disconnect();
-    }
-}
-```
-
-```java
-@Configuration
-static class LifeCycleConfig {
-
-    @Bean // initMethod / destroyMethod 불필요
-    public NetworkClient networkClient() {
-        NetworkClient client = new NetworkClient();
-        client.setUrl("http://hello-spring.dev");
-        return client;
-    }
-}
-```
-
-| 버전 | 패키지 |
-|:---|:---|
-| 스프링 부트 2.x | `javax.annotation.PostConstruct` |
-| 스프링 부트 3.0+ | `jakarta.annotation.PostConstruct` |
-
-{{< callout type="info" >}}
-`@PostConstruct` 와 `@PreDestroy` 는 JSR-250 자바 표준이다. 스프링이 아닌 다른 DI 컨테이너에서도 동작하며, 컴포넌트 스캔과도 자연스럽게 어울린다.
-{{< /callout >}}
-
----
-
-## 4. 세 가지 방법 비교
-
-| 방법 | 장점 | 단점 | 사용 시점 |
-|:---|:---|:---|:---|
-| 인터페이스 구현 | 별도 설정 없이 자동 인식 | 스프링에 강결합, 메서드 이름 고정, 외부 라이브러리 적용 불가 | 거의 사용 안 함 |
-| `@Bean` 속성 | 메서드명 자유, **외부 라이브러리에도 적용 가능** | 설정 파일과 구현이 분리됨 | 외부 라이브러리 초기화/정리 |
-| `@PostConstruct` / `@PreDestroy` | 자바 표준, 간결, 컴포넌트 스캔과 잘 어울림 | 외부 라이브러리에 직접 적용 불가 | **일반적인 경우 (권장)** |
-
-### 왜 생성자에서 초기화하면 안 되는가
-
-1. **DI 가 완료되기 전일 수 있다.** 세터/필드 주입은 생성자 실행 이후에 일어난다. 따라서 생성자에서 의존성을 사용하면 `NullPointerException` 이 발생할 수 있다.
-2. **생성 책임과 초기화 책임이 뒤섞인다.** 객체 생성은 저렴해야 하고, 외부 리소스 연결은 명시적인 훅에 두는 것이 테스트와 유지보수에 좋다.
-3. **예외 처리 경계가 흐려진다.** 생성자가 외부 I/O 예외를 던지면, 객체 생성과 리소스 연결 실패가 같은 지점에서 뒤섞인다.
-
-{{< callout type="warning" >}}
-초기화 로직은 반드시 **DI 완료 이후**에 실행되는 `@PostConstruct` 같은 콜백에서 수행하자. 생성자에 넣으면 위 세 가지 문제 모두에 노출된다.
-{{< /callout >}}
-
-### 권장 사용 전략
-
-```java
-// 1) 일반적인 경우: @PostConstruct / @PreDestroy
-@Component
-public class MyService {
-
-    @PostConstruct
-    public void init() { /* ... */ }
-
-    @PreDestroy
-    public void close() { /* ... */ }
-}
-```
-
-```java
-// 2) 외부 라이브러리: @Bean 의 initMethod / destroyMethod
-@Configuration
-public class LibraryConfig {
-
-    @Bean(initMethod = "init", destroyMethod = "close")
-    public ExternalLibrary externalLibrary() {
-        return new ExternalLibrary();
-    }
-}
-```
-
----
-
-## 5. 실전 예제
-
-### 데이터베이스 커넥션 풀
-
-```java
-@Component
-public class DatabaseConnectionPool {
-
-    private final List<Connection> pool = new ArrayList<>();
-    private final int poolSize = 10;
-
-    @PostConstruct
-    public void init() throws SQLException {
-        for (int i = 0; i < poolSize; i++) {
-            pool.add(DriverManager.getConnection(
-                "jdbc:mysql://localhost:3306/mydb", "user", "pw"));
-        }
-        System.out.println("pool ready: " + pool.size());
-    }
-
-    public Connection getConnection() {
-        return pool.remove(0);
-    }
-
-    public void release(Connection c) {
-        pool.add(c);
-    }
-
-    @PreDestroy
-    public void close() throws SQLException {
-        for (Connection c : pool) c.close();
-        System.out.println("pool closed");
-    }
-}
-```
-
-### 외부 라이브러리 연동
-
-`HikariDataSource`, `RedisClient` 처럼 소스를 수정할 수 없는 외부 라이브러리는 `@Bean` 의 속성으로 콜백을 지정한다.
-
-```java
-@Configuration
-public class DataSourceConfig {
-
-    @Bean(destroyMethod = "close")
-    public DataSource dataSource() {
-        HikariConfig config = new HikariConfig();
-        config.setJdbcUrl("jdbc:mysql://localhost:3306/mydb");
-        config.setUsername("user");
-        config.setPassword("pw");
-        config.setMaximumPoolSize(10);
-        return new HikariDataSource(config);
-    }
-}
-
-@Configuration
-public class RedisConfig {
-
-    @Bean(initMethod = "start", destroyMethod = "shutdown")
-    public RedisClient redisClient() {
-        return new RedisClient("localhost", 6379);
-    }
-}
-```
-
-### 캐시 미리 로드
-
-```java
-@Component
-public class CacheManager {
-
-    private final Map<String, Object> cache = new ConcurrentHashMap<>();
-
-    @PostConstruct
-    public void init() {
-        cache.put("config.maxUsers", 1000);
-        cache.put("config.timeout", 30000);
-    }
-
-    public Object get(String key) {
-        return cache.get(key);
-    }
-
-    @PreDestroy
-    public void close() {
-        cache.clear();
-    }
-}
-```
-
----
-
-## 6. 정리
-
-### 빈 생명주기 요약
-
-```
-1. 컨테이너 생성
-2. 빈 인스턴스 생성
-3. 의존관계 주입
-4. 초기화 콜백 (@PostConstruct)
-5. 사용
-6. 소멸 전 콜백 (@PreDestroy)
-7. 컨테이너 종료
-```
-
-### 핵심 권장 사항
-
-{{< callout type="info" >}}
-일반적인 스프링 빈은 **`@PostConstruct` / `@PreDestroy`** 를 사용한다. 수정할 수 없는 외부 라이브러리에 한해 `@Bean` 의 `initMethod` / `destroyMethod` 를 사용한다. `InitializingBean` / `DisposableBean` 인터페이스는 사용하지 않는다.
-{{< /callout >}}
-
-### 체크리스트
-
-- [ ] 초기화 로직이 생성자가 아닌 콜백 메서드에 있는가?
-- [ ] 외부 리소스 연결이 `@PostConstruct` 에서 이루어지는가?
-- [ ] 외부 리소스 해제가 `@PreDestroy` 에서 이루어지는가?
-- [ ] 외부 라이브러리의 경우 `@Bean` 속성으로 콜백을 지정했는가?
-
----
-
-## 참고 자료
-
-- [Spring Framework - Bean Lifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
-- [JSR-250: Common Annotations](https://jcp.org/en/jsr/detail?id=250)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)
