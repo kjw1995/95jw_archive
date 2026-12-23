@@ -4,790 +4,405 @@ date: 2026-04-23
 weight: 15
 ---
 
-[01. 입문](../01-introduction) 10절에서 kubectl의 명령은 전부 API 서버로 가는 REST 호출이라 했고, 자원이 많아지면 `-o jsonpath`로 원하는 값만 뽑는다며 그 문법을 이 장으로 미뤘다. [02. 핵심 개념](../02-core-concepts) 12절도 `--sort-by`와 `-o jsonpath`를 여기로 넘겼다. 앞의 열네 장에서 인증서를 꺼내고, 비밀번호를 읽고, 마지막 종료 이유를 찾을 때마다 한 줄씩 써 온 그것이다. 원리는 셋이다. 첫째, **kubectl이 보여 주는 표는 전체의 일부다.** API 서버가 돌려주는 것은 늘 오브젝트 전체이고, 출력 형식은 그것을 어떻게 볼지를 고르는 것이다. 그래서 먼저 `-o json`으로 구조를 보고, 그다음 경로를 적는다. 둘째, **경로는 구조를 따라 걷는 길이다.** 맵은 점으로 들어가고 목록은 대괄호로 들어간다. 목록을 만나면 하나를 고를지, 전부를 돌지, 조건으로 거를지를 정한다. 셋째, **어디서 거르는지가 다르다.** 셀렉터는 서버가 거르고 JSONPath의 필터는 다 받아 온 뒤 kubectl이 거른다. 그리고 kubectl의 JSONPath가 못 하는 것, 정규식과 계산과 여러 조건은 jq로 넘긴다.
+`kubectl get`이 보여 주는 표에는 이름, 상태, 나이처럼 몇 개의 열만 있다. 그런데 API 서버가 가진 오브젝트에는 표에 나타나지 않는 필드도 있다. 노드의 taint, 컨테이너마다의 마지막 종료 이유, 파드가 가리키는 PVC의 이름은 오브젝트를 열어 보아야 나온다. JSONPath는 그 오브젝트 안의 한 자리를 가리키는 경로 표기이고, kubectl은 이것으로 원하는 값만 꺼내고, 표를 만들고, 정렬한다. 원리는 셋이다.
+
+첫째, **원본은 오브젝트이고, 출력 형식은 그것을 보는 방법이다.** 표도 YAML도 경로로 꺼낸 값도 같은 오브젝트를 다르게 보여 준 것이다. 경로를 적으려면 먼저 오브젝트의 구조를 알아야 한다.
+
+둘째, **경로는 구조를 따라 걷는 길이다.** 맵을 만나면 키로 들어가고, 목록을 만나면 하나를 고를지, 전부를 볼지, 조건에 맞는 것만 볼지를 정한다. 길이 끊기는 모양에 따라 빈 값이 되기도 하고 오류가 되기도 한다.
+
+셋째, **어디에서 거르고 정렬하는지가 다르다.** 셀렉터로 거르는 일은 API 서버가 맡는다. kubectl은 응답을 받은 뒤에 JSONPath로 값을 고르고, 정렬할 때는 경로로 찾은 값을 견준다. 결과가 같아 보여도 오가는 양과 비교하는 방법이 다르다.
 
 ---
 
-## 1. JSONPath가 필요한 이유
+## 1. 표와 오브젝트
 
 ```text
-kubectl get pods
-      │
-      ▼
-API 서버 ── 오브젝트 전체 (JSON)
-      │
-      ▼
-kubectl의 출력기
-  ├ 기본 표      몇 개의 열만
-  ├ -o wide      열 몇 개 더
-  ├ -o yaml/json 전체
-  ├ -o jsonpath  경로로 고른 값
-  └ -o custom-columns
-                 경로로 만든 표
+          API 서버
+             │
+     ┌───────┴────────┐
+     │ 표             │ 오브젝트
+     ▼                ▼
+ 기본 출력, wide   yaml, json
+                   jsonpath
+                   custom-columns
 ```
 
-| 출력 형식 | 나오는 것 | 쓰는 때 | 왜 |
-|:-------|:-------|:------|:---|
-| 기본, `-o wide` | 서버가 정한 열의 표 | 눈으로 볼 때 | 열은 리소스 종류마다 서버가 정한다. 파드의 IP와 노드는 `wide`에만 있다 |
-| `-o yaml`, `-o json` | 오브젝트 전체 | 구조를 볼 때, 백업 | 표에 없는 필드가 전부 여기 있다 |
-| `-o name` | `종류/이름`만 | 다른 명령에 넘길 때 | `xargs`에 바로 물린다 |
-| `-o jsonpath=` | 경로가 가리키는 값 | 스크립트, 값 하나 | 헤더도 정렬도 없는 날것 |
-| `-o jsonpath-as-json=` | 같은 값을 JSON 배열로 | 결과를 다시 파싱할 때 | 공백이 든 값도 안 깨진다 |
-| `-o custom-columns=` | 경로로 만든 표 | 사람이 볼 보고서 | 헤더가 있고 열이 맞춰진다 |
-| `-o go-template=` | Go 템플릿 | 조건과 반복이 필요할 때 | [11](../11-helm)장의 그 문법 |
-| `-o kyaml` | 엄격한 YAML 부분집합 | | 알파 단계 |
+| 출력 형식 | 보여 주는 것 | 왜 |
+|:-------|:--------|:---|
+| 기본 | API 서버가 만든 표에서 기본 열 | 열은 리소스의 종류마다 서버 쪽에서 정한다. 그래서 kubectl이 모르는 커스텀 리소스도 알맞은 열로 보인다 |
+| `wide` | 같은 표의 나머지 열까지 | 서버가 열마다 우선순위를 함께 보내고, 기본 출력은 우선순위가 0인 열만 보여 준다 |
+| `yaml`, `json` | 오브젝트의 필드 전부 | 구조를 볼 수 있다. 어느 관리자가 어떤 필드를 관리하는지 적은 `managedFields`만 기본으로 감춘다 |
+| `jsonpath` | 경로가 가리키는 값 | 헤더도 열 맞춤도 없어, 값을 다른 프로그램에 넘기기 좋다 |
+| `custom-columns` | 경로로 만든 표 | 열을 직접 정한다. 사람이 읽기 좋다(7절) |
 
-첫째 원리다. `kubectl get pods`의 표에는 열이 대여섯 개뿐이지만, API 서버가 가진 파드 오브젝트에는 필드가 수백 개다. taint, 할당 가능한 자원, 조건별 상태, 컨테이너마다의 마지막 종료 이유는 표에 없다. 표는 kubectl이 아니라 서버가 만들어 보내는 요약이고, 나머지를 보려면 오브젝트를 통째로 받아 필요한 곳을 짚어야 한다.
+첫째 원리다. 기본 출력과 `wide`는 API 서버가 표를 지원하면 서버가 만든 요약을 받아 보여 주고, 나머지 형식에서는 오브젝트를 받아 kubectl이 모양을 만든다. 표에 없는 값도 오브젝트에는 있을 수 있다.
 
-### 1.1 4단계 접근법
-
-```text
-1. 명령     kubectl get pods
-2. 구조     kubectl get pods -o json
-3. 경로     .items[0].spec
-              .containers[0].image
-4. 적용     -o jsonpath='{...}'
-```
-
-```bash
-# 구조를 본다
-kubectl get pod web -o json | less
-kubectl get pod web -o yaml
-
-# 필드 이름과 뜻을 본다
-kubectl explain pod.spec.containers
-kubectl explain pod.status \
-  --recursive | less
-```
-
-| 단계 | 하는 일 | 왜 |
-|:-----|:------|:---|
-| 구조 확인 | `-o json`으로 실제 오브젝트를 본다 | 경로는 외우는 것이 아니라 보고 적는 것이다. 목록인지 맵인지는 봐야 안다 |
-| `explain` | 스키마를 본다 | 지금 오브젝트에 비어 있는 필드는 `-o json`에 안 나온다 |
-| 경로 작성 | 맨 위에서 값까지의 길 | 둘째 원리 |
-| 적용 | 작은따옴표로 감싸 넘긴다 | 셸이 `$`, `*`, `[`, `"`를 건드리지 못하게 |
+오브젝트는 실제로 들어 있는 값을 보여 준다. 값이 없어 나타나지 않는 필드도 있으므로, 어떤 필드가 어떤 모양으로 올 수 있는지는 스키마가 설명한다. `kubectl explain`이 그 스키마를 필드의 경로로 보여 준다.
 
 ---
 
-## 2. JSONPath 기본 문법
+## 2. 경로와 템플릿
 
-### 2.1 쿼리 구조
+이 장의 예는 노드 둘을 조회했을 때 kubectl이 JSONPath에 넘기는 아래 목록을 기준으로 한다. 설명에 쓰는 필드만 남긴 것이다.
 
-```bash
-# 작은따옴표 안에 중괄호
-kubectl get nodes -o \
-  jsonpath='{.items[*].metadata.name}'
-
-# 긴 쿼리는 변수에 이어 붙인다
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.capacity.cpu}{"\n"}'
-Q=$Q'{end}'
-kubectl get nodes -o jsonpath="$Q"
+```yaml
+kind: List
+items:
+- metadata:
+    name: node-1
+    labels:
+      kubernetes.io/arch: amd64
+  status:
+    capacity:
+      cpu: "4"
+      memory: 16384Mi
+    addresses:
+    - type: InternalIP
+      address: 192.0.2.10
+    - type: Hostname
+      address: node-1
+    conditions:
+    - type: MemoryPressure
+      status: "False"
+    - type: Ready
+      status: "True"
+- metadata:
+    name: node-2
+  spec:
+    unschedulable: true
+  status:
+    capacity:
+      cpu: "16"
+      memory: 8Gi
+    addresses:
+    - type: Hostname
+      address: node-2
+    - type: InternalIP
+      address: 192.0.2.11
+    conditions:
+    - type: MemoryPressure
+      status: "False"
+    - type: Ready
+      status: "False"
 ```
 
-| 규칙 | 뜻 | 왜 |
-|:-----|:--|:---|
-| `{ }` | 중괄호 안이 경로, 밖은 그대로 찍히는 글자 | `이름: {.metadata.name}`처럼 섞어 쓴다 |
-| 작은따옴표 | 쿼리 전체를 감싼다 | 셸이 해석하지 않는다. Windows의 cmd에서는 큰따옴표로 감싸고 안의 문자열을 작은따옴표로 |
-| 큰따옴표 | 쿼리 안의 문자열. `"Ready"`, `"\n"` | |
-| `$` | 뿌리. 생략한다 | kubectl은 늘 뿌리에서 시작한다 |
-| 줄바꿈 | 쿼리 안의 줄바꿈은 그대로 출력된다 | 그래서 긴 쿼리를 여러 줄로 쪼개 적지 않고, 위처럼 변수에 이어 붙인다 |
+### 2.1 맵은 키로, 목록은 대괄호로
 
-이 장의 긴 쿼리는 전부 변수 `Q`에 조각을 이어 붙이는 식으로 적는다. 실제로 칠 때는 한 줄로 이어 써도 같다.
+| 표기 | 뜻 | 예와 값 | 왜 |
+|:----|:--|:-----|:---|
+| `.키` | 맵에서 그 키의 값 | `{.kind}`는 `List` | 경로는 맨 바깥에서 시작해 한 단계씩 들어간다 |
+| `[번호]` | 목록에서 그 자리의 원소 | `{.items[0].metadata.name}`은 `node-1` | 번호는 0부터 센다. 음수면 뒤에서 세어 `[-1]`이 마지막이다 |
+| `['키']` | `.키`와 같다 | `{['kind']}`는 `List` | 대괄호 안에 여러 경로를 쉼표로 적을 수도 있다(3절) |
+| `$` | 경로의 시작 | `{$.kind}`는 `{.kind}`와 같다 | kubectl의 경로는 조회한 것의 맨 바깥에서 시작하므로 생략할 수 있다 |
+| `\.` | 키 안의 점 | `{.items[0].metadata.labels.kubernetes\.io/arch}`는 `amd64` | 점은 단계를 나누는 글자다. 막지 않으면 `kubernetes` 안의 `io/arch`를 찾는다. kubectl은 대괄호 안의 문자열도 점으로 나뉘는 경로로 읽으므로, 그 안에서도 막아야 한다 |
 
-### 2.2 연산자 치트시트
+둘째 원리다. 경로에는 필드의 이름이 구조의 순서대로 나온다. YAML에서 한 단계 들어갈 때마다 경로에 한 마디가 붙고, `-`로 시작하는 원소들을 만나면 대괄호가 하나 붙는다.
 
-| 연산자 | 뜻 | 예 | 왜 |
-|:-----|:--|:---|:---|
-| `.필드`, `['필드']` | 맵의 키로 들어간다 | `.metadata.name` | |
-| `\.` | 키 안의 점 | `.metadata.labels.app\.kubernetes\.io/name` | 점은 구분자라 키에 든 점은 막아야 한다 |
-| `[n]` | 목록의 n번째. 0부터 | `.items[0]` | |
-| `[*]` | 목록의 전부 | `.items[*]` | |
-| `[a:b]`, `[a:b:c]` | a부터 b 앞까지. c는 간격 | `.items[0:3]` | |
-| `[-1:]` | 뒤에서부터 | `.items[-1:]` | 음수는 뒤에서 센다. 목록 길이를 넘으면 안 된다 |
-| `[,]` | 여러 필드를 한 번에 | `['metadata.name','status.phase']` | |
-| `..` | 깊이에 상관없이 그 이름을 전부 | `..image` | 어디에 있는지 모를 때. 뜻밖의 것까지 잡힌다 |
-| `[?()]` | 조건에 맞는 원소만 | `[?(@.type=="Ready")]` | 6절 |
-| `@` | 지금 보고 있는 원소 | `@.name` | 필터 안에서 |
-| `{range}{end}` | 목록을 돌며 안의 것을 되풀이 | 4절 | |
-| `{"\n"}`, `{"\t"}` | 글자 그대로 | | 구분자 |
+### 2.2 템플릿
 
-{{< callout type="info" >}}
-**kubectl의 JSONPath는 작다.** 필터에는 비교 하나만 쓸 수 있고, 정규식과 계산과 여러 조건을 묶는 일은 못 한다. 그런 것이 필요하면 `-o json`으로 받아 jq로 넘긴다(10.1절). 대신 kubectl의 것은 따로 깔 것이 없고, 표로 찍는 `custom-columns`와 정렬이 같은 경로 문법을 쓴다. 시험장이나 남의 서버처럼 jq가 없을 수 있는 곳에서는 JSONPath로 끝내는 법을 알아 두는 것이 안전하다.
+`jsonpath` 출력에 넘기는 것은 경로 하나가 아니라 템플릿이다. 중괄호 안에는 경로나 문자열, 되풀이(4절)를 적고, 중괄호 밖의 글자는 적힌 그대로 나온다.
+
+| 적는 것 | 나오는 것 | 왜 |
+|:------|:------|:---|
+| `{.kind}` | 그 경로의 값 | 중괄호 안의 경로는 계산된다 |
+| `종류: {.kind}` | `종류:`라는 글자 뒤에 그 값 | 밖의 글자는 그대로 나온다 |
+| `.kind` | 계산되지 않은 글자 그대로 | 템플릿에서는 중괄호가 없으면 경로도 글자다 |
+| `{"\n"}`, `{"\t"}` | 줄바꿈, 탭 | 중괄호 안의 따옴표는 문자열이고, 그 안에서 `\n` 같은 표기가 풀린다. 밖에 적은 `\n`은 풀리지 않는다 |
+| `{.items[0].status.capacity}` | 그 맵을 JSON으로 적은 것 | 경로의 끝이 맵이나 목록이면 통째로 나온다 |
+
+템플릿에는 `$`, `*`, 따옴표처럼 셸도 뜻을 붙이는 글자가 들어간다. 그래서 템플릿은 셸이 해석하지 않게 감싸서 넘기며, 무엇으로 감싸는지는 셸의 문법을 따른다. 작은따옴표 안을 해석하지 않는 셸이면 바깥을 작은따옴표로 감싸고 안의 문자열에 큰따옴표를 쓴다. 작은따옴표로 감쌀 수 없는 셸이면 바깥에 큰따옴표를 쓰고 안의 문자열을 작은따옴표로 적는다. kubectl은 템플릿의 문자열에 두 따옴표를 모두 받기 때문이다. 다만 `['키']`의 키는 작은따옴표로 적는다.
+
+### 2.3 하나와 목록
+
+| 무엇을 조회했나 | 돌아오는 것 | 경로의 시작 | 왜 |
+|:-----------|:--------|:--------|:---|
+| 이름 하나 | 오브젝트 하나 | `.metadata`, `.status` | 오브젝트가 뿌리다 |
+| 이름 없이, 또는 셀렉터로 | 목록 | `.items` | 결과가 하나여도, 없어도 목록이다 |
+| 이름 여럿 | 목록 | `.items` | 여럿을 담을 그릇이 필요하다 |
+
+목록에 `{.metadata.name}`을 묻거나 오브젝트 하나에 `{.items[*]}`를 물으면 오류가 아니라 빈 값이 나온다. 경로가 없는 필드를 가리켰을 뿐이기 때문이다(6절).
+
+---
+
+## 3. 목록을 만났을 때
+
+| 표기 | 고르는 것 | 예와 값 | 왜 |
+|:----|:------|:-----|:---|
+| `[*]` | 원소 전부 | `{.items[*].metadata.name}`은 `node-1 node-2` | `.items`는 목록 자체를 값 하나로 가리키고, `.items[*]`는 원소를 하나씩 펼친다. 뒤의 경로는 원소마다 따라가고 결과는 공백으로 이어진다 |
+| `[시작:끝]` | 시작부터 끝의 앞까지 | `{.items[0:1].metadata.name}`은 `node-1` | 끝의 자리는 들어가지 않는다. 생략하면 처음부터, 또는 마지막까지다. 둘 다 뒤에서 센 번호를 쓸 수 있다 |
+| `[시작:끝:간격]` | 간격만큼 건너뛰며 | `{.items[::2].metadata.name}`은 `node-1` | 처음부터 하나 걸러 하나다. 간격은 양수여야 해서 거꾸로 읽을 수는 없다 |
+| `['경로','경로']` | 여러 경로의 값 | `{.items[*]['metadata.name','status.capacity.cpu']}`는 `node-1 node-2 4 16` | kubectl은 경로 하나를 모든 원소에서 계산한 뒤 다음 경로로 간다. 원소마다가 아니라 경로마다 모인다 |
+| `..키` | 깊이와 상관없이 그 키 전부 | `{..address}`는 네 주소 | 어디에 있는지 모를 때 쓸 수 있지만, 같은 이름의 다른 필드까지 함께 잡힌다 |
+| `[?(조건)]` | 조건에 맞는 원소 | 5절 | 자리가 아니라 내용으로 고른다 |
+
+`[*]`를 거치면 결과가 평평해진다. 노드마다의 주소마다 값을 꺼내면 모든 노드의 주소가 한 줄로 이어지고, 어느 노드의 것인지는 사라진다. 더 조심할 것은 값이 없는 원소다. `{.items[*].spec.unschedulable}`은 노드가 둘인데 `true` 하나만 나온다. 첫 노드에는 그 필드가 없어 자리를 비우지 않고 건너뛰기 때문이다. 그래서 `[*]`로 따로 꺼낸 두 줄을 순서대로 짝지으면 어긋날 수 있다. 짝이 필요한 값은 `range`로 꺼낸다.
+
+---
+
+## 4. range
+
+`range`는 경로가 고른 결과마다 `end`까지의 템플릿을 되풀이한다. 목록을 원소마다 돌려면 `[*]`로 펼쳐서 넘긴다. 줄이나 칸을 만들어 주지는 않으므로, 구분자는 템플릿에 직접 적는다.
+
+```text
+{range .items[*]}     되풀이 시작
+{.metadata.name}      원소의 이름
+{"\t"}                탭
+{.status.capacity.cpu}
+{"\n"}                줄바꿈
+{end}                 되풀이 끝
+```
+
+위는 조각마다 줄을 나눠 적은 것이다. 실제 템플릿에서는 한 줄로 이어 적는다. 중괄호 밖의 줄바꿈도 글자라, 줄을 나눠 적으면 그 줄바꿈까지 결과에 나온다.
+
+| 적는 법 | 나오는 순서 | 왜 |
+|:-----|:-------|:---|
+| `{.items[*].metadata.name}{.items[*].status.capacity.cpu}` | 이름 전부, 이어서 CPU 전부 | 중괄호 하나가 끝까지 계산된 뒤 다음 중괄호로 간다 |
+| `{range .items[*]}{.metadata.name}{.status.capacity.cpu}{end}` | 노드마다 이름과 CPU | 원소 하나를 두고 안의 템플릿을 끝까지 지난 뒤 다음 원소로 간다 |
+
+`range` 안에서는 경로의 뿌리가 바뀐다. 원소 하나가 새 뿌리라서 `.metadata.name`은 그 노드의 이름이고, `$`도 그 원소를 가리킨다. 그래서 안에서 바깥 목록의 다른 원소를 볼 수는 없다.
+
+| `range` 안에 두는 것 | 얻는 것 | 왜 |
+|:---------------|:-----|:---|
+| 필드 여럿과 구분자 | 원소마다의 한 줄 | 필드 사이에 탭을, 끝에 줄바꿈을 넣으면 값이 없어도 그 자리와 줄이 남아 짝이 어긋나지 않는다 |
+| `[*]` | 원소마다 하위 목록 전부 | 누구의 값인지가 줄로 남는다 |
+| 필터 | 원소마다 하위 목록에서 맞는 것 | 노드마다 내부 IP를 고르는 식이다(5절) |
+| 또 다른 `range` | 하위 목록의 원소마다 되풀이 | 안쪽 `end`가 안쪽 되풀이를 닫는다 |
+
+`range` 자체에 필터를 붙일 수도 있다. `{range .items[?(조건)]}`은 조건에 맞는 원소에서만 되풀이한다.
+
+---
+
+## 5. 필터
+
+### 5.1 자리가 아니라 내용으로
+
+쿠버네티스의 오브젝트에는 종류를 적은 원소들의 목록이 많다. 노드의 `addresses`와 `conditions`, 파드의 `conditions`가 그렇다. 2절의 예에서 내부 IP는 `node-1`에서는 첫째, `node-2`에서는 둘째에 있다. 순서로 뜻을 정하지 않은 목록이라 자리로 고르면 노드마다 다른 것이 나온다. 필터는 `type`이 무엇인지를 보고 고른다.
+
+```text
+{.items[*].status
+  .addresses[?(@.type=="InternalIP")]
+  .address}
+```
+
+위 경로는 한 줄로 이어 적는 것을 나눈 것이고, 값은 `192.0.2.10 192.0.2.11`이다. `@`는 조건을 견주는 중인 원소다. 목록의 원소를 하나씩 `@`에 놓고, 조건이 참인 것을 모두 남겨 뒤의 경로로 간다. 여기서는 노드마다 하나씩 맞았지만, 내부 IP가 둘인 노드가 있으면 둘 다 나온다.
+
+### 5.2 조건에 적을 수 있는 것
+
+| 조건 | 뜻 | 왜 |
+|:----|:--|:---|
+| `@.type=="Ready"` | 같다. `!=`는 다르다 | 문자열은 따옴표로 감싼다 |
+| `@.spec.replicas>3` | 크기를 견준다. `<`, `<=`, `>=`도 있다 | 숫자는 따옴표 없이 적는다 |
+| `@.spec.unschedulable==true` | 참인지 | 참과 거짓도 따옴표 없이 적는다 |
+| `@.spec.unschedulable` | 그 필드가 있는지 | 비교 없이 경로만 적는다. 값이 참인지를 묻는 것이 아니라서, 값이 `false`여도 필드가 있으면 고른다 |
+
+비교의 양쪽은 저마다 값 하나여야 한다. `@.status.conditions[*].status`처럼 값이 여럿 나오는 경로를 견주면 오류가 난다. 값의 종류도 맞아야 한다. 필드가 숫자인데 문자열과 견주면 답이 거짓인 것이 아니라 오류가 난다. 거꾸로 수량을 적는 필드는 숫자처럼 보여도 문자열이다. `cpu: "16"`을 `"5"`보다 큰지 물으면 글자의 순서로 견주어 거짓이 된다. 첫 글자 `1`이 `5`보다 앞이기 때문이다. 크기를 견주는 조건은 `replicas`나 `restartCount`처럼 숫자로 저장된 필드에서 뜻이 맞는다.
+
+필드가 없는 원소는 어떤 비교에서도 빠진다. `@.spec.unschedulable!=true`는 "스케줄을 막지 않은 노드"처럼 읽히지만, 막지 않은 노드에는 그 필드가 아예 없어 하나도 고르지 못한다. `!=`는 "값이 있고, 그 값이 다른 것"이다.
+
+### 5.3 필터를 거는 자리
+
+kubectl의 필터는 목록에만 걸 수 있다. 맵에 걸면 오류다. 그래서 무엇을 고르려는지에 따라 거는 목록이 달라진다.
+
+| 고르려는 것 | 거는 목록 | 왜 |
+|:--------|:------|:---|
+| 조건에 맞는 노드 | `.items` | 남는 것은 노드다. 뒤에 노드의 필드를 잇는다 |
+| 노드마다의 조건에 맞는 주소 | `.items[*].status.addresses` | 남는 것은 주소다. 노드는 모두 거친다 |
+| 이름으로 고른 노드의 Ready 조건 | `.items`와, 고른 노드의 `.status.conditions` | 앞의 필터가 노드를, 뒤의 필터가 조건을 고른다. 서로 다른 목록에 차례로 거는 것은 된다 |
+
+안 되는 것은 필터 안에 필터를 넣는 것이다. "`Ready` 조건의 `status`가 `False`인 노드"는 노드를 고르는 조건 안에서 다시 `conditions`를 걸러야 해, kubectl의 JSONPath 하나로는 적을 수 없다. 한 조건 안에 "그리고"나 "또는"으로 비교를 묶는 것도 안 된다(10절).
+
+---
+
+## 6. 빈 값과 오류
+
+길이 끊기는 모양은 여러 가지이고, kubectl이 답하는 모양도 다르다. 아래는 `kubectl get`에서 `jsonpath`로 출력할 때의 기본 동작이다.
+
+| 무엇이 어긋났나 | 결과 | 왜 |
+|:----------|:---|:---|
+| 없는 필드. 이름의 오타도 같다 | 빈 값 | 값이 없는 선택 필드는 응답에 나타나지 않는다. 오타와 구별할 방법이 없어 둘 다 비어 있는 것으로 본다 |
+| 목록과 하나를 헷갈림 | 빈 값 | 하나에는 `.items`가, 목록에는 `.spec`이 없다. 없는 필드와 같은 경우다 |
+| 막지 않은 점 | 빈 값 | 점에서 키가 나뉘어 없는 필드를 찾는다 |
+| 목록의 길이를 넘은 번호 | 오류 | 없는 자리를 집은 것이다. 음수로 앞을 넘거나, 구간의 끝이 길이보다 커도 같다 |
+| 종류가 다른 값이나 여러 값의 비교, 맵에 건 필터 | 오류 | 답을 정할 수 없다 |
+| 닫지 않은 괄호, 없는 문법 | 오류 | 템플릿을 읽지 못해 응답에 대 보기도 전에 멈춘다 |
+
+{{< callout type="warning" >}}
+**빈 결과는 "없다"와 "잘못 물었다"를 구별해 주지 않는다.** 필드가 생략된 것도, 필드의 이름을 잘못 적은 것도 kubectl에는 없는 필드라서 둘 다 오류 없이 비어 나온다. 값이 빈 문자열인 필드도 같은 모양으로 보인다. 그래서 출력이 비었다는 사실만으로는 경로가 값을 찾았는지도 알 수 없다.
 {{< /callout >}}
 
-### 2.3 단일 리소스 vs 목록
-
-| 명령 | 돌아오는 것 | 경로의 시작 | 왜 |
-|:-----|:--------|:--------|:---|
-| `kubectl get pods` | `List`. `items` 아래에 파드들 | `.items[*]...` | 이름 없이 부르면 목록이다 |
-| `kubectl get pod web` | 파드 하나 | `.metadata...` | 이름을 주면 오브젝트 그것 |
-| `kubectl get pod a b` | `List` | `.items[*]...` | 이름을 둘 이상 주면 다시 목록 |
-| `kubectl get pods -l app=web` | `List` | `.items[*]...` | 결과가 하나여도 목록이다 |
-
-```bash
-kubectl get pods -o \
-  jsonpath='{.items[*].metadata.name}'
-kubectl get pod web \
-  -o jsonpath='{.status.podIP}'
-```
-
-둘째 원리의 첫 갈림이다. 결과가 비어 나오면 열에 아홉은 이것이다. 목록에 `.metadata.name`을 묻거나 하나에 `.items[*]`를 물으면 kubectl은 오류 없이 빈 줄을 돌려준다. 없는 경로는 오류가 아니라 빈 값이다.
-
 ---
 
-## 3. 기본 추출 패턴
+## 7. custom-columns
 
-### 3.1 단일 값
-
-```bash
-kubectl get nodes -o \
-  jsonpath='{.items[0].metadata.name}'
-
-Q='{.items[0].spec'
-Q=$Q'.containers[0].image}'
-kubectl get pods -o jsonpath="$Q"
-```
-
-### 3.2 전체 값
-
-```bash
-kubectl get nodes -o \
-  jsonpath='{.items[*].metadata.name}'
-# node-1 node-2 node-3
-
-Q='{.items[*].spec'
-Q=$Q'.containers[*].image}'
-kubectl get pods -A -o jsonpath="$Q" \
-  | tr ' ' '\n' | sort -u
-```
-
-`[*]`의 결과는 공백으로 나뉜 한 줄이다. 줄마다 하나씩 보려면 `tr`로 바꾸거나 4절의 `range`를 쓴다. `[*]`가 두 번 나오면 파드마다의 컨테이너마다이고, 결과는 평평하게 펴진다. 어느 파드의 이미지인지는 사라진다.
-
-### 3.3 여러 필드 직접 연결
-
-```bash
-Q='{.items[*].metadata.name}'
-Q=$Q'{.items[*].status.capacity.cpu}'
-kubectl get nodes -o jsonpath="$Q"
-# node-1 node-2 node-348 4
-```
-
-| 쓰는 법 | 결과 | 왜 |
-|:------|:----|:---|
-| `{A}{B}` | A 전부가 나온 뒤 B 전부가 붙어 나온다 | 중괄호 하나가 통째로 평가된다. 짝이 안 맞는다 |
-| `{A}{"\n"}{B}` | A 한 줄, B 한 줄 | 두 줄의 같은 자리가 같은 노드다. 눈으로 맞춰야 한다 |
-| `{range}{A}{B}{end}` | 원소마다 A와 B | 짝이 맞는다. 4절 |
-
----
-
-## 4. 포매팅과 Range
-
-### 4.1 리터럴 문자
-
-```bash
-Q='{.items[*].metadata.name}{"\n"}'
-Q=$Q'{.items[*].status.capacity.cpu}'
-kubectl get nodes -o jsonpath="$Q"
-# node-1 node-2 node-3
-# 4 8 4
-```
-
-### 4.2 range 블록
-
-```text
-{range .items[*]}        되풀이 시작
-  {.metadata.name}       이름
-  {"\t"}                 탭
-  {.status.capacity.cpu} CPU
-  {"\n"}                 줄바꿈
-{end}                    되풀이 끝
-```
-
-```bash
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.capacity.cpu}{"\n"}'
-Q=$Q'{end}'
-kubectl get nodes -o jsonpath="$Q"
-# node-1  4
-# node-2  8
-# node-3  4
-```
-
-`range` 안에서는 경로의 시작이 바뀐다. `.items[*]`의 원소 하나가 새 뿌리가 되어, 안의 `.metadata.name`은 그 원소의 것이다. [11](../11-helm)장 6절의 Go 템플릿 `range`와 같은 생각이다.
-
-### 4.3 복합 range
-
-```bash
-# 네임스페이스, 이름, 단계
-Q='{range .items[*]}'
-Q=$Q'{.metadata.namespace}{"\t"}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.phase}{"\n"}{end}'
-kubectl get pods -A -o jsonpath="$Q"
-
-# 노드 이름과 내부 IP
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.addresses'
-Q=$Q'[?(@.type=="InternalIP")]'
-Q=$Q'.address}{"\n"}{end}'
-kubectl get nodes -o jsonpath="$Q"
-
-# 파드마다 컨테이너 이미지 전부
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{": "}'
-Q=$Q'{.spec.containers[*].image}'
-Q=$Q'{"\n"}{end}'
-kubectl get pods -o jsonpath="$Q"
-```
-
-| 모양 | 쓰는 때 | 왜 |
-|:-----|:------|:---|
-| 탭으로 나눈 줄 | `awk`, `cut`, `sort`에 넘길 때 | 탭은 값 안에 거의 없다. 공백은 있다 |
-| `range` 안의 필터 | 원소마다 조건에 맞는 하위 값 | 위의 내부 IP. 노드마다 주소 목록에서 하나를 고른다 |
-| `range` 안의 `[*]` | 원소마다 하위 목록 전부 | 위의 이미지. 어느 파드의 것인지가 남는다 |
-
----
-
-## 5. Custom Columns
-
-### 5.1 기본 사용법
-
-```bash
-kubectl get nodes -o custom-columns=\
-NODE:.metadata.name,\
-CPU:.status.capacity.cpu
-# NODE     CPU
-# node-1   4
-# node-2   8
-```
-
-| 다른 점 | `range` (jsonpath) | custom-columns | 왜 |
-|:------|:----------------|:--------------|:---|
-| 목록 | `.items[*]`를 적는다 | 안 적는다. 줄마다 오브젝트 하나 | 표는 본래 목록을 위한 것이다 |
-| 중괄호 | 있다 | 없다. `이름:경로` | |
-| 헤더 | 없다 | 있다. `--no-headers`로 뺀다 | |
-| 열 맞춤 | 직접 | 자동 | |
-| 없는 값 | 빈칸 | `<none>` | 빈칸은 `awk`의 열을 밀리게 한다 |
-| 하위 목록 | 공백으로 | 쉼표로 | |
-
-### 5.2 다양한 예시
-
-```bash
-# 목록과 필터가 들면 따옴표로
-C='NAME:.metadata.name'
-C=$C',IMAGE:.spec.containers[*].image'
-C=$C',STATUS:.status.phase'
-kubectl get pods -o custom-columns="$C"
-
-kubectl get deploy -o custom-columns=\
-NAME:.metadata.name,\
-WANT:.spec.replicas,\
-READY:.status.readyReplicas
-
-C='NAME:.metadata.name'
-C=$C',READY:.status.conditions'
-C=$C'[?(@.type=="Ready")].status'
-kubectl get nodes -o custom-columns="$C"
-```
-
-경로에 `[*]`나 `[?()]`가 있으면 열 정의를 따옴표로 감싼다. 감싸지 않으면 셸이 대괄호를 파일 이름 패턴으로, 괄호를 문법으로 읽는다. bash는 맞는 파일이 없으면 그냥 넘겨 주지만 zsh는 `no matches found`로 멈춘다.
-
-### 5.3 파일로 컬럼 정의
+`custom-columns`는 열 이름과 경로의 짝으로 표를 만든다. 명령에 바로 적을 때는 `NAME:.metadata.name,CPU:.status.capacity.cpu`처럼 이름과 경로를 콜론으로 잇고, 짝끼리는 쉼표로 나눈다. 같은 내용을 파일로 받는 형식이 `custom-columns-file`이다. 첫 줄이 열 이름, 둘째 줄이 같은 순서의 경로이고 공백으로 나눈다.
 
 ```text
 NAME          CPU
 metadata.name status.capacity.cpu
 ```
 
-```bash
-kubectl get nodes \
-  -o custom-columns-file=cols.txt
-```
+| 다른 점 | `range` 템플릿 | `custom-columns` | 왜 |
+|:-----|:-----------|:---------------|:---|
+| 경로의 뿌리 | 조회한 것. 목록이면 `.items`에서 시작한다 | 오브젝트 하나. 목록을 조회해도 `.items`를 적지 않는다 | 표의 한 줄이 오브젝트 하나다. 되풀이는 형식이 맡는다 |
+| 중괄호 | 있어야 한다 | 없어도 된다 | 경로만 적는 자리라 글자와 구별할 일이 없다 |
+| 헤더와 열 맞춤 | 없다 | 있다 | 사람이 읽는 표다. 헤더는 옵션으로 뺄 수 있다 |
+| 없는 값 | 비어 있다 | `<none>` | 자리를 채워, 뒤의 열이 앞으로 당겨지지 않는다 |
+| 값이 여럿 | 공백으로 잇는다 | 쉼표로 잇는다 | 한 칸에 모인 값이라는 것이 보인다 |
+| 경로에 쉼표 | 적을 수 있다 | 명령에 바로 적을 때는 적을 수 없다 | 쉼표가 열을 나누는 글자다. 파일 형식은 공백으로 나누므로 쉼표를 적을 수 있고, 대신 경로에 공백을 적을 수 없다 |
 
-| 줄 | 담는 것 | 왜 |
-|:---|:------|:---|
-| 첫 줄 | 열 이름들. 공백으로 나눈다 | 헤더 |
-| 둘째 줄 | 경로들. 같은 순서로 | 열 이름과 경로가 자리로 짝지어진다 |
+한 칸에 여럿이 들어가는 열에서는 3절의 문제가 다시 나온다. 컨테이너마다의 마지막 종료 이유를 `[*]`로 뽑으면 이유가 있는 컨테이너의 것만 나와, 둘 가운데 어느 컨테이너의 것인지는 칸만 보아서는 알 수 없다.
 
-되풀이해 쓰는 보고서는 파일로 둔다. 열 정의가 저장소에 남고, 명령이 짧아진다.
-
-### 5.4 Custom Columns vs JSONPath 선택 기준
-
-| 상황 | 고를 것 | 왜 |
-|:-----|:------|:---|
-| 사람이 볼 표 | custom-columns | 헤더와 열 맞춤 |
-| 값 하나를 변수에 | jsonpath | 헤더가 없다 |
-| `awk`, `cut`으로 다시 가공 | jsonpath와 탭 | 구분자를 내가 정한다 |
-| 필터 결과의 필드 하나 | jsonpath | |
-| 되풀이하는 보고서 | custom-columns-file | |
-| 정렬과 함께 | 둘 다. 7절 | `--sort-by`는 출력 형식과 따로 돈다 |
-| 값에 공백이 든다 | jsonpath-as-json | 공백으로 나뉜 결과는 다시 못 나눈다 |
+두 형식은 쓸모가 다르다. 사람이 훑어볼 때는 열이 맞고 빈 곳이 보이는 표가 낫고, 값 하나를 변수에 담거나 구분자를 정해 다른 프로그램에 넘길 때는 헤더가 없는 템플릿이 맞다.
 
 ---
 
-## 6. 필터링
+## 8. 정렬
 
-### 6.1 조건부 필터 `[?()]`
+`--sort-by`는 경로의 값으로 목록을 정렬한다. 출력 형식과 따로 동작해서 표, 템플릿, `custom-columns` 어느 것과도 함께 쓸 수 있다. 기준이 되는 경로는 `custom-columns`처럼 오브젝트 하나를 뿌리로 적는다.
 
-```bash
-# Running인 파드
-Q='{.items[?(@.status.phase'
-Q=$Q'=="Running")].metadata.name}'
-kubectl get pods -o jsonpath="$Q"
-
-# node-1에 있는 파드
-Q='{.items[?(@.spec.nodeName'
-Q=$Q'=="node-1")].metadata.name}'
-kubectl get pods -A -o jsonpath="$Q"
-
-# 레플리카가 3보다 많은 Deployment
-Q='{.items[?(@.spec.replicas>3)]'
-Q=$Q'.metadata.name}'
-kubectl get deploy -o jsonpath="$Q"
-```
-
-| 비교 | 예 | 왜 |
-|:-----|:---|:---|
-| `==`, `!=` | `@.type=="Ready"` | 문자열은 큰따옴표 |
-| `<`, `>`, `<=`, `>=` | `@.spec.replicas>3` | 숫자는 따옴표 없이 |
-| 불리언 | `@.spec.unschedulable==true` | |
-| 있는지 | `[?(@.spec.nodeName)]` | 비교 없이 경로만 적으면 그 필드가 있는 것만 |
-| 못 하는 것 | 정규식, `&&`와 `\|\|`, 계산, 필터 안의 필터 | jq로 넘긴다 |
-
-### 6.2 배열 내 조건 검색
-
-```bash
-# 노드의 내부 IP
-Q='{.items[*].status.addresses'
-Q=$Q'[?(@.type=="InternalIP")]'
-Q=$Q'.address}'
-kubectl get nodes -o jsonpath="$Q"
-
-# 노드마다 Ready 조건의 값
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.conditions'
-Q=$Q'[?(@.type=="Ready")].status}'
-Q=$Q'{"\n"}{end}'
-kubectl get nodes -o jsonpath="$Q"
-
-# 그중 Ready가 아닌 것
-kubectl get nodes -o jsonpath="$Q" \
-  | awk '$2 != "True" {print $1}'
-```
-
-쿠버네티스의 오브젝트에는 "종류가 적힌 원소들의 목록"이 많다. 노드의 `addresses`와 `conditions`, 파드의 `conditions`와 `containerStatuses`가 그렇다. 이런 목록에서 원하는 것은 자리가 아니라 종류로 찾는다. `conditions[-1]`이나 `addresses[0]`처럼 자리로 찾으면 지금은 맞아도 목록의 순서는 약속된 것이 아니라서 다른 클러스터에서 틀린다. Ready가 아닌 노드를 고르는 것은 "노드를 조건 목록의 한 원소로 거른다"는 필터 안의 필터라 kubectl의 JSONPath 한 줄로는 안 되고, 위처럼 `range`로 뽑아 셸에서 거르거나 jq를 쓴다.
-
-### 6.3 kubectl 셀렉터와 조합
-
-```bash
-# 레이블 셀렉터: 서버가 거른다
-Q='{.items[*].metadata.name}'
-kubectl get pods -l app=web,tier!=db \
-  -o jsonpath="$Q"
-
-# 필드 셀렉터: 서버가 거른다
-kubectl get pods -A --field-selector \
-  spec.nodeName=node-1,\
-status.phase=Running \
-  -o custom-columns=\
-NS:.metadata.namespace,\
-NAME:.metadata.name
-```
-
-| 거르는 곳 | 수단 | 걸 수 있는 것 | 왜 |
-|:-------|:----|:----------|:---|
-| 서버 | `-l` 레이블 셀렉터 | 레이블. `=`, `!=`, `in`, `notin`, 있음 | 색인이 있어 빠르다. 거른 것만 네트워크를 탄다 |
-| 서버 | `--field-selector` | 종류마다 정해진 몇 필드. `=`, `!=`만 | 아래 표. 아무 필드나 되는 것이 아니다 |
-| kubectl | JSONPath의 `[?()]` | 어떤 필드든. 비교 하나 | 전부 받아 온 뒤에 거른다. 파드가 수만 개면 느리다 |
-| 셸 | `awk`, `grep`, jq | 무엇이든 | 마지막 수단이자 가장 자유로운 수단 |
-
-| 종류 | 필드 셀렉터로 걸 수 있는 필드 | 왜 |
-|:-----|:-------------------|:---|
-| 전부 | `metadata.name`, `metadata.namespace` | |
-| Pod | `spec.nodeName`, `status.phase`, `status.podIP`, `spec.serviceAccountName`, `spec.restartPolicy`, `spec.schedulerName`, `spec.hostNetwork` | kubelet이 "내 노드의 파드"를 이것으로 지켜본다 |
-| Event | `involvedObject.kind`, `involvedObject.name`, `reason`, `type` 등 | `kubectl describe`가 이것으로 이벤트를 모은다 |
-| Node | `spec.unschedulable` | |
-| Secret | `type` | |
-| Service | `spec.type`, `spec.clusterIP` | |
-| 커스텀 리소스 | CRD의 `selectableFields`에 적은 것 | |
-
-셋째 원리다. 같은 "Running인 파드"를 필드 셀렉터로 고르면 서버가 Running인 것만 보내고, JSONPath 필터로 고르면 전부 받은 뒤 kubectl이 버린다. 결과는 같고 비용이 다르다. 서버에서 거를 수 있는 것은 서버에서 거르고, 나머지를 JSONPath로 다듬는다.
+| 규칙 | 내용 | 왜 |
+|:----|:----|:---|
+| 방향 | 오름차순 | 내림차순을 정하는 표기는 없다 |
+| 숫자 | 크기로 견준다 | 숫자로 저장된 필드다 |
+| 수량으로 읽히는 문자열 | 둘 다 그렇게 읽히면 크기로 견준다 | `8Gi`가 `16384Mi`보다 앞이고, CPU `4`가 `16`보다 앞이다. 필드의 뜻이 아니라 글자의 모양을 보고 정한다. 같은 값도 필터는 글자의 순서로 견준다(5.2절) |
+| 그 밖의 문자열 | 글자의 순서로 견준다 | `creationTimestamp`처럼 같은 시간대와 형식으로 연도부터 자릿수를 맞춰 적은 시각은 글자의 순서가 시간의 순서와 같다 |
+| 값이 없는 오브젝트 | 맨 앞에 온다 | 없는 값을 가장 작은 것으로 본다 |
+| 어느 오브젝트에도 값이 없음 | 오류 | 경로가 틀린 것으로 본다. 빈 값을 돌려주는 템플릿과 다르다. 조회된 오브젝트가 없으면 정렬할 것도 없어 오류가 아니다 |
+| 값이 여럿인 경로 | 첫 값만 기준이 된다 | 컨테이너가 여럿인 파드를 `.status.containerStatuses[*].restartCount`로 정렬하면 경로가 처음 찾은 횟수로 줄이 선다. 가장 큰 것이나 합이 아니다 |
+| 참과 거짓, 맵, 목록 자체 | 견줄 때 오류가 난다 | 정렬할 수 있는 것은 숫자와 문자열이다 |
 
 ---
 
-## 7. 정렬 `--sort-by`
+## 9. 거르는 자리
 
-```bash
-kubectl get nodes \
-  --sort-by=.metadata.name
-kubectl get pods \
-  --sort-by=.metadata.creationTimestamp
-S='.status.containerStatuses[0]'
-kubectl get pods \
-  --sort-by="{$S.restartCount}"
-kubectl get events \
-  --sort-by=.lastTimestamp
+셋째 원리다. 원하는 것만 남기는 방법은 셋이고, 거르는 자리가 다르다.
 
-# 거꾸로
-T=.metadata.creationTimestamp
-kubectl get pods --no-headers \
-  --sort-by=$T | tac
+```text
+ API 서버        네트워크      kubectl
+┌───────────┐               ┌──────────┐
+│ 레이블    │  맞는 것만    │ 필터     │
+│ 셀렉터    ├──────────────▶│ 정렬     │
+│ 필드      │               │ 경로     │
+│ 셀렉터    │               │          │
+└───────────┘               └──────────┘
 ```
 
-| 규칙 | 뜻 | 왜 |
-|:-----|:--|:---|
-| 경로 | JSONPath 식. 중괄호는 있어도 없어도 된다 | 목록의 원소 하나를 기준으로 적는다. `.items`는 안 붙인다 |
-| 값의 종류 | 정수나 문자열 | 목록이나 맵을 가리키면 정렬할 수 없다. `containers[*]`는 안 되고 `containers[0]`은 된다 |
-| 방향 | 오름차순뿐 | 거꾸로는 `tac`(Linux), `tail -r`(macOS). 헤더가 끝으로 가니 `--no-headers`와 함께 |
-| 시각 | 문자열이지만 순서가 맞는다 | RFC 3339 형식은 글자 순서가 시간 순서다 |
-| 어디서 | kubectl이 전부 받아 온 뒤 | 서버는 정렬해 주지 않는다 |
-| 출력 형식 | 따로 돈다 | 표, custom-columns, jsonpath 어느 것과도 같이 쓴다 |
+| 구분 | 레이블 셀렉터 | 필드 셀렉터 | JSONPath 필터 | 왜 |
+|:----|:--------|:-------|:-----------|:---|
+| 거르는 쪽 | API 서버 | API 서버 | kubectl | 필터는 응답을 다 받은 뒤에 건다. 버릴 것까지 네트워크를 지나온다 |
+| 볼 수 있는 것 | 레이블 | 종류마다 정해 둔 필드 | 응답에 있는 필드 | 서버는 찾기로 정해 둔 것만 조건으로 받는다. 그 밖의 필드를 필드 셀렉터에 적으면 거절한다 |
+| 조건 | 같음, 다름, 여럿 가운데 있음과 없음, 키의 있음과 없음 | 같음, 다름 | 비교 하나, 있음 | 셀렉터는 조건을 쉼표로 이으면 모두 만족하는 것을 고른다 |
+| 없는 값과 `!=` | 레이블이 없는 것도 고른다 | 서버가 찾기용으로 채운 값과 견준다 | 고르지 않는다 | 레이블 셀렉터의 `!=`는 "그 값이 아닌 모든 것"이고, 필터의 `!=`는 "값이 있고 다른 것"이다. `node-1`에는 `spec.unschedulable`이 없지만, 서버는 찾을 때 이것을 `false`로 채워 견준다 |
 
-{{< callout type="warning" >}}
-**정렬의 기준이 목록의 원소가 아니면 조용히 틀린다.** `--sort-by=.status.capacity.memory`처럼 단위가 붙은 값은 결과를 눈으로 확인한다. `8Gi`와 `16384Mi`는 같은 크기인데 글자로는 다르다. 재시작 횟수처럼 컨테이너마다 있는 값은 `[0]`으로 첫 컨테이너의 것을 기준으로 삼는 것이고, 컨테이너가 여럿인 파드에서는 그것이 원하는 기준인지 본다. `-A`와 함께 쓰면 네임스페이스를 넘어 전체가 한 줄로 정렬된다.
-{{< /callout >}}
+필드 셀렉터는 `metadata.name`을 받고, 네임스페이스에 속한 종류면 `metadata.namespace`도 받는다. 나머지는 종류마다 다르다. 노드는 `spec.unschedulable`을, 파드는 `spec.nodeName`과 `status.phase`를, 이벤트는 대상 오브젝트의 이름과 종류를 받는다. 커스텀 리소스는 정의의 `selectableFields`에 적은 필드를 받는다.
 
-```bash
-kubectl get nodes \
-  --sort-by=.status.capacity.cpu \
-  -o custom-columns=\
-NAME:.metadata.name,\
-CPU:.status.capacity.cpu
-```
+셀렉터와 경로는 서로를 대신하지 않고 이어진다. 서버가 아는 조건으로 먼저 줄이고, 받은 것에서 서버가 모르는 조건과 모양을 경로로 다듬는다. 오브젝트가 많을수록 먼저 줄인 만큼 응답이 작아지고 kubectl이 다룰 것도 준다.
 
 ---
 
-## 8. 실전 예제 모음
+## 10. 경로로 적을 수 없는 것
 
-### 8.1 노드 운영
+kubectl의 JSONPath는 값을 가리키고 되풀이하는 데 필요한 만큼만 있는 작은 언어다.
 
-```bash
-# 이름, 내부 IP, Ready
-C='NAME:.metadata.name'
-C=$C',IP:.status.addresses'
-C=$C'[?(@.type=="InternalIP")].address'
-C=$C',READY:.status.conditions'
-C=$C'[?(@.type=="Ready")].status'
-kubectl get nodes -o custom-columns="$C"
+| 적을 수 없는 것 | 나눠서 푸는 길 | 왜 |
+|:----------|:---------|:---|
+| 여러 조건을 묶기 | 모두 만족해야 하는 조건이면 서버가 아는 것은 셀렉터로, 남은 하나는 필터로 거른다. 하나만 만족해도 되는 조건은 밖에서 함께 판단한다 | 필터의 조건 하나에는 비교 하나만 들어간다. 서버가 먼저 뺀 것은 필터가 다시 고를 수 없다 |
+| 필터 안의 필터 | `range`로 원소마다 판단할 값을 뽑은 뒤 밖에서 거른다 | 바깥 조건 안에서 하위 목록을 다시 거를 수 없다 |
+| 정규식, 부분 일치 | 값을 뽑은 뒤 밖에서 거른다 | 비교는 값 전체를 견준다 |
+| 세기, 더하기, 묶기 | 밖에서 계산한다 | 값을 꺼낼 뿐 계산하지 않는다 |
+| 원하는 키를 붙인 새 JSON 만들기 | `json`으로 받아 밖에서 바꾼다 | 템플릿이 만드는 것은 글자다. 따옴표나 줄바꿈이 든 값을 이어 붙이면 올바른 JSON이 되지 않을 수 있다 |
 
-# 할당 가능한 자원
-kubectl get nodes -o custom-columns=\
-NAME:.metadata.name,\
-CPU:.status.allocatable.cpu,\
-MEM:.status.allocatable.memory
+"밖"은 셸의 다른 프로그램이나 JSON을 다루는 언어다. 그쪽으로 넘길 때는 값의 경계를 어떻게 남기는지가 문제가 된다.
 
-# taint
-C='NAME:.metadata.name'
-C=$C',TAINTS:.spec.taints[*].key'
-kubectl get nodes -o custom-columns="$C"
-
-# kubelet과 런타임 버전
-N=.status.nodeInfo
-kubectl get nodes -o custom-columns=\
-NAME:.metadata.name,\
-KUBELET:$N.kubeletVersion,\
-RUNTIME:$N.containerRuntimeVersion
-```
-
-### 8.2 Pod 운영
-
-```bash
-# 이름, 노드, IP
-kubectl get pods -o custom-columns=\
-NAME:.metadata.name,\
-NODE:.spec.nodeName,\
-IP:.status.podIP
-
-# 이미지와 재시작 횟수
-S=.status.containerStatuses
-C='NAME:.metadata.name'
-C=$C',IMAGE:.spec.containers[*].image'
-C=$C",RESTARTS:${S}[*].restartCount"
-kubectl get pods -o custom-columns="$C"
-
-# 마지막 종료 이유
-C='NAME:.metadata.name'
-C=$C",WHY:${S}[*].lastState"
-C=$C'.terminated.reason'
-kubectl get pods -o custom-columns="$C"
-
-# requests
-R='.spec.containers[*].resources'
-C='NAME:.metadata.name'
-C=$C",CPU:$R.requests.cpu"
-C=$C",MEM:$R.requests.memory"
-kubectl get pods -o custom-columns="$C"
-```
-
-### 8.3 스토리지 / 구성
-
-```bash
-kubectl get pv -o custom-columns=\
-NAME:.metadata.name,\
-SIZE:.spec.capacity.storage,\
-STATUS:.status.phase,\
-CLAIM:.spec.claimRef.name
-
-kubectl get pvc -o custom-columns=\
-NAME:.metadata.name,\
-STATUS:.status.phase,\
-VOLUME:.spec.volumeName
-
-kubectl get secrets -o custom-columns=\
-NAME:.metadata.name,TYPE:.type
-
-# Secret의 값 하나
-kubectl get secret db \
-  -o jsonpath='{.data.password}' \
-  | base64 -d
-
-# ConfigMap의 키 목록
-kubectl get configmap app-config \
-  -o json | jq '.data | keys'
-```
-
-| 예 | 앞 장에서 | 왜 |
-|:---|:-------|:---|
-| 마지막 종료 이유 | [14](../14-troubleshooting)장 6절 | CrashLoopBackOff의 원인을 파드 여럿에서 한 번에 |
-| requests | [09](../09-observability)장 2절 | 안 적은 파드는 `<none>`으로 드러난다 |
-| 할당 가능한 자원 | [05](../05-scheduling)장 7절 | 스케줄러가 보는 값은 용량이 아니라 이것이다 |
-| Secret의 값 | [04](../04-workloads)장 9절 | base64는 되돌릴 수 있다 |
-| 인증서 꺼내기 | [08](../08-security)장 2.4절 | `{.status.certificate}` |
+| 넘기는 모양 | 경계 | 왜 |
+|:-------|:---|:---|
+| `[*]`의 결과 | 공백 | 값 안에 공백이 있으면 어디까지가 한 값인지 알 수 없다 |
+| `range`와 탭, 줄바꿈 | 직접 넣은 글자 | 값에 들어가지 않는 글자를 골라야 경계가 된다 |
+| `jsonpath-as-json` | JSON 배열 | 경로 하나가 고른 값들이 배열 하나가 된다. 공백이나 줄바꿈이 든 값도 따옴표 안에 있어 섞이지 않는다. 경로를 중괄호마다 나눠 적거나 되풀이하면 배열이 여럿 이어진다 |
+| `json` | 오브젝트 전체 | 구조가 그대로 남는다. 고르는 일을 모두 밖에서 한다 |
 
 ---
 
-## 9. CKA 빈출 JSONPath 패턴
+## 11. 같은 문법이 쓰이는 곳
 
-### 9.1 자주 나오는 질문 유형
+경로 표기는 출력 말고도 쓰인다.
 
-| 물음 | 푸는 법 | 왜 |
-|:-----|:------|:---|
-| 클러스터의 이미지를 겹치지 않게 | `{.items[*].spec.containers[*].image}`를 `tr ' ' '\n' \| sort -u`로 | `[*]` 둘로 펴고 셸로 추린다 |
-| Ready가 아닌 노드 | 6.2절의 `range`와 `awk` | 필터 안의 필터는 안 된다 |
-| 특정 노드의 파드 | `--field-selector spec.nodeName=node-1` | 서버가 거른다 |
-| Service 뒤의 주소 | `kubectl get endpointslices -l kubernetes.io/service-name=web`에 `{.items[*].endpoints[*].addresses[*]}` | Endpoints는 1.33에서 deprecated다([07](../07-networking)장 3.2절) |
-| 가장 오래된 파드 | `--sort-by=.metadata.creationTimestamp`의 첫 줄 | 오름차순이라 맨 위가 가장 오래됐다 |
-| etcd의 이미지 버전 | `kubectl get pods -n kube-system -l component=etcd`에 `{.items[*].spec.containers[*].image}` | 정적 파드도 API로 보인다 |
-| 어떤 taint가 걸려 있나 | `{.items[*].spec.taints[*].key}` | |
+| 자리 | 경로가 하는 일 | 왜 |
+|:----|:---------|:---|
+| `kubectl wait`의 `jsonpath` 조건 | 경로에 값이 생기거나, 정한 값이 될 때까지 기다린다 | 조건(condition)으로 나타나지 않는 필드도 기다릴 수 있다. 경로의 결과는 하나여야 한다. 정한 값이 있으면 맵과 목록이 아닌 값을 글자로 바꾸어 견준다 |
+| `kubectl config view`의 출력 | kubeconfig에서 값을 꺼낸다 | API 서버에서 온 것이 아니어도 kubectl이 구조로 다루는 것이면 같은 방법으로 읽는다 |
+| 커스텀 리소스 정의의 `additionalPrinterColumns` | 표에 보일 열의 값을 가리킨다 | 1절에서 본 서버의 표를 이것으로 정한다. 정의를 만든 쪽이 무엇을 보일지 고른다 |
+| 커스텀 리소스 정의의 `selectableFields` | 필드 셀렉터로 찾을 수 있는 필드를 가리킨다 | 9절의 "정해 둔 필드"를 이것으로 더한다 |
 
-### 9.2 CPU 용량 기준 정렬 후 이름 추출
+정의의 두 자리는 버전마다 따로 둔다. 아래는 그 가운데 표의 열을 정하는 부분이다. 경로는 커스텀 리소스 하나를 뿌리로 적는다.
 
-```bash
-# CPU가 큰 노드부터 이름
-kubectl get nodes --no-headers \
-  --sort-by=.status.capacity.cpu \
-  -o custom-columns=\
-NAME:.metadata.name \
-  | tac > /tmp/answer.txt
+```yaml
+additionalPrinterColumns:
+- name: Replicas
+  type: integer
+  jsonPath: .spec.replicas
+- name: Phase
+  type: string
+  jsonPath: .status.phase
 ```
 
-### 9.3 컨텍스트/클러스터 정보
-
-```bash
-kubectl config view \
-  -o jsonpath='{.contexts[*].name}'
-kubectl config view \
-  -o jsonpath='{.current-context}'
-
-# dev 컨텍스트의 사용자
-Q='{.contexts[?(@.name=="dev")]'
-Q=$Q'.context.user}'
-kubectl config view -o jsonpath="$Q"
-
-# 클러스터 이름과 서버 주소
-Q='{range .clusters[*]}'
-Q=$Q'{.name}{"\t"}'
-Q=$Q'{.cluster.server}{"\n"}{end}'
-kubectl config view -o jsonpath="$Q"
-```
-
-kubeconfig([08](../08-security)장 2.5절)도 같은 문법으로 읽는다. 파드나 노드가 아니어도 kubectl이 JSON으로 다룰 수 있는 것이면 된다.
-
-{{< callout type="info" >}}
-**답을 파일로 내야 할 때.** 값만 내야 하면 `-o jsonpath`를 쓰거나 custom-columns에 `--no-headers`를 붙인다. 헤더가 한 줄 끼어 있으면 틀린 답이 된다. 거꾸로 정렬할 때도 헤더를 빼야 헤더가 맨 끝으로 가지 않는다. 쓰기 전에 `-o json`으로 구조를 한 번 보는 것이 경로를 기억해 내는 것보다 빠르다.
-{{< /callout >}}
+자리마다 받아들이는 문법의 폭은 다르다. `selectableFields`의 경로는 목록을 거치지 않고 문자열, 정수, 참과 거짓 가운데 하나를 담은 필드를 가리켜야 한다. `additionalPrinterColumns`는 목록의 번호나 필터까지 받는다. `range`나 글자를 섞는 템플릿은 출력 형식에서만 쓴다. 그래서 표에 보이는 열이라고 해서 모두 필드 셀렉터로 찾을 수 있는 것은 아니다.
 
 ---
 
-## 10. 고급 조합
+## 12. 물음 하나를 경로로 바꾸기
 
-### 10.1 jq 연동
+"노드마다 이름과 내부 IP와 Ready 여부를 알고 싶다"를 경로로 바꾸는 길이다.
 
-```bash
-# 원하는 모양으로 다시 짠다
-kubectl get nodes -o json | jq \
-  '.items[] | {name: .metadata.name,
-    cpu: .status.capacity.cpu}'
+| 물음 | 답 | 왜 |
+|:----|:--|:---|
+| 무엇을 받나 | 노드의 목록 | 뿌리는 목록이고, 노드는 `.items`에 있다 |
+| 서버에서 줄일 조건이 있나 | 없다. 모든 노드가 필요하다 | 있다면 셀렉터가 먼저다 |
+| 값은 어디에 있나 | `.metadata.name`, `.status.addresses`, `.status.conditions` | 하나는 맵의 값이고 둘은 목록이다 |
+| 목록에서 무엇을 고르나 | `type`이 `InternalIP`인 주소와 `Ready`인 조건 | 자리는 노드마다 다르다. 내용으로 고른다 |
+| 세 값을 어떻게 짝짓나 | 노드마다 한 줄 | `[*]`로 따로 꺼내면 값이 없는 노드에서 짝이 어긋난다 |
+| 누가 읽나 | 사람이면 표, 프로그램이면 탭으로 나눈 줄 | 표는 `custom-columns`, 줄은 `range`다 |
 
-# 조건 여럿
-kubectl get pods -A -o json | jq -r \
-  '.items[]
-   | select(.status.phase=="Running"
-       and .spec.nodeName=="node-1")
-   | .metadata.name'
+사람이 읽을 표라면 다음 세 열이 된다. 열마다 노드 하나를 뿌리로 하는 경로다.
 
-# 정규식
-kubectl get pods -o json | jq -r \
-  '.items[]
-   | select(.metadata.name
-       | test("^web-"))
-   | .metadata.name'
-
-# Ready가 아닌 노드 (필터 안의 필터)
-kubectl get nodes -o json | jq -r \
-  '.items[]
-   | select(any(.status.conditions[];
-       .type=="Ready"
-       and .status!="True"))
-   | .metadata.name'
+```text
+이름   .metadata.name
+주소   .status.addresses
+         [?(@.type=="InternalIP")]
+         .address
+Ready  .status.conditions
+         [?(@.type=="Ready")]
+         .status
 ```
 
-| 필요한 것 | kubectl JSONPath | jq | 왜 |
-|:-------|:---------------|:---|:---|
-| 값 꺼내기, 되풀이 | 된다 | 된다 | |
-| 비교 하나 | 된다 | 된다 | |
-| 조건 여럿(`and`, `or`) | 안 된다 | 된다 | |
-| 정규식 | 안 된다 | `test()` | |
-| 필터 안의 필터 | 안 된다 | `any()`, `select()` | |
-| 계산, 세기, 묶기 | 안 된다 | `length`, `group_by`, `add` | |
-| 다른 모양의 JSON으로 | 안 된다 | 된다 | |
-| 깔려 있나 | kubectl에 | 따로 | |
-
-### 10.2 셸 스크립트
-
-```bash
-# 노드마다
-Q='{.items[*].metadata.name}'
-for n in $(kubectl get nodes \
-    -o jsonpath="$Q"); do
-  echo "== $n"
-  kubectl describe node "$n" \
-    | grep -A5 "Allocated resources"
-done
-
-# 값을 변수로
-IP=$(kubectl get pod web \
-  -o jsonpath='{.status.podIP}')
-curl -s "http://$IP:8080/healthz"
-
-# 조건이 될 때까지
-kubectl wait pod/web \
-  --for=condition=Ready --timeout=60s
-kubectl wait pod/web --timeout=60s \
-  --for \
-  jsonpath='{.status.phase}'=Running
-```
-
-`kubectl wait`의 `--for=jsonpath=`는 경로의 값이 주어진 값이 될 때까지 기다린다. 스크립트에서 `sleep`을 돌며 상태를 묻는 반복문을 대신한다.
-
-### 10.3 출력 저장
-
-```bash
-# 전체를 JSON으로
-kubectl get pods -A -o json > pods.json
-
-# 표로
-kubectl get pods -A --no-headers \
-  -o custom-columns=\
-NS:.metadata.namespace,\
-NAME:.metadata.name,\
-NODE:.spec.nodeName > pods.txt
-
-# 값에 공백이 있어도 안전하게
-Q='{.items[*].metadata.name}'
-kubectl get pods \
-  -o jsonpath-as-json="$Q"
-```
-
----
-
-## 11. 명령어 요약
-
-```bash
-# 구조 보기
-kubectl get pod web -o json
-kubectl explain pod.status
-
-# 하나, 전부
-kubectl get pod web \
-  -o jsonpath='{.status.podIP}'
-kubectl get nodes -o \
-  jsonpath='{.items[*].metadata.name}'
-
-# range
-Q='{range .items[*]}'
-Q=$Q'{.metadata.name}{"\t"}'
-Q=$Q'{.status.phase}{"\n"}{end}'
-kubectl get pods -o jsonpath="$Q"
-
-# 필터
-Q='{.items[?(@.status.phase'
-Q=$Q'=="Running")].metadata.name}'
-kubectl get pods -o jsonpath="$Q"
-
-# 표
-kubectl get nodes -o custom-columns=\
-NAME:.metadata.name,\
-CPU:.status.capacity.cpu
-
-# 서버에서 거르기
-kubectl get pods -l app=web
-kubectl get pods --field-selector \
-  status.phase=Running
-
-# 정렬
-kubectl get pods \
-  --sort-by=.metadata.creationTimestamp
-```
+오브젝트의 구조를 보고(첫째 원리), 맵과 목록을 따라 길을 잇고(둘째 원리), 서버에 맡길 것과 받아서 할 것을 나눴다(셋째 원리). 여기에 "`Ready` 조건의 `status`가 `True`가 아닌 노드만"이라는 조건이 붙으면 필터 안의 필터가 되어 경로만으로는 적을 수 없고, 위의 표를 받아 밖에서 거르게 된다.
 
 ## 핵심 정리
 
 | 개념 | 핵심 | 왜 |
 |:-----|:-----|:---|
-| 표와 오브젝트 | 표는 서버가 고른 몇 열, 오브젝트는 전체 | 먼저 `-o json`으로 구조를 본다 |
-| 경로 | 맵은 점, 목록은 대괄호 | 구조를 따라 걷는 길 |
-| 목록과 하나 | 목록은 `.items[*]`로 시작 | 틀리면 오류 없이 빈 값이 나온다 |
-| `[*]` | 전부. 결과는 공백으로 나뉜 한 줄 | 짝을 맞추려면 `range` |
-| `range` | 원소마다 되풀이. 안에서는 원소가 뿌리 | 탭과 줄바꿈을 직접 넣는다 |
-| custom-columns | `이름:경로`로 만든 표 | `.items`도 중괄호도 없다 |
-| 필터 | `[?(@.필드=="값")]`. 비교 하나 | 종류가 적힌 목록은 자리가 아니라 종류로 찾는다 |
-| 셀렉터 | 서버가 거른다 | JSONPath의 필터는 받아 온 뒤 거른다 |
-| 필드 셀렉터 | 종류마다 정해진 필드만 | 아무 필드나 되지 않는다 |
-| 정렬 | 오름차순뿐. 정수나 문자열 | kubectl이 받아 온 뒤 정렬한다 |
-| jq | 조건 여럿, 정규식, 계산, 필터 안의 필터 | kubectl의 JSONPath가 못 하는 것 |
-
-### 빠른 참조
-
-| 목적 | 경로나 옵션 | 왜 |
-|:-----|:--------|:---|
-| 모든 노드 이름 | `{.items[*].metadata.name}` | |
-| 파드의 IP | `{.status.podIP}` | 하나를 물을 때는 `.items` 없이 |
-| 모든 이미지 | `{.items[*].spec.containers[*].image}` | |
-| 노드의 내부 IP | `{.items[*].status.addresses[?(@.type=="InternalIP")].address}` | 자리가 아니라 종류로 |
-| 레이블의 값 | `{.metadata.labels.app\.kubernetes\.io/name}` | 키 안의 점은 `\.` |
-| 마지막 종료 이유 | `{.status.containerStatuses[0].lastState.terminated.reason}` | |
-| Secret의 값 | `{.data.password}`에 `base64 -d` | |
-| 생성순 | `--sort-by=.metadata.creationTimestamp` | |
-| 특정 노드의 파드 | `--field-selector spec.nodeName=node-1` | |
-| 헤더 없이 | `--no-headers` | |
+| 출력 형식 | 같은 오브젝트를 보는 여러 방법 | 표에 없는 값도 오브젝트에는 있을 수 있다 |
+| 경로 | 맵은 키로, 목록은 대괄호로 | 구조를 따라 한 단계씩 들어간다 |
+| 템플릿 | 중괄호 안은 계산하고, 밖은 글자 그대로 | 구분자와 줄바꿈을 직접 넣는다 |
+| 하나와 목록 | 목록은 `.items`에서 시작한다 | 어긋나면 오류 없이 빈 값이 나온다 |
+| `[*]` | 원소 전부. 없는 값은 건너뛴다 | 따로 꺼낸 값은 짝이 어긋날 수 있다 |
+| `range` | 원소마다 되풀이하고, 안에서는 원소가 뿌리다 | 구분자와 함께 적으면 원소마다의 값이 한 줄에 모인다 |
+| 필터 | 목록의 원소를 비교 하나로 고른다 | 순서가 약속되지 않은 목록은 내용으로 고른다 |
+| 필터의 비교 | 양쪽이 값 하나씩. 종류가 다르면 오류, 필드가 없으면 빠진다 | 수량은 문자열이라 크기로 견주지 못한다 |
+| 빈 값과 오류 | 없는 필드는 빈 값, 없는 자리는 오류 | 빈 결과가 없다는 증거는 아니다 |
+| `custom-columns` | 오브젝트마다 한 줄, 열마다 경로 | 없는 값을 `<none>`으로 채운다 |
+| 정렬 | 오름차순, 수량은 크기로 | 값이 여럿이면 첫 값만 본다 |
+| 거르는 자리 | 셀렉터는 서버, 필터는 kubectl | 서버에서 줄인 만큼 덜 받아 온다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **JSONPath**: JSON 안의 값을 가리키는 경로 표기. kubectl은 그 일부와 `range`를 지원한다
-- **템플릿**: 중괄호 안의 경로와 밖의 글자가 섞인 출력 틀
-- **뿌리 (`$`)**: 경로의 시작. kubectl에서는 생략한다
-- **`.items`**: 목록 조회의 결과에서 오브젝트들이 든 자리
+- **JSONPath**: JSON 구조 안의 자리를 가리키는 경로 표기. kubectl은 그 일부에 `range`와 문자열을 더해 쓴다
+- **템플릿**: 중괄호 안의 경로, 문자열, 되풀이와 밖의 글자를 섞은 출력의 틀
+- **뿌리**: 경로가 시작하는 자리. 조회한 응답이나, `range` 안에서는 원소 하나
 - **와일드카드 (`[*]`)**: 목록의 모든 원소
-- **필터 (`[?()]`)**: 조건에 맞는 원소만 고르는 식. `@`가 지금의 원소
-- **range / end**: 목록을 돌며 안의 템플릿을 되풀이하는 구문
-- **custom-columns**: `이름:경로`의 목록으로 표를 만드는 출력 형식
-- **레이블 셀렉터 / 필드 셀렉터**: 서버가 목록을 거르는 두 조건. 레이블 / 정해진 필드
-- **`--sort-by`**: kubectl이 받아 온 목록을 경로의 값으로 정렬하는 옵션
-- **jq**: JSON을 다루는 명령줄 도구. 조건, 정규식, 계산
-- **`kubectl explain`**: 리소스의 필드와 설명을 스키마에서 보여 주는 명령
+- **필터 (`[?()]`)**: 조건에 맞는 원소만 남기는 표기. `@`는 견주는 중인 원소
+- **수량**: CPU와 메모리처럼 단위를 붙여 적는 값. 오브젝트에는 문자열로 적혀 있다
+- **레이블 셀렉터**: 레이블로 거르는 조건. API 서버가 거른다
+- **필드 셀렉터**: 종류마다 정해 둔 필드로 거르는 조건. API 서버가 찾기용으로 채운 값과 견준다
+- **`custom-columns`**: 열 이름과 경로의 짝으로 표를 만드는 출력 형식
 {{< /callout >}}

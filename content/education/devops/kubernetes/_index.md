@@ -26,4 +26,4 @@ sidebar:
 | [Kustomize](12-kustomize) | Base/Overlay, Transformers, Patches |
 | [CI/CD](13-cicd) | CI와 CD의 경계, GitOps, 비밀과 점진 배포 |
 | [트러블슈팅](14-troubleshooting) | 멈춘 단계와 기록과 범위로 원인 좁히기 |
-| [JSONPath](15-jsonpath) | kubectl JSONPath 쿼리, Custom Columns |
+| [JSONPath](15-jsonpath) | 오브젝트에서 값을 가리키는 경로, 필터와 정렬 |
