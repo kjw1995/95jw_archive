@@ -1,7 +1,7 @@
 ---
 title: "07. 빈 스코프"
-description: "스프링 빈의 다양한 스코프와 프로토타입, 웹 스코프의 동작 원리를 상세히 알아본다"
-summary: "싱글톤, 프로토타입, request 스코프, ObjectProvider, 프록시를 활용한 스코프 관리"
+description: "같은 객체를 돌려주는 범위. 프로토타입과 웹 스코프, 싱글톤이 범위가 좁은 빈을 받는 방법"
+summary: "싱글톤, 프로토타입, request와 session 스코프, ObjectProvider와 스코프 프록시"
 date: 2025-01-06
 weight: 7
 aliases:
@@ -10,637 +10,302 @@ draft: false
 toc: true
 ---
 
-## 1. 빈 스코프란?
+빈을 달라고 했을 때 컨테이너가 같은 객체를 돌려주는 범위를 스코프라 한다. 기본은 한 컨테이너에서 빈 정의 하나에 객체 하나를 만들어 함께 쓰는 싱글톤이다. 그런데 요청마다 달라야 하는 값이나 쓸 때마다 새로 필요한 객체는 하나를 함께 쓸 수 없다. 이 장은 스코프가 무엇을 정하는지, 그리고 스코프가 다른 빈들이 서로를 어떻게 받는지를 본다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-빈 스코프 (Bean Scope) 는 **빈이 존재할 수 있는 범위**이다. 지금까지는 기본 스코프인 싱글톤만 다뤘지만, 스프링은 다양한 스코프를 제공한다.
+첫째, **스코프는 같은 객체를 돌려주는 범위다.** 같은 범위에서 다시 찾으면 같은 것을, 다른 범위에서 찾으면 다른 것을 받는다.
 
-### 스프링이 지원하는 스코프
+둘째, **주입은 받는 빈이 만들어질 때 한 번 일어난다.** 메서드를 부를 때마다 다시 받는 것이 아니다. 범위가 넓은 빈이 범위가 좁은 객체를 직접 받으면, 그때 받은 하나를 계속 붙든다.
 
-| 스코프 | 설명 |
-|:---|:---|
-| 싱글톤 | 기본 스코프, 컨테이너 시작부터 종료까지 유지 |
-| 프로토타입 | 조회 시점마다 새 인스턴스 생성, 초기화까지만 관여 |
-| request | HTTP 요청 ~ 응답까지 유지 |
-| session | HTTP 세션 생성 ~ 종료까지 유지 |
-| application | 서블릿 컨텍스트 생성 ~ 종료까지 유지 |
-| websocket | 웹소켓 연결 ~ 종료까지 유지 |
-
-### 스코프 지정 방법
-
-```java
-// 컴포넌트 스캔 방식
-@Scope("prototype")
-@Component
-public class PrototypeBean { }
-
-// 수동 등록 방식
-@Scope("prototype")
-@Bean
-public PrototypeBean prototypeBean() {
-    return new PrototypeBean();
-}
-```
+셋째, **쓸 때마다 달라야 하는 것은 쓸 때 찾는다.** 객체를 붙들지 않고 찾는 방법을 붙들면 둘째 원리의 어긋남이 풀린다.
 
 ---
 
-## 2. 싱글톤 스코프
+## 1. 스코프가 정하는 것
 
-### 동작 방식
+스코프는 빈 정의에 적는다. 같은 정의라도 스코프에 따라 언제 새 객체를 만들고 어디까지 같은 객체를 다시 쓰는지가 달라진다. 클래스에 붙여도 되고 `@Bean` 메서드에 붙여도 된다.
 
-싱글톤 스코프의 빈은 컨테이너 안에 **단 한 개의 인스턴스**로 존재하고 항상 같은 인스턴스가 반환된다.
+| 스코프 | 같은 객체를 받는 범위 | 소멸 콜백을 맡나 | 왜 |
+|:----|:------|:-----|:---|
+| `singleton` | 컨테이너 하나 | 맡는다 | 기본값이다. 상태가 없는 객체는 하나로 충분하다 |
+| `prototype` | 없다. 찾을 때마다 새것이다 | 맡지 않는다 | 건넨 뒤에는 언제 다 썼는지 알 수 없다 |
+| `request` | HTTP 요청 하나 | 맡는다 | 요청의 끝을 웹 계층이 알려 준다 |
+| `session` | HTTP 세션 하나 | 맡는다 | 세션이 끝나는 때를 알 수 있다 |
+| `application` | 웹 애플리케이션 하나 | 맡는다 | 서블릿 컨텍스트에 담아 두고 함께 쓴다 |
+| `websocket` | 웹소켓 메시징의 세션 하나 | 맡는다 | 연결이 이어지는 동안의 상태를 담는다 |
 
-```
-┌──────────────────────────────┐
-│      스프링 컨테이너           │
-│  ┌────────────────────────┐  │
-│  │  SingletonBean@x01     │  │
-│  └────────────────────────┘  │
-└──────────────────────────────┘
-   ▲         ▲         ▲
-   │         │         │
-ClientA   ClientB   ClientC
- (동일 인스턴스 공유)
-```
+첫째 원리에서 갈라지는 것이 정리다. 범위에 끝이 있고 그 끝을 알 수 있으면, 빈에 적어 둔 소멸 콜백을 그때 부를 수 있다. 프로토타입에는 그런 끝이 없다.
 
-```java
-@Scope("singleton") // 기본값
-@Component
-static class SingletonBean {
+`application`은 싱글톤과 비슷해 보인다. 다른 것은 담아 두는 곳이다. 한 웹 애플리케이션에 컨테이너가 둘 있고 같은 이름의 빈을 각각 정의했다면, 싱글톤은 컨테이너마다 따로 만들어지고 `application`은 서블릿 컨텍스트에 담긴 하나를 나눠 쓴다.
 
-    @PostConstruct
-    public void init() {
-        System.out.println("SingletonBean.init");
-    }
-
-    @PreDestroy
-    public void destroy() {
-        System.out.println("SingletonBean.destroy");
-    }
-}
-```
-
-```java
-@Test
-void singletonBeanFind() {
-    var ac = new AnnotationConfigApplicationContext(SingletonBean.class);
-    SingletonBean b1 = ac.getBean(SingletonBean.class);
-    SingletonBean b2 = ac.getBean(SingletonBean.class);
-
-    assertThat(b1).isSameAs(b2);
-    ac.close();
-}
-```
-
-```
-SingletonBean.init
-SingletonBean.destroy
-```
+표의 뒤쪽 네 스코프는 컨테이너에 처음부터 있는 것이 아니다. `request`, `session`, `application`은 서블릿 웹 환경의 컨테이너에 등록되고, `websocket`은 웹소켓 메시징을 설정해야 등록된다. 등록되지 않은 컨테이너에서 그 스코프의 빈을 찾으면 실패한다.
 
 ---
 
-## 3. 프로토타입 스코프
-
-### 동작 방식
-
-프로토타입 스코프 빈은 조회할 때마다 **새로운 인스턴스**가 생성된다. 컨테이너는 생성과 의존관계 주입, 초기화까지만 관여하고 **그 뒤로는 관리하지 않는다**. 소멸 콜백도 호출되지 않는다.
-
-```
-   getBean() 호출
-        │
-        ▼
-┌──────────────────────┐
-│   스프링 컨테이너      │
-│  빈 생성 → DI         │
-│  → init → 반환         │
-│  (이후 관리 안 함)     │
-└──────────────────────┘
-    │        │        │
-    ▼        ▼        ▼
- Proto@01 Proto@02 Proto@03
-    │        │        │
-    ▼        ▼        ▼
- ClientA  ClientB  ClientC
-  (새 인스턴스)
-```
+## 2. 프로토타입
 
 ```java
-@Scope("prototype")
 @Component
-static class PrototypeBean {
+@Scope("prototype")
+class Draft {
+  int lines;
 
-    @PostConstruct
-    public void init() {
-        System.out.println("PrototypeBean.init");
-    }
-
-    @PreDestroy
-    public void destroy() {
-        // 호출되지 않는다!
-        System.out.println("PrototypeBean.destroy");
-    }
+  int addLine() {
+    return ++lines;
+  }
 }
 ```
+
+프로토타입 빈은 찾을 때마다 만들어진다. 주입도 찾는 일이므로, 두 빈이 `Draft`를 받으면 서로 다른 객체를 받는다.
+
+| 단계 | 싱글톤 | 프로토타입 | 왜 |
+|:----|:----|:------|:---|
+| 만드는 때 | 미루지 않으면 컨테이너가 시작할 때 | 찾을 때 | 미리 만들어 둘 하나가 없다 |
+| 주입과 초기화 콜백 | 한 번 | 만들 때마다 | 어느 쪽이든 준비된 객체를 건넨다 |
+| 건넨 뒤 | 컨테이너가 붙들고 있다 | 붙들지 않는다 | 다시 돌려줄 일이 없다 |
+| 소멸 콜백 | 컨테이너가 닫힐 때 | 불리지 않는다 | 컨테이너가 그 객체를 기억하지 않는다 |
+
+컨테이너가 하는 일은 객체를 만들고 의존을 채우고 초기화하는 데서 끝난다. 프로토타입 객체가 자원을 잡았다면, 놓는 일은 받은 쪽의 몫이다.
+
+프로토타입이 맞는 자리는 찾을 때마다 독립된 상태가 필요하면서, 의존을 채우고 초기화하는 일은 컨테이너에 맡기고 싶은 객체다. 컨테이너가 해 줄 일이 없다면 `new`로 만들어도 되고, 객체마다 따로 가질 상태가 없다면 싱글톤으로 충분하다.
+
+---
+
+## 3. 싱글톤이 프로토타입을 받으면
 
 ```java
-@Test
-void prototypeBeanFind() {
-    var ac = new AnnotationConfigApplicationContext(PrototypeBean.class);
+@Component
+class Editor {
+  final Draft draft;
 
-    PrototypeBean b1 = ac.getBean(PrototypeBean.class);
-    PrototypeBean b2 = ac.getBean(PrototypeBean.class);
+  Editor(Draft draft) {
+    this.draft = draft;
+  }
 
-    assertThat(b1).isNotSameAs(b2);
-    ac.close(); // destroy 호출 안 됨
+  int write() {
+    return draft.addLine();
+  }
 }
 ```
 
-### 싱글톤 vs 프로토타입
+`Editor`는 싱글톤이다. `write()`를 부를 때마다 새 `Draft`에 적기를 기대했다면 어긋난다. 첫 번째 호출은 1을, 두 번째 호출은 2를 돌려준다. 둘째 원리다. `Draft`는 `Editor`가 만들어질 때 한 번 만들어져 들어갔고, 그 뒤로는 그 하나가 쓰인다.
 
-| 항목 | 싱글톤 | 프로토타입 |
-|:---|:---|:---|
-| 인스턴스 | 1개 | 조회마다 생성 |
-| 초기화 콜백 | O | O |
-| 소멸 콜백 | O | X |
-| 관리 주체 | 스프링 컨테이너 | 클라이언트 |
+```text
+ 컨테이너 시작
+   │
+   ▼
+ Draft를 하나 만들어 Editor에 넣는다
+
+ 첫 호출    write() ──▶ 그 Draft
+ 다음 호출  write() ──▶ 그 Draft
+```
+
+스코프가 무시된 것이 아니다. 프로토타입은 "찾을 때마다 새것"이라는 약속을 지켰다. 찾은 횟수가 한 번이었을 뿐이다. 게다가 여러 스레드가 같은 `Editor`를 부르면, 그 안의 `Draft`도 함께 쓰게 된다.
+
+프록시나 다른 장치 없이 객체를 직접 받는 경우를 견주면 어디서 어긋나는지 보인다.
+
+| 받는 빈 | 받는 것 | 결과 | 왜 |
+|:----|:----|:---|:---|
+| 싱글톤 | 싱글톤 | 같은 것을 받는다 | 범위가 같다 |
+| 프로토타입 | 싱글톤 | 새로 만들 때마다 같은 싱글톤을 받는다 | 받는 것의 범위가 더 넓다 |
+| 싱글톤 | 프로토타입 | 받은 하나를 계속 쓴다. 부를 때마다 새것을 기대했다면 어긋난다 | 찾는 일은 만들 때 한 번이다 |
+| 싱글톤 | `request`, `session` | 처리하는 요청이 없을 때 만들면 실패한다. 요청 중에 만들면 그 요청이나 세션의 것을 계속 붙든다 | 어느 범위의 것인지는 찾는 때에 정해진다 |
+
+컨테이너가 시작하면서 미리 만드는 싱글톤이라면, 처리하는 요청이 없어 마지막 줄은 시작 실패로 드러난다. 요청 중에 처음 만들어지는 싱글톤이라면 주입이 되어 버려, 셋째 줄처럼 어긋남이 드러나지 않는다. 풀어야 하는 것은 같다. 받는 때와 쓰는 때를 떼어 놓아야 한다.
+
+---
+
+## 4. 쓸 때 찾기
+
+셋째 원리의 첫 방법은 객체 대신 찾아 주는 것을 받는 일이다.
+
+```java
+@Component
+class FreshEditor {
+  final ObjectProvider<Draft> drafts;
+
+  FreshEditor(
+      ObjectProvider<Draft> drafts) {
+    this.drafts = drafts;
+  }
+
+  int write() {
+    Draft draft = drafts.getObject();
+    return draft.addLine();
+  }
+}
+```
+
+`getObject()`를 부를 때마다 컨테이너에서 `Draft`를 찾는다. 프로토타입이므로 그때마다 새것이 온다. `write()`는 부를 때마다 1을 돌려준다.
+
+| 방법 | 모양 | 왜 |
+|:----|:----|:---|
+| `ObjectProvider<T>` | `getObject()`로 찾는다 | 없을 때나 여럿일 때를 다루는 메서드가 함께 있다. 스프링의 타입이 코드에 들어온다 |
+| `Provider<T>` | `get()`으로 찾는다 | 자카르타 표준의 타입이다. 하는 일은 찾는 것 하나다 |
+| `@Lookup` | 메서드에 붙이면 컨테이너가 구현하거나 덮어써서 찾는다 | 찾는 코드가 없다. 컨테이너가 하위 클래스를 만들어야 하므로 `final` 클래스나 `final` 메서드, `@Bean` 메서드가 만든 객체에는 쓸 수 없다 |
+| `ApplicationContext` | `getBean()`으로 찾는다 | 된다. 다만 무엇을 필요로 하는지가 받는 자리에 드러나지 않는다 |
+
+네 방법 모두 하는 일은 하나다. 찾는 때를 만들 때에서 쓸 때로 옮긴다. 앞의 둘은 "무엇을 찾을지"가 받는 타입에 드러난다는 점에서 `ApplicationContext`를 통째로 받는 것과 다르다.
+
+---
+
+## 5. 웹 스코프
+
+요청 하나를 처리하는 동안 여러 빈이 같은 값을 보아야 할 때가 있다. 요청을 보낸 사람이나 요청의 식별자가 그렇다. 메서드마다 매개변수로 넘길 수도 있지만, 지나가는 메서드가 모두 그것을 알아야 한다. `request` 스코프의 빈은 그 요청에서 처음 찾을 때 만들어지고, 같은 요청에서는 어디서 찾아도 같은 객체다. 그래서 요청의 값을 담아 둘 수 있다.
+
+```java
+@Component
+@Scope("request")
+class Visit {
+  String user;
+
+  void enter(String user) {
+    this.user = user;
+  }
+
+  String who() {
+    return user;
+  }
+}
+```
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 요청이 시작됨 | 만들어지지 않는다 | 쓰일지 알 수 없다 |
+| 그 요청에서 처음 찾음 | 만들고, 주입하고, 초기화한다 | 필요해졌다 |
+| 같은 요청에서 다시 찾음 | 같은 객체를 받는다 | 요청에 담아 두었다 |
+| 다른 요청에서 찾음 | 다른 객체를 받는다 | 범위가 다르다 |
+| 요청이 끝남 | 놓인다. 소멸 콜백을 적어 두었다면 불린다 | 범위의 끝을 안다 |
+
+요청마다 다른 `Visit`을 찾으므로, 각 요청이 필드에 담은 값은 서로 다른 객체에 남는다. 싱글톤의 필드에 요청의 값을 담았을 때처럼 한 자리를 두고 덮어쓰지 않는다.
+
+어느 요청을 처리하는 중인지는 스레드에 묶어 둔 요청 정보로 안다. 다른 스레드로 일을 넘겨도 이 정보가 저절로 따라가지는 않는다. 요청 정보가 없는 스레드에서는 범위를 정할 수 없어 이 빈을 찾지 못한다. 필요한 값을 미리 꺼내 넘기면, 그 스레드에서 빈을 다시 찾을 까닭이 없다.
 
 {{< callout type="warning" >}}
-프로토타입 빈의 소멸 로직은 스프링이 대신 호출해주지 않는다. 사용이 끝난 뒤에는 **클라이언트가 직접 정리**해야 한다.
+**`session` 스코프의 빈은 요청마다 나뉘지 않는다.** 창 둘이 같은 세션을 쓰면서 함께 요청을 보내면, 두 스레드가 같은 객체를 바꿀 수 있다. 범위를 좁혔어도 그 안에서는 싱글톤과 같은 동시성 문제가 생길 수 있다.
 {{< /callout >}}
 
 ---
 
-## 4. 싱글톤에 프로토타입을 주입하면?
+## 6. 스코프 프록시
 
-### 문제 상황
-
-싱글톤 빈이 프로토타입 빈을 **필드로 주입받으면**, 주입은 딱 한 번만 일어나기 때문에 매번 새 인스턴스를 얻지 못한다.
+싱글톤이 `Visit`을 쓰려면 4절처럼 `ObjectProvider<Visit>`을 받으면 된다. 요청을 처리하는 동안 `getObject()`를 부르면 그 요청의 것이 온다. 셋째 원리의 다른 방법은 찾는 일을 프록시 안에 감추는 것이다.
 
 ```java
-@Scope("prototype")
 @Component
-static class PrototypeBean {
-    private int count = 0;
-    public void addCount() { count++; }
-    public int getCount() { return count; }
+@Scope(value = "session",
+  proxyMode =
+    ScopedProxyMode.TARGET_CLASS)
+class Cart {
+  int count;
+
+  synchronized int add() {
+    return ++count;
+  }
 }
 
-@Scope("singleton")
 @Component
-@RequiredArgsConstructor
-static class ClientBean {
-    // 주입 시점에 1번만 생성된 프로토타입 인스턴스를 계속 재사용
-    private final PrototypeBean prototypeBean;
+class CartService {
+  final Cart cart;
 
-    public int logic() {
-        prototypeBean.addCount();
-        return prototypeBean.getCount();
-    }
+  CartService(Cart cart) {
+    this.cart = cart;
+  }
+
+  int put() {
+    return cart.add();
+  }
 }
 ```
 
-```java
-@Test
-void singletonClientUsePrototype() {
-    var ac = new AnnotationConfigApplicationContext(
-        ClientBean.class, PrototypeBean.class);
+`CartService`에 들어간 것은 진짜 `Cart`가 아니라 `Cart`의 모양을 한 프록시다. 스프링은 빈 정의를 둘로 나눠 등록한다. 원래 이름으로 찾으면 싱글톤인 프록시가 나오고, 진짜는 다른 이름의 세션 스코프 빈으로 등록된다. 그래서 세션이 없는 시작 때에도 프록시는 넣을 수 있다. 프록시를 거쳐 `add()`를 부르면 그때의 세션에서 진짜 `Cart`를 찾아 호출을 넘긴다. 장바구니의 상태는 찾아낸 `Cart`에 있다.
 
-    ClientBean c1 = ac.getBean(ClientBean.class);
-    assertThat(c1.logic()).isEqualTo(1);
-
-    ClientBean c2 = ac.getBean(ClientBean.class);
-    assertThat(c2.logic()).isEqualTo(2); // 기대 1, 실제 2
-}
+```text
+ CartService
+   │ add()
+   ▼
+ 프록시 (하나)
+   │ 그때의 세션에서 찾는다
+   ├──▶ 세션 A의 Cart
+   └──▶ 세션 B의 Cart
 ```
 
-```
-문제 구조
-┌──────────────────────────────┐
-│     싱글톤 ClientBean          │
-│  ┌────────────────────────┐  │
-│  │ prototypeBean           │  │
-│  │ (1번만 주입된 인스턴스)  │  │
-│  └────────────────────────┘  │
-│                              │
-│  logic() 호출 → count 누적   │
-└──────────────────────────────┘
-```
+| `proxyMode` | 프록시의 모양 | 왜 |
+|:----|:------|:---|
+| `DEFAULT` | 스캔에 정해 둔 것을 따른다. 정하지 않았으면 만들지 않는다 | 적지 않았을 때의 값이다 |
+| `NO` | 만들지 않는다 | 직접 받으면 받을 때 찾은 객체가 남는다 |
+| `TARGET_CLASS` | 클래스를 상속한 하위 클래스 | 인터페이스가 없어도 된다. 상속으로 덮어쓰므로 `final` 클래스에는 쓸 수 없고, `final`이나 `private` 메서드는 넘겨지지 않는다 |
+| `INTERFACES` | 인터페이스를 구현한 객체 | 클래스를 상속하지 않는다. 대신 빈이 인터페이스를 구현해야 하고, 받는 쪽도 그 타입으로 받아야 한다 |
 
-사용자가 기대한 동작은 "`logic()` 호출마다 새 프로토타입을 받는 것" 이지만, 실제로는 주입 시점의 인스턴스가 계속 재사용된다.
+`@RequestScope`와 `@SessionScope`는 스코프와 프록시를 한 번에 적는 애노테이션이다. 기본이 `TARGET_CLASS`라, `@Scope("request")`만 적은 것과 달리 싱글톤이 바로 받을 수 있다.
+
+프록시를 쓰면 받는 쪽에 빈을 찾는 코드를 적지 않아도 된다. 그 편함이 감추는 것도 있다.
+
+| 겉모습 | 실제 | 왜 |
+|:----|:---|:---|
+| 객체 하나를 받은 것 같다 | 부를 때마다 다른 객체일 수 있다 | 진짜는 범위마다 있다 |
+| 필드를 읽을 수 있을 것 같다 | 진짜의 필드가 아니라 프록시 자신의 필드를 읽는다 | 넘겨지는 것은 메서드 호출이다 |
+| 어디서 불러도 될 것 같다 | 처리하는 요청이 없는 곳에서 부르면 실패한다 | 어느 세션에서 찾을지 정할 수 없다 |
+| 프로토타입에 걸면 새 객체 하나를 받은 것 같다 | 프록시를 거쳐 부를 때마다 새 객체가 온다 | 받는 쪽이 두 번 부르면 대상도 둘이다. 두 호출 사이에 상태가 이어지지 않는다 |
+
+프록시를 걸지 않은 빈을 `ObjectProvider`로 받으면 받는 쪽이 찾는 때를 정한다. 한 번 찾은 객체로 여러 메서드를 부를 수 있다. 프록시는 호출을 넘길 때마다 찾는다. 같은 요청이나 세션 안에서는 어느 쪽이든 같은 객체에 닿지만, 프로토타입에서는 이 차이가 상태를 이어 쓸 수 있는지를 가른다. 프록시를 건 빈은 `ObjectProvider`로 찾아도 프록시가 나온다.
 
 ---
 
-## 5. 해결책: Provider
+## 7. 스코프는 더할 수 있다
 
-### 방법 1: ObjectProvider (스프링 제공, 권장)
+컨테이너는 빈을 찾을 때 스코프에게 "이 이름의 객체가 있으면 주고, 없으면 이 방법으로 만들어라"라고 맡긴다. 이 약속이 `Scope` 인터페이스다. 어디에 담아 두고 어디까지를 같은 범위로 볼지는 스코프가 정한다. 첫째 원리의 범위가 코드로는 이 약속이다.
 
-`ObjectProvider` 는 스프링 컨테이너를 통해 빈을 조회하는 헬퍼이다. `getObject()` 를 호출할 때마다 컨테이너에서 프로토타입 빈을 새로 가져온다.
+| 스코프 | 담아 두는 곳 | 왜 |
+|:----|:------|:---|
+| `request` | 요청의 속성 | 요청이 사라지면 함께 사라진다 |
+| `session` | 세션의 속성 | 같은 세션의 다음 요청에서 다시 꺼낸다 |
+| 직접 만든 스코프 | 만든 사람이 정한다 | 스레드나 작업 하나처럼 다른 범위도 같은 약속으로 다룬다 |
 
-```java
-@Scope("singleton")
-@Component
-static class ClientBean {
+싱글톤과 프로토타입은 컨테이너가 직접 다룬다. 나머지는 모두 이 약속을 구현해 이름을 붙여 등록한 것이다. 소멸 콜백을 맡는 것도 약속에 들어 있지만 꼭 지원해야 하는 것은 아니다. 지원하지 않는 스코프에서는 콜백이 불리지 않는다.
 
-    @Autowired
-    private ObjectProvider<PrototypeBean> prototypeProvider;
+빈을 찾지 못하는 까닭은 둘로 나뉜다.
 
-    public int logic() {
-        PrototypeBean bean = prototypeProvider.getObject();
-        bean.addCount();
-        return bean.getCount();
-    }
-}
-```
-
-```java
-@Test
-void usePrototypeWithProvider() {
-    var ac = new AnnotationConfigApplicationContext(
-        ClientBean.class, PrototypeBean.class);
-
-    ClientBean c1 = ac.getBean(ClientBean.class);
-    assertThat(c1.logic()).isEqualTo(1);
-
-    ClientBean c2 = ac.getBean(ClientBean.class);
-    assertThat(c2.logic()).isEqualTo(1); // 새 인스턴스
-}
-```
-
-```java
-public interface ObjectProvider<T>
-    extends ObjectFactory<T>, Iterable<T> {
-
-    T getObject();                 // 빈 조회
-    T getObject(Object... args);   // 인자 전달
-    T getIfAvailable();            // 없으면 null
-    T getIfUnique();               // 유일하지 않으면 null
-    Stream<T> stream();            // 스트림 조회
-}
-```
-
-### 방법 2: JSR-330 Provider (자바 표준)
-
-```java
-// 스프링 부트 3.0+: jakarta.inject.Provider
-// 스프링 부트 2.x : javax.inject.Provider
-import jakarta.inject.Provider;
-
-@Scope("singleton")
-@Component
-static class ClientBean {
-
-    @Autowired
-    private Provider<PrototypeBean> prototypeProvider;
-
-    public int logic() {
-        PrototypeBean bean = prototypeProvider.get(); // get()
-        bean.addCount();
-        return bean.getCount();
-    }
-}
-```
-
-### ObjectProvider vs JSR-330 Provider
-
-| 항목 | ObjectProvider | JSR-330 Provider |
+| 까닭 | 예 | 왜 |
 |:---|:---|:---|
-| 제공 주체 | 스프링 | 자바 표준 |
-| 메서드 | `getObject()`, `getIfAvailable()`, `stream()` | `get()` |
-| 부가 기능 | 다양함 | 단순함 |
-| 의존성 | 스프링 | 별도 라이브러리 (부트 3.0+ 는 내장) |
+| 스코프가 등록되지 않았다 | 웹이 아닌 컨테이너에서 `request` 스코프의 빈을 찾는다 | 찾는 규칙을 모른다 |
+| 등록됐지만 활성인 범위가 없다 | 요청 정보가 없는 스레드에서 찾는다 | 규칙을 적용할 범위가 없다 |
+
+어느 쪽이든 그 빈을 찾을 때 드러난다. 시작하면서 미리 만드는 것은 싱글톤이라, 아무도 찾지 않으면 시작은 지나간다. 미리 만드는 싱글톤이 그 빈을 직접 받는다면 시작하면서 찾게 되어 그때 실패한다.
+
+---
+
+## 8. 요청 하나를 따라가기
+
+세션이 다른 두 사용자가 `CartService`의 `put()`을 부른다.
+
+| 때 | 일어나는 일 | 왜 |
+|:--|:-------|:---|
+| 컨테이너 시작 | `CartService`를 만들고 프록시를 넣는다 | 세션이 없어도 프록시는 만들 수 있다 |
+| A의 첫 요청 | 프록시가 A의 세션에서 `Cart`를 찾는다. 없어서 만들고 1을 돌려준다 | 처음 쓸 때 만든다 |
+| A의 다음 요청 | 같은 `Cart`를 찾아 2를 돌려준다 | 요청은 달라도 세션이 같다 |
+| B의 첫 요청 | B의 `Cart`를 만들고 1을 돌려준다 | 범위가 다르다 |
+| A의 세션이 끝남 | A의 `Cart`가 세션과 함께 놓인다 | 범위의 끝이다 |
+
+`CartService`는 처음부터 끝까지 하나였다. 달라진 것은 프록시가 찾아낸 `Cart`다. 범위마다 다른 객체가 있고(첫째 원리), 주입은 한 번뿐이었으며(둘째 원리), 찾는 일은 쓸 때마다 일어났다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 스코프 | 같은 객체를 돌려주는 범위 | 객체마다 함께 쓸 수 있는 넓이가 다르다 |
+| 프로토타입 | 찾을 때마다 새것 | 건넨 뒤에는 붙들지 않아 소멸 콜백을 부르지 않는다 |
+| `request`, `session` | 요청이나 세션마다 하나 | 범위의 끝을 알아 소멸 콜백까지 맡는다 |
+| 어긋남 | 범위가 넓은 빈이 좁은 범위의 객체를 붙든다 | 주입은 한 번 일어난다 |
+| `ObjectProvider` | 찾아 주는 것을 받는다 | 받는 쪽이 찾는 때를 정한다 |
+| 스코프 프록시 | 찾는 일을 감춘 대리 객체를 받는다 | 받는 쪽에 찾는 코드가 없다. 대신 실제 객체가 바뀌는 것이 보이지 않는다 |
+| 활성인 요청이 없을 때 | 요청이나 세션의 진짜 객체를 찾으면 실패한다 | 어느 범위에서 찾을지 정할 수 없다 |
 
 {{< callout type="info" >}}
-대부분의 경우 `ObjectProvider` 로 충분하다. 스프링에 종속되지 않는 코드를 원하거나 다른 DI 프레임워크와 호환이 필요할 때 `Provider` 를 고려한다.
+**용어 정리**
+- **스코프**: 빈을 찾을 때 같은 객체를 돌려주는 범위
+- **프로토타입**: 찾을 때마다 새 객체를 만드는 스코프
+- **웹 스코프**: 요청, 세션, 서블릿 컨텍스트처럼 웹 환경의 범위로 객체를 나누는 스코프
+- **스코프 프록시**: 메서드가 불릴 때 그때의 범위에서 진짜 객체를 찾아 넘기는 대리 객체
+- **`ObjectProvider` / `Provider`**: 객체 대신 받아 두었다가 필요할 때 객체를 찾는 스프링의 타입 / 자카르타 표준의 타입
+- **`Scope` 인터페이스**: 이름으로 범위 안의 객체를 찾고, 없으면 만들어 돌려주는 약속. 소멸 콜백도 맡길 수 있다
 {{< /callout >}}
-
----
-
-## 6. 웹 스코프
-
-### 웹 스코프의 특징
-
-- **웹 환경에서만** 동작한다.
-- 스프링이 해당 스코프의 종료 시점까지 관리하므로 **소멸 콜백도 호출**된다 (프로토타입과 다르다).
-
-| 스코프 | 생명주기 |
-|:---|:---|
-| request | HTTP 요청 ~ 응답 |
-| session | HTTP 세션 ~ 종료 |
-| application | 서블릿 컨텍스트 ~ 종료 |
-| websocket | 웹소켓 연결 ~ 종료 |
-
-### 스코프별 생명주기 비교
-
-```
-싱글톤
-┌─────────────────────────┐
-│ 컨테이너 시작          │
-│   │                     │
-│   ├ Bean 생성           │
-│   │                     │
-│   │  ... 사용 ...         │
-│   │                     │
-│   └ Bean 소멸           │
-│ 컨테이너 종료          │
-└─────────────────────────┘
-
-프로토타입
-┌─────────────────────────┐
-│ getBean() 호출          │
-│   │                     │
-│   └ Bean 생성           │
-│      (이후 관리 X)       │
-└─────────────────────────┘
-
-request 스코프
-┌─────────────────────────┐
-│ HTTP 요청 도착          │
-│   │                     │
-│   ├ Bean 생성            │
-│   │   (요청별 격리)      │
-│   │                     │
-│   └ Bean 소멸           │
-│ HTTP 응답 전송          │
-└─────────────────────────┘
-```
-
-### request 스코프 예제
-
-HTTP 요청마다 고유한 식별자로 로그를 남기는 기능을 구현한다.
-
-```java
-@Scope(value = "request")
-@Component
-public class MyLogger {
-
-    private String uuid;
-    private String requestURL;
-
-    public void setRequestURL(String url) {
-        this.requestURL = url;
-    }
-
-    public void log(String message) {
-        System.out.println("[" + uuid + "]["
-            + requestURL + "] " + message);
-    }
-
-    @PostConstruct
-    public void init() {
-        uuid = UUID.randomUUID().toString();
-        System.out.println("[" + uuid + "] create " + this);
-    }
-
-    @PreDestroy
-    public void close() {
-        System.out.println("[" + uuid + "] close " + this);
-    }
-}
-```
-
-### 주입 시 발생하는 문제
-
-```java
-@Controller
-@RequiredArgsConstructor
-public class LogDemoController {
-
-    private final LogDemoService logDemoService;
-    private final MyLogger myLogger; // 애플리케이션 시작 시 오류!
-}
-```
-
-```
-Scope 'request' is not active for the current thread;
-consider defining a scoped proxy for this bean if you intend
-to refer to it from a singleton;
-```
-
-{{< callout type="warning" >}}
-애플리케이션이 기동될 때는 HTTP 요청이 아직 존재하지 않기 때문에, request 스코프 빈은 이 시점에 생성될 수 없다. 싱글톤 컨트롤러에 바로 주입하려 하면 오류가 발생한다. 해결 방법은 `ObjectProvider` 를 쓰거나 **스코프 프록시**를 사용하는 것이다.
-{{< /callout >}}
-
----
-
-## 7. 해결책 1: ObjectProvider
-
-요청이 실제로 들어온 시점에 `getObject()` 로 빈을 가져오면, 이때 request 스코프가 활성화되어 있으므로 정상 동작한다.
-
-```java
-@Controller
-@RequiredArgsConstructor
-public class LogDemoController {
-
-    private final LogDemoService logDemoService;
-    private final ObjectProvider<MyLogger> myLoggerProvider;
-
-    @RequestMapping("log-demo")
-    @ResponseBody
-    public String logDemo(HttpServletRequest request) {
-        MyLogger myLogger = myLoggerProvider.getObject();
-        myLogger.setRequestURL(request.getRequestURL().toString());
-
-        myLogger.log("controller test");
-        logDemoService.logic("testId");
-        return "OK";
-    }
-}
-```
-
-```java
-@Service
-@RequiredArgsConstructor
-public class LogDemoService {
-
-    private final ObjectProvider<MyLogger> myLoggerProvider;
-
-    public void logic(String id) {
-        MyLogger myLogger = myLoggerProvider.getObject();
-        myLogger.log("service id = " + id);
-    }
-}
-```
-
-동일한 HTTP 요청 안에서는 `getObject()` 를 여러 번 호출해도 **같은 인스턴스**가 반환된다 (request 스코프의 성질).
-
----
-
-## 8. 해결책 2: 스코프 프록시
-
-`proxyMode` 를 지정하면, 스프링이 **가짜 프록시 객체**를 싱글톤으로 만들어 주입해준다. 실제 메서드 호출 시점에 프록시가 request 스코프의 진짜 빈을 찾아 위임한다.
-
-```java
-@Scope(value = "request",
-       proxyMode = ScopedProxyMode.TARGET_CLASS)
-@Component
-public class MyLogger {
-    // 기존과 동일
-}
-```
-
-```java
-@Controller
-@RequiredArgsConstructor
-public class LogDemoController {
-
-    private final LogDemoService logDemoService;
-    private final MyLogger myLogger; // 프록시 주입
-
-    @RequestMapping("log-demo")
-    @ResponseBody
-    public String logDemo(HttpServletRequest request) {
-        myLogger.setRequestURL(request.getRequestURL().toString());
-        myLogger.log("controller test");
-        logDemoService.logic("testId");
-        return "OK";
-    }
-}
-```
-
-### 프록시 구조
-
-```
-┌──────────────────────────────┐
-│     스프링 컨테이너           │
-│  ┌────────────────────────┐  │
-│  │ MyLogger$$CGLIB        │  │
-│  │ (가짜 프록시, 싱글톤)   │  │
-│  └───────────┬────────────┘  │
-│              │ 요청 시 위임    │
-│              ▼                │
-│  ┌────────────────────────┐  │
-│  │ MyLogger (실제 빈)      │  │
-│  │ (요청마다 새로 생성)     │  │
-│  └────────────────────────┘  │
-└──────────────────────────────┘
-```
-
-```java
-System.out.println(myLogger.getClass());
-// class ...MyLogger$$SpringCGLIB$$0
-```
-
-### proxyMode 옵션
-
-| 옵션 | 설명 |
-|:---|:---|
-| `DEFAULT` / `NO` | 프록시 사용 안 함 (기본값) |
-| `TARGET_CLASS` | CGLIB 프록시 (클래스 기반) |
-| `INTERFACES` | JDK 동적 프록시 (인터페이스 기반) |
-
-### Provider vs 프록시
-
-| 비교 | Provider | 프록시 |
-|:---|:---|:---|
-| 사용법 | `provider.getObject()` 명시 호출 | 필드를 직접 사용 |
-| 가독성 | 명시적 | 투명함 (싱글톤처럼 보임) |
-| 주의점 | - | 실제 동작이 주입 시점과 다르므로 주의 |
-
-{{< callout type="warning" >}}
-프록시는 편리하지만, 겉보기에는 싱글톤처럼 보여도 실제로는 요청마다 다른 인스턴스가 뒤에서 동작한다. 남발하면 디버깅과 유지보수가 어려워지므로 **정말 필요한 경우에만** 사용하자. 핵심 아이디어는 "실제 객체의 조회를 꼭 필요한 시점까지 지연시키는 것" 이다.
-{{< /callout >}}
-
----
-
-## 9. 실전 예제: 요청별 트랜잭션 ID
-
-```java
-@Scope(value = "request",
-       proxyMode = ScopedProxyMode.TARGET_CLASS)
-@Component
-@Getter
-public class RequestContext {
-
-    private final String traceId;
-    private final LocalDateTime requestTime;
-    private String requestURI;
-
-    public RequestContext() {
-        this.traceId = UUID.randomUUID()
-            .toString().substring(0, 8);
-        this.requestTime = LocalDateTime.now();
-    }
-
-    public void setRequestURI(String uri) {
-        this.requestURI = uri;
-    }
-
-    @PostConstruct
-    public void init() {
-        System.out.println("[" + traceId + "] created");
-    }
-
-    @PreDestroy
-    public void close() {
-        System.out.println("[" + traceId + "] destroyed");
-    }
-}
-```
-
-```java
-@RestController
-@RequiredArgsConstructor
-public class OrderController {
-
-    private final RequestContext requestContext;
-    private final OrderService orderService;
-
-    @PostMapping("/orders")
-    public String createOrder(@RequestBody OrderRequest req) {
-        System.out.println("["
-            + requestContext.getTraceId()
-            + "] Creating order...");
-        orderService.createOrder(req);
-        return "Order created with traceId: "
-            + requestContext.getTraceId();
-    }
-}
-
-@Service
-@RequiredArgsConstructor
-public class OrderService {
-
-    private final RequestContext requestContext;
-
-    public void createOrder(OrderRequest req) {
-        System.out.println("["
-            + requestContext.getTraceId()
-            + "] Processing order...");
-    }
-}
-```
-
-동일 요청 안에서는 컨트롤러와 서비스가 같은 `traceId` 를 공유하고, 다른 요청은 서로 격리된다.
-
----
-
-## 10. 정리
-
-### 스코프별 특징
-
-| 스코프 | 생성 시점 | 소멸 시점 | 관리 주체 |
-|:---|:---|:---|:---|
-| 싱글톤 | 컨테이너 시작 | 컨테이너 종료 | 스프링 |
-| 프로토타입 | 조회 시 | - (관리 X) | 클라이언트 |
-| request | HTTP 요청 | HTTP 응답 | 스프링 |
-
-### 핵심 정리
-
-- 프로토타입 빈을 싱글톤 빈에 직접 주입하면 의도대로 동작하지 않는다
-- 해결책은 `ObjectProvider`, JSR-330 `Provider`, 또는 스코프 프록시
-- 웹 스코프는 요청/세션 등 특정 라이프사이클에 종속되는 빈에 사용
-- 프록시는 편리하지만 남용 금지
-
-### 체크리스트
-
-- [ ] 싱글톤 빈 안에서 프로토타입을 직접 필드로 들고 있지 않은가?
-- [ ] 웹 스코프 빈을 싱글톤에 주입할 때 `Provider` 나 프록시를 사용했는가?
-- [ ] 프로토타입 빈의 소멸 로직은 클라이언트가 책임지고 있는가?
-- [ ] 프록시가 정말 필요한 상황인지 검토했는가?
-
----
-
-## 참고 자료
-
-- [Spring Framework - Bean Scopes](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html)
-- [JSR-330: Dependency Injection for Java](https://jcp.org/en/jsr/detail?id=330)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)
