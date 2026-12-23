@@ -15,7 +15,7 @@ sidebar:
 | 주제 | 설명 |
 |:-----|:-----|
 | [SOLID 원칙](01-spring-core-solid) | 역할과 구현의 분리, SOLID, 제어의 역전과 주입 |
-| [컨테이너와 빈](02-spring-container-bean) | ApplicationContext, 빈 등록과 조회 |
+| [컨테이너와 빈](02-spring-container-bean) | 설정이 빈이 되는 과정, 이름과 타입으로 찾기 |
 | [싱글톤](03-spring-singleton-container) | 싱글톤 패턴과 @Configuration |
 | [컴포넌트 스캔](04-spring-component-scan) | 자동 빈 등록과 필터 |
 | [의존관계 주입](05-spring-dependency-injection) | 생성자 주입, @Autowired |

@@ -1,7 +1,7 @@
 ---
 title: "02. 스프링 컨테이너와 스프링 빈"
-description: "스프링 컨테이너의 구조와 스프링 빈 등록, 조회 방법을 상세히 알아본다"
-summary: "ApplicationContext, BeanFactory, BeanDefinition의 이해와 스프링 빈 등록 및 조회 방법"
+description: "설정이 빈 정의가 되고, 빈 정의가 객체가 되어 이어지기까지. 빈의 등록과 조회"
+summary: "ApplicationContext, 빈 정의, 시작 과정, 이름과 타입으로 찾기, 확장 지점"
 date: 2025-01-06
 weight: 2
 aliases:
@@ -10,704 +10,514 @@ draft: false
 toc: true
 ---
 
-## DI 컨테이너란?
+객체를 만들고 이어 주는 제어를 객체 밖에 맡기는 것을 제어의 역전(IoC)이라 하고, 필요한 객체를 밖에서 넣어 주는 의존관계 주입(DI)은 그 한 방법이다. 이렇게 하면 만들고 이어 주는 일을 맡는 쪽이 필요하다. 스프링에서는 컨테이너가 그 일을 맡고, 컨테이너가 만들고 관리하는 객체를 빈이라 부른다. 우리는 무엇을 만들지를 설정으로 적고, 컨테이너는 그 설정을 읽어 객체를 만들고 서로 이어 준다. 이 장은 그 사이에서 일어나는 일을 따라간다. 자바 예에서는 `import`와 접근 제어자를 줄여 적는다. 원리는 셋이다.
 
-### IoC와 DI의 개념
+첫째, **컨테이너는 설정을 먼저 설계도로 바꾸고, 그 설계도로 객체를 만든다.** 설정을 읽는 때와 객체를 만드는 때가 나뉘어 있어, 필요한 빈을 앞에 적어 두지 않아도 되고 그 사이에 설계도를 고칠 수도 있다.
 
-**IoC (Inversion of Control, 제어의 역전)**
-- 프로그램의 제어 흐름을 개발자가 아닌 프레임워크가 담당한다.
-- 객체의 생성과 생명주기 관리를 외부에 위임한다.
+둘째, **빈은 이름과 타입으로 찾는다.** 이름은 하나를 가리키고, 타입은 여럿에 맞을 수 있다. 주입할 때는 받는 자리에 적힌 정보도 고르는 단서가 된다.
 
-**DI (Dependency Injection, 의존관계 주입)**
-- 객체가 필요로 하는 의존 객체를 외부에서 주입한다.
-- IoC를 구현하는 구체적인 방법 중 하나다.
-
-```java
-// DI 없이 직접 생성
-public class OrderServiceImpl {
-    private DiscountPolicy discountPolicy = new FixDiscountPolicy();  // 직접 생성
-}
-
-// DI를 통한 주입
-public class OrderServiceImpl {
-    private final DiscountPolicy discountPolicy;
-
-    public OrderServiceImpl(DiscountPolicy discountPolicy) {  // 외부에서 주입
-        this.discountPolicy = discountPolicy;
-    }
-}
-```
-
-{{< callout type="info" >}}
-IoC는 "누가 흐름을 제어하는가"에 대한 원칙이고, DI는 그 원칙을 "어떻게 구현할지"의 기법이다. 스프링 컨테이너는 두 개념을 함께 실현하는 도구다.
-{{< /callout >}}
-
-### AppConfig: 수동 DI 컨테이너
-
-```java
-// 순수 자바 코드로 구현한 DI 컨테이너
-public class AppConfig {
-
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
-
-    public OrderService orderService() {
-        return new OrderServiceImpl(memberRepository(), discountPolicy());
-    }
-
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
-
-    public DiscountPolicy discountPolicy() {
-        return new RateDiscountPolicy();
-    }
-}
-
-// 사용
-public class MainApp {
-    public static void main(String[] args) {
-        AppConfig appConfig = new AppConfig();
-        MemberService memberService = appConfig.memberService();
-        OrderService orderService = appConfig.orderService();
-    }
-}
-```
-
-**AppConfig의 역할**:
-- 객체 생성 담당
-- 의존관계 연결 담당
-- 구현 객체 선택 담당
+셋째, **업무 객체는 컨테이너를 부르지 않고 받기만 한다.** 빈을 직접 찾는 코드는 조립하는 자리에 두고, 업무 객체에는 찾은 결과가 들어온다.
 
 ---
 
-## 스프링 컨테이너
+## 1. 컨테이너와 빈
 
-### ApplicationContext
+### 1.1 설정을 주고 컨테이너를 만든다
 
-`ApplicationContext`는 스프링 컨테이너의 핵심 인터페이스이다.
+아래는 이 장에서 쓰는 예다. 주문은 할인 정책과 회원 저장소를 쓴다.
 
 ```java
-// 스프링 컨테이너 생성
-ApplicationContext applicationContext =
-    new AnnotationConfigApplicationContext(AppConfig.class);
+interface DiscountPolicy {
+  int discount(int price);
+}
 
-// 빈 조회
-MemberService memberService =
-    applicationContext.getBean("memberService", MemberService.class);
+class RateDiscount
+    implements DiscountPolicy {
+  @Override
+  public int discount(int price) {
+    return price * 10 / 100;
+  }
+}
+
+interface MemberRepository {
+  boolean exists(long id);
+}
+
+class MemoryMembers
+    implements MemberRepository {
+  @Override
+  public boolean exists(long id) {
+    return id > 0;
+  }
+}
+
+class OrderService {
+  final MemberRepository members;
+  final DiscountPolicy policy;
+
+  OrderService(MemberRepository m,
+         DiscountPolicy p) {
+    this.members = m;
+    this.policy = p;
+  }
+
+  int pay(long memberId, int price) {
+    if (!members.exists(memberId)) {
+      return price;
+    }
+    return price
+        - policy.discount(price);
+  }
+}
 ```
-
-### 스프링 컨테이너 생성 과정
-
-**1단계: 스프링 컨테이너 생성**
-
-```
-┌──────────────────────────┐
-│   스프링 컨테이너          │
-│  ┌────────────────────┐  │
-│  │   빈 저장소         │  │
-│  │  이름   │   객체    │  │
-│  │ ─────── │ ──────── │  │
-│  │         │          │  │
-│  └────────────────────┘  │
-└──────────────────────────┘
-            │
-            ▼
-   AppConfig.class 전달
-```
-
-**2단계: 스프링 빈 등록**
-
-```
-┌──────────────────────────┐
-│   스프링 컨테이너          │
-│  ┌────────────────────┐  │
-│  │   빈 저장소         │  │
-│  │ memberService      │  │
-│  │ orderService       │  │
-│  │ memberRepository   │  │
-│  │ discountPolicy     │  │
-│  └────────────────────┘  │
-└──────────────────────────┘
-```
-
-**3단계: 의존관계 주입**
-
-```
-memberService
-      │
-      ▼
-memberRepository
-
-orderService
-      │
-      ├──▶ memberRepository
-      └──▶ discountPolicy
-```
-
-### 설정 클래스와 @Bean
 
 ```java
 @Configuration
-public class AppConfig {
+class AppConfig {
 
-    @Bean
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
+  @Bean
+  OrderService orderService(
+      MemberRepository members,
+      DiscountPolicy policy) {
+    return new OrderService(
+        members, policy);
+  }
 
-    @Bean
-    public OrderService orderService() {
-        return new OrderServiceImpl(memberRepository(), discountPolicy());
-    }
+  @Bean
+  MemberRepository memberRepository() {
+    return new MemoryMembers();
+  }
 
-    @Bean
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
+  @Bean
+  DiscountPolicy discountPolicy() {
+    return new RateDiscount();
+  }
+}
 
-    @Bean
-    public DiscountPolicy discountPolicy() {
-        return new RateDiscountPolicy();
+class App {
+  static int run() {
+    var context = new
+    AnnotationConfigApplicationContext(
+      AppConfig.class);
+    try (context) {
+      return context
+        .getBean(OrderService.class)
+        .pay(1L, 20000);
     }
+  }
 }
 ```
 
-**빈 등록 규칙**:
-- `@Bean` 애노테이션이 붙은 메서드의 이름이 기본 빈 이름이 된다.
-- 빈 이름을 직접 지정하려면 `@Bean(name = "customName")`을 사용한다.
+| 등장하는 것 | 하는 일 | 왜 |
+|:-------|:-----|:---|
+| `AppConfig` | 무엇을 만들지 적는다 | 구현의 이름을 아는 곳을 한곳에 모은다 |
+| `@Bean` 메서드 | 돌려준 객체를 컨테이너가 맡게 한다 | 메서드 하나가 빈 하나의 만드는 방법이다 |
+| 메서드의 매개변수 | 필요한 다른 빈 | 컨테이너가 찾아 넣어 준다 |
+| `AnnotationConfigApplicationContext` | 자바 설정을 읽는 컨테이너 | 어떤 설정을 읽느냐에 따라 만드는 클래스가 다르다. 찾는 일은 모두 `ApplicationContext`로 할 수 있다 |
+| `try (context)` | 쓰고 나서 컨테이너를 닫는다 | 닫을 때 빈이 쥔 자원을 정리하는 메서드가 불린다. 닫는 기능은 `ApplicationContext`를 넓힌 `ConfigurableApplicationContext`에 있다 |
 
-{{< callout type="warning" >}}
-빈 이름은 항상 고유해야 한다. 중복된 이름으로 빈을 등록하면 설정에 따라 오류가 발생하거나 기존 빈을 덮어쓰므로 예측 불가능한 버그로 이어진다.
-{{< /callout >}}
+### 1.2 빈이 되면 달라지는 것
+
+빈이라고 해서 특별한 클래스인 것은 아니다. `new RateDiscount()`로 만든 객체와 컨테이너가 맡은 `RateDiscount`는 같은 클래스의 객체다. 다른 것은 누가 관리하는가다. 컨테이너는 맡은 객체에 다른 빈을 넣어 주고, 시작과 끝에 정한 메서드를 부르고, 부가 기능을 둘러 줄 수 있다. 업무 코드가 직접 `new`로 만들어 쓰는 객체에는 이런 처리가 저절로 일어나지 않는다. 주입을 표시해 두었어도 채워 줄 쪽이 없기 때문이다.
+
+모든 객체를 빈으로 둘 필요는 없다. 할인 정책이나 회원 저장소처럼 다른 객체와의 연결이나 시작과 끝을 컨테이너에 맡길 객체를 빈으로 둔다. 회원 한 명, 주문 한 건처럼 업무 중에 생기는 값과 상태를 담는 객체는 업무 코드가 필요한 만큼 직접 만든다.
 
 ---
 
-## 스프링 빈 조회
+## 2. 설정에서 빈까지
 
-### 기본 조회 방법
+### 2.1 빈 정의
 
-```java
-@Test
-void findBeanByName() {
-    // 빈 이름으로 조회
-    MemberService memberService =
-        ac.getBean("memberService", MemberService.class);
-    assertThat(memberService).isInstanceOf(MemberServiceImpl.class);
-}
-
-@Test
-void findBeanByType() {
-    // 타입으로 조회
-    MemberService memberService = ac.getBean(MemberService.class);
-    assertThat(memberService).isInstanceOf(MemberServiceImpl.class);
-}
-
-@Test
-void findBeanByName_NotFound() {
-    // 존재하지 않는 빈 조회 시 예외 발생
-    assertThrows(NoSuchBeanDefinitionException.class,
-        () -> ac.getBean("xxxxx", MemberService.class));
-}
-```
-
-### 동일 타입 빈이 여러 개인 경우
-
-```java
-@Configuration
-static class SameBeanConfig {
-    @Bean
-    public MemberRepository memberRepository1() {
-        return new MemoryMemberRepository();
-    }
-
-    @Bean
-    public MemberRepository memberRepository2() {
-        return new MemoryMemberRepository();
-    }
-}
-
-@Test
-void findBeanByTypeDuplicate() {
-    // 타입으로 조회 시 동일 타입이 둘 이상이면 예외 발생
-    assertThrows(NoUniqueBeanDefinitionException.class,
-        () -> ac.getBean(MemberRepository.class));
-}
-
-@Test
-void findBeanByName_Duplicate() {
-    // 빈 이름을 지정하면 해결
-    MemberRepository memberRepository =
-        ac.getBean("memberRepository1", MemberRepository.class);
-    assertThat(memberRepository).isInstanceOf(MemberRepository.class);
-}
-
-@Test
-void findAllBeanByType() {
-    // 해당 타입의 모든 빈 조회
-    Map<String, MemberRepository> beansOfType =
-        ac.getBeansOfType(MemberRepository.class);
-    assertThat(beansOfType.size()).isEqualTo(2);
-}
-```
-
-### 상속 관계에서의 빈 조회
-
-부모 타입으로 조회하면 자식 타입도 함께 조회된다.
-
-```java
-@Configuration
-static class TestConfig {
-    @Bean
-    public DiscountPolicy rateDiscountPolicy() {
-        return new RateDiscountPolicy();
-    }
-
-    @Bean
-    public DiscountPolicy fixDiscountPolicy() {
-        return new FixDiscountPolicy();
-    }
-}
-
-@Test
-void findBeanByParentType() {
-    // 부모 타입으로 조회 시 자식이 둘 이상이면 예외
-    assertThrows(NoUniqueBeanDefinitionException.class,
-        () -> ac.getBean(DiscountPolicy.class));
-}
-
-@Test
-void findBeanByParentTypeBeanName() {
-    // 빈 이름을 지정하여 해결
-    DiscountPolicy rateDiscountPolicy =
-        ac.getBean("rateDiscountPolicy", DiscountPolicy.class);
-    assertThat(rateDiscountPolicy).isInstanceOf(RateDiscountPolicy.class);
-}
-
-@Test
-void findAllBeanByParentType() {
-    // 부모 타입으로 모든 빈 조회
-    Map<String, DiscountPolicy> beansOfType =
-        ac.getBeansOfType(DiscountPolicy.class);
-    assertThat(beansOfType.size()).isEqualTo(2);
-}
-
-@Test
-void findAllBeanByObjectType() {
-    // Object 타입으로 조회하면 모든 빈 조회
-    Map<String, Object> beansOfType = ac.getBeansOfType(Object.class);
-    for (String key : beansOfType.keySet()) {
-        System.out.println("key = " + key + ", value = " + beansOfType.get(key));
-    }
-}
-```
-
-### 스프링 빈 목록 출력
-
-```java
-@Test
-void findAllBean() {
-    String[] beanDefinitionNames = ac.getBeanDefinitionNames();
-    for (String beanDefinitionName : beanDefinitionNames) {
-        Object bean = ac.getBean(beanDefinitionName);
-        System.out.println("name = " + beanDefinitionName + ", object = " + bean);
-    }
-}
-
-@Test
-void findApplicationBean() {
-    String[] beanDefinitionNames = ac.getBeanDefinitionNames();
-    for (String beanDefinitionName : beanDefinitionNames) {
-        BeanDefinition beanDefinition = ac.getBeanDefinition(beanDefinitionName);
-
-        // ROLE_APPLICATION: 사용자가 정의한 빈
-        // ROLE_INFRASTRUCTURE: 스프링 내부에서 사용하는 빈
-        if (beanDefinition.getRole() == BeanDefinition.ROLE_APPLICATION) {
-            Object bean = ac.getBean(beanDefinitionName);
-            System.out.println("name = " + beanDefinitionName + ", object = " + bean);
-        }
-    }
-}
-```
-
----
-
-## BeanFactory vs ApplicationContext
-
-### 인터페이스 계층 구조
-
-```
-     ┌──────────────────┐
-     │   BeanFactory    │
-     └────────┬─────────┘
-              │
-              ▼
-   ┌──────────────────────┐
-   │ ApplicationContext   │
-   │ ─ MessageSource      │
-   │ ─ EventPublisher     │
-   │ ─ EnvironmentCapable │
-   │ ─ ResourceLoader     │
-   └──────────┬───────────┘
-              │
-   ┌──────────┴──────────┐
-   ▼                     ▼
-┌─────────────┐   ┌─────────────┐
-│ Annotation  │   │ GenericXml  │
-│ Config      │   │ Context     │
-└─────────────┘   └─────────────┘
-```
-
-### BeanFactory
-
-```java
-public interface BeanFactory {
-    Object getBean(String name) throws BeansException;
-    <T> T getBean(String name, Class<T> requiredType) throws BeansException;
-    <T> T getBean(Class<T> requiredType) throws BeansException;
-    boolean containsBean(String name);
-    boolean isSingleton(String name) throws NoSuchBeanDefinitionException;
-    boolean isPrototype(String name) throws NoSuchBeanDefinitionException;
-    // ...
-}
-```
-
-- 스프링 컨테이너의 최상위 인터페이스다.
-- 스프링 빈을 관리하고 조회하는 역할을 한다.
-- `getBean()`을 제공한다.
-- 직접 사용할 일은 거의 없다.
-
-### ApplicationContext
-
-```java
-public interface ApplicationContext extends
-    EnvironmentCapable,       // 환경변수 (로컬, 개발, 운영 구분)
-    ListableBeanFactory,      // BeanFactory 기능
-    HierarchicalBeanFactory,  // BeanFactory 기능
-    MessageSource,            // 국제화 기능
-    ApplicationEventPublisher,// 이벤트 발행/구독
-    ResourcePatternResolver { // 리소스 조회
-    // ...
-}
-```
-
-**ApplicationContext가 제공하는 부가 기능**:
-
-| 기능 | 설명 |
-|:-----|:-----|
-| MessageSource | 국제화 기능 (다국어 지원) |
-| EnvironmentCapable | 환경변수 처리 (로컬/개발/운영 분리) |
-| ApplicationEventPublisher | 애플리케이션 이벤트 발행/구독 |
-| ResourceLoader | 파일, 클래스패스 등 리소스 조회 |
-
-```java
-// MessageSource 사용 예
-@Autowired
-MessageSource messageSource;
-
-public void example() {
-    // messages_ko.properties: hello=안녕
-    // messages_en.properties: hello=Hello
-    String message = messageSource.getMessage("hello", null, Locale.KOREA);
-    System.out.println(message);  // "안녕"
-}
-
-// ApplicationEventPublisher 사용 예
-@Autowired
-ApplicationEventPublisher publisher;
-
-public void createMember(Member member) {
-    // 비즈니스 로직
-    memberRepository.save(member);
-
-    // 이벤트 발행
-    publisher.publishEvent(new MemberCreatedEvent(member));
-}
-```
-
----
-
-## 다양한 설정 형식 지원
-
-### 자바 코드 기반 설정 (가장 많이 사용)
-
-```java
-@Configuration
-public class AppConfig {
-    @Bean
-    public MemberService memberService() {
-        return new MemberServiceImpl(memberRepository());
-    }
-
-    @Bean
-    public MemberRepository memberRepository() {
-        return new MemoryMemberRepository();
-    }
-}
-
-// 사용
-ApplicationContext ac =
-    new AnnotationConfigApplicationContext(AppConfig.class);
-```
-
-### XML 기반 설정 (레거시)
-
-```xml
-<!-- appConfig.xml -->
-<?xml version="1.0" encoding="UTF-8"?>
-<beans xmlns="http://www.springframework.org/schema/beans"
-       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-       xsi:schemaLocation="http://www.springframework.org/schema/beans
-           http://www.springframework.org/schema/beans/spring-beans.xsd">
-
-    <bean id="memberService" class="hello.core.member.MemberServiceImpl">
-        <constructor-arg name="memberRepository" ref="memberRepository"/>
-    </bean>
-
-    <bean id="memberRepository"
-          class="hello.core.member.MemoryMemberRepository"/>
-
-    <bean id="orderService" class="hello.core.order.OrderServiceImpl">
-        <constructor-arg name="memberRepository" ref="memberRepository"/>
-        <constructor-arg name="discountPolicy" ref="discountPolicy"/>
-    </bean>
-
-    <bean id="discountPolicy"
-          class="hello.core.discount.RateDiscountPolicy"/>
-</beans>
-```
-
-```java
-// XML 설정 사용
-ApplicationContext ac =
-    new GenericXmlApplicationContext("appConfig.xml");
-```
-
----
-
-## BeanDefinition
-
-스프링은 다양한 설정 형식을 `BeanDefinition`으로 추상화한다.
-
-### BeanDefinition 구조
-
-```
-┌──────────────────────┐
-│   BeanDefinition     │
-│   (빈 메타 정보)      │
-└──────────┬───────────┘
-           │
-     ┌─────┴─────┐
-     ▼           ▼
-┌─────────┐ ┌─────────┐
-│ Java    │ │ XML     │
-│ Reader  │ │ Reader  │
-└────┬────┘ └────┬────┘
-     ▼           ▼
-┌─────────┐ ┌─────────┐
-│AppConfig│ │appConfig│
-│ .class  │ │  .xml   │
-└─────────┘ └─────────┘
-```
-
-### BeanDefinition 정보 확인
-
-```java
-@Test
-void findBeanDefinition() {
-    String[] beanDefinitionNames = ac.getBeanDefinitionNames();
-    for (String beanDefinitionName : beanDefinitionNames) {
-        BeanDefinition beanDefinition =
-            ac.getBeanDefinition(beanDefinitionName);
-
-        if (beanDefinition.getRole() == BeanDefinition.ROLE_APPLICATION) {
-            System.out.println("beanDefinitionName = " + beanDefinitionName);
-            System.out.println("beanDefinition = " + beanDefinition);
-        }
-    }
-}
-```
-
-**BeanDefinition의 주요 속성**:
-
-| 속성 | 설명 |
-|:-----|:-----|
-| `BeanClassName` | 빈의 클래스명 |
-| `Scope` | 싱글톤(기본값), 프로토타입 등 |
-| `LazyInit` | 지연 초기화 여부 |
-| `InitMethodName` | 초기화 메서드 이름 |
-| `DestroyMethodName` | 소멸 메서드 이름 |
-| `ConstructorArgumentValues` | 생성자 인자 정보 |
-| `PropertyValues` | 프로퍼티 정보 |
+컨테이너는 설정을 읽자마자 객체를 만들지 않는다. 먼저 빈마다 하나씩 빈 정의(`BeanDefinition`)를 만든다. 빈 정의는 빈으로 쓸 객체를 어떻게 만들지 적은 설계도다.
 
 ```text
-// BeanDefinition 출력 예시
-beanDefinitionName = memberService
-beanDefinition = Root bean: class [null]; scope=; abstract=false;
-  lazyInit=null; autowireMode=3; dependencyCheck=0;
-  autowireCandidate=true; primary=false;
-  factoryBeanName=appConfig; factoryMethodName=memberService;
-  initMethodNames=null; destroyMethodNames=[(inferred)];
+ 자바 설정   컴포넌트 스캔   XML
+     │            │           │
+     └────────────┼───────────┘
+                  │ 읽는다
+                  ▼
+           ┌─────────────┐
+           │  빈 정의    │
+           │  (설계도)   │
+           └──────┬──────┘
+                  │ 만든다
+                  ▼
+           ┌─────────────┐
+           │  빈 (객체)  │
+           └─────────────┘
 ```
 
-{{< callout type="info" >}}
-`BeanDefinition`은 설정 형식(Java, XML, Groovy)과 무관하게 빈 메타데이터를 표현하는 추상화다. 애플리케이션 코드는 이 추상화 덕분에 설정 방식 변경에도 영향을 받지 않는다.
+| 빈 정의에 적히는 것 | `@Bean`으로 적은 `orderService`라면 | 왜 |
+|:------------|:---------------------------|:---|
+| 만드는 방법 | `appConfig` 빈의 `orderService` 메서드를 부른다 | 클래스의 생성자를 부르는 빈도 있고, 메서드를 부르는 빈도 있다 |
+| 범위 (scope) | 적지 않으면 싱글톤 | 하나를 함께 쓸지, 찾을 때마다 만들지를 정한다 |
+| 미룰지 (lazy) | 적지 않으면 미루지 않는다 | 시작할 때 미리 만들지, 필요해질 때 만들지를 정한다 |
+| 시작과 끝의 메서드 | 적은 이름 | 만들고 이어 준 뒤와 닫을 때 부른다 |
+| 여럿일 때의 우선 | `@Primary`가 붙었는지 | 같은 타입이 여럿일 때 고르는 단서다 |
+
+첫째 원리다. 설정의 형식이 달라도 컨테이너는 설계도를 `BeanDefinition`이라는 같은 방식으로 다룬다. 그래서 한 컨테이너에 여러 형식의 설정을 섞을 수 있다.
+
+컨테이너는 빈의 이름으로 설계도를 등록하고, 싱글톤이면 만든 객체도 그 이름으로 보관한다. 같은 이름으로 다시 찾을 때 만들어 둔 객체를 돌려줄 수 있는 것은 이 때문이다.
+
+### 2.2 컨테이너가 시작하는 순서
+
+1절에서 설정 클래스를 넘긴 생성자는 그 클래스를 등록하고 `refresh()`를 부른다. 아래에서 1단계는 생성자가 맡고, 2단계부터는 `refresh()`가 이끈다.
+
+```text
+ 1 설정 클래스를 등록한다
+          │
+          ▼
+ 2 등록된 설정을 읽어 정의를 더한다
+          │
+          ▼
+ 3 모은 정의를 고칠 기회를 준다
+          │
+          ▼
+ 4 빈을 다듬을 후처리기를 등록한다
+          │
+          ▼
+ 5 미루지 않은 싱글톤을 모두 만든다
+          │
+          ▼
+ 6 시작이 끝났음을 알린다
+```
+
+5단계에서 컨테이너는 빈을 만드는 데 필요한 인자를 먼저 마련한다. `AppConfig`에는 `orderService`가 맨 위에 있지만, 그 메서드를 부르려면 회원 저장소와 할인 정책이 있어야 하므로 둘을 먼저 만들어 인자로 넣는다. 이처럼 생성자나 `@Bean` 메서드의 인자로 필요한 빈은 그것을 받는 객체보다 먼저 만들어진다. 의존관계가 없는 빈끼리의 순서에 기대는 코드는 설정이 바뀌면 깨질 수 있다.
+
+| 나눠 둔 것 | 덕분에 되는 일 | 왜 |
+|:-------|:---------|:---|
+| 정의를 모은 뒤에 업무 빈을 만든다 | 뒤에 적은 빈도 앞에 적은 빈에 넣어 줄 수 있다 | 만들 때는 필요한 빈의 설계도가 이미 있다 |
+| 만들기 전에 정의를 고친다 | 설정값을 채우거나 정의를 더한다 | 업무 빈을 만들기 전이라, 고친 설계도로 처음부터 만든다(7절) |
+| 미루지 않은 싱글톤을 시작할 때 만든다 | 빠진 의존이 시작할 때 드러난다 | 요청이 들어온 뒤가 아니라 띄우는 때에 실패한다 |
+
+### 2.3 시작할 때 실패하는 까닭
+
+시작할 때 만드는 빈이 인자로 다른 빈 하나를 꼭 받아야 한다면, 다음과 같은 까닭으로 시작에 실패할 수 있다.
+
+| 잘못된 것 | 무엇이 일어나나 | 왜 |
+|:------|:---------|:---|
+| 필요한 빈이 없다 | `UnsatisfiedDependencyException`. 원인은 `NoSuchBeanDefinitionException` | 넣어 줄 것을 찾지 못했다 |
+| 맞는 빈이 여럿이고 하나를 고를 수 없다 | `UnsatisfiedDependencyException`. 원인은 `NoUniqueBeanDefinitionException` | 어느 것을 넣을지 정할 단서가 없다 |
+| 생성자로 서로를 필요로 한다 | 순환. 원인을 따라가면 `BeanCurrentlyInCreationException` | A를 만들려면 B가, B를 만들려면 A가 먼저 있어야 한다. 어느 쪽도 시작할 수 없다 |
+
+시작하다가 빈을 만들지 못하면 컨테이너는 시작을 멈추고, 이미 만들어 보관한 싱글톤을 정리한다. 반쯤 만들어진 애플리케이션이 요청을 받는 일을 막으려는 것이다. `@Lazy`를 붙인 빈은 시작할 때 미리 만드는 대상에서 빠진다. 다만 시작할 때 만드는 다른 빈이 필요로 하면 함께 만들어진다. 만들기가 미뤄지면 시작이 가벼워지는 대신, 만드는 과정의 문제도 그때 가서 드러난다.
+
+---
+
+## 3. 빈 등록하기
+
+### 3.1 이름
+
+빈마다 컨테이너 안에서 하나뿐인 이름이 있다. `@Bean`은 메서드의 이름을, 컴포넌트 스캔은 클래스의 이름을 바탕으로 이름을 짓는다. 이름을 직접 적으면 기본 이름은 쓰이지 않고, 여럿 적으면 첫째가 이름, 나머지는 별칭이 된다. 이름과 별칭은 같은 빈을 가리킨다.
+
+```java
+@Configuration
+class NamedConfig {
+
+  @Bean({"mainPolicy", "policy"})
+  DiscountPolicy anyMethodName() {
+    return new RateDiscount();
+  }
+}
+```
+
+이 빈은 `mainPolicy`나 `policy`로 찾을 수 있고, `anyMethodName`으로는 찾을 수 없다.
+
+### 3.2 같은 이름이 둘이면
+
+서로 다른 설정 클래스가 같은 이름의 `@Bean`을 적으면, 스프링 프레임워크의 기본 동작은 나중에 등록된 정의로 앞의 것을 덮는 것이다. 오류 없이 하나가 사라지므로, 어느 설정이 나중에 읽혔는지에 따라 동작이 달라진다. 스프링 부트는 덮어쓰기를 기본으로 막아, 이름이 겹치면 시작에 실패한다.
+
+{{< callout type="warning" >}}
+**덮어쓰기는 타입이 아니라 이름의 문제다.** 같은 타입의 빈을 다른 이름으로 둘 등록하는 것은 오류가 아니다. 둘 다 등록되고, 타입으로 하나를 찾을 때 어느 쪽을 고를지 정할 단서가 필요할 뿐이다. 같은 이름으로 둘을 등록하면 타입이 달라도 하나만 남거나 시작에 실패한다.
 {{< /callout >}}
 
----
+### 3.3 돌려주는 타입
 
-## 실전 예제: 주문 도메인
+`@Bean` 메서드가 적은 반환 타입은 컨테이너가 객체를 만들기 전에 아는 전부다. `RateDiscount`를 만들면서 반환 타입을 `DiscountPolicy`로 적으면, 만들기 전에는 이 빈이 `RateDiscount`라는 것을 알 수 없다. 이 빈은 싱글톤이라, 한 번 만들어 보관한 뒤에는 실제 객체를 보고 `RateDiscount`로도 찾는다. 그래서 구현 타입으로 받는 빈이 있으면, 만드는 순서에 따라 찾기도 하고 못 찾기도 한다.
 
-### 인터페이스 설계
+| 반환 타입 | 얻는 것 | 왜 |
+|:------|:-----|:---|
+| 역할 (인터페이스) | 쓰는 쪽이 역할로만 받게 이끈다 | 구현의 이름이 설정 안에 머문다 |
+| 구현 | 만들기 전에도 구현 타입과 그 타입의 다른 인터페이스로 찾는다 | 여러 역할을 함께 하는 객체라면, 역할 하나만 적으면 나머지가 보이지 않는다 |
 
-```java
-// 회원 저장소 인터페이스
-public interface MemberRepository {
-    void save(Member member);
-    Member findById(Long memberId);
-}
+### 3.4 등록하는 길
 
-// 할인 정책 인터페이스
-public interface DiscountPolicy {
-    /**
-     * @return 할인 대상 금액
-     */
-    int discount(Member member, int price);
-}
-
-// 주문 서비스 인터페이스
-public interface OrderService {
-    Order createOrder(Long memberId, String itemName, int itemPrice);
-}
-```
-
-### 구현 클래스
-
-```java
-// 회원 저장소 구현
-@Repository
-public class MemoryMemberRepository implements MemberRepository {
-
-    private static Map<Long, Member> store = new HashMap<>();
-
-    @Override
-    public void save(Member member) {
-        store.put(member.getId(), member);
-    }
-
-    @Override
-    public Member findById(Long memberId) {
-        return store.get(memberId);
-    }
-}
-
-// 할인 정책 구현
-@Component
-public class RateDiscountPolicy implements DiscountPolicy {
-
-    private int discountPercent = 10;
-
-    @Override
-    public int discount(Member member, int price) {
-        if (member.getGrade() == Grade.VIP) {
-            return price * discountPercent / 100;
-        }
-        return 0;
-    }
-}
-
-// 주문 서비스 구현
-@Service
-public class OrderServiceImpl implements OrderService {
-
-    private final MemberRepository memberRepository;
-    private final DiscountPolicy discountPolicy;
-
-    @Autowired
-    public OrderServiceImpl(MemberRepository memberRepository,
-                           DiscountPolicy discountPolicy) {
-        this.memberRepository = memberRepository;
-        this.discountPolicy = discountPolicy;
-    }
-
-    @Override
-    public Order createOrder(Long memberId, String itemName, int itemPrice) {
-        Member member = memberRepository.findById(memberId);
-        int discountPrice = discountPolicy.discount(member, itemPrice);
-        return new Order(memberId, itemName, itemPrice, discountPrice);
-    }
-}
-```
-
-### 테스트
-
-```java
-@SpringBootTest
-class OrderServiceTest {
-
-    @Autowired
-    MemberService memberService;
-
-    @Autowired
-    OrderService orderService;
-
-    @Test
-    void createOrder() {
-        // given
-        Long memberId = 1L;
-        Member member = new Member(memberId, "memberA", Grade.VIP);
-        memberService.join(member);
-
-        // when
-        Order order = orderService.createOrder(memberId, "itemA", 10000);
-
-        // then
-        assertThat(order.getDiscountPrice()).isEqualTo(1000);
-        assertThat(order.calculatePrice()).isEqualTo(9000);
-    }
-}
-```
+| 길 | 적는 곳 | 맞는 자리 | 왜 |
+|:--|:-----|:------|:---|
+| `@Bean` 메서드 | 설정 클래스 | 내가 고칠 수 없는 클래스, 만들 때 값을 골라야 하는 객체 | 만드는 코드를 직접 적는다. 클래스에 표시를 붙이지 않아도 된다 |
+| 컴포넌트 스캔 | 클래스에 붙인 애노테이션 | 내가 만든 업무 클래스 | 클래스마다 메서드를 적는 수고를 던다 |
+| `@Import` | 다른 설정 클래스를 가리킨다 | 설정을 나눠 두고 모을 때 | 어떤 설정이 들어왔는지 코드로 남는다 |
+| XML | 설정 파일 | 코드를 다시 컴파일하지 않고 조립을 바꿀 때 | 클래스의 이름이 문자열이라, 틀린 이름은 실행할 때 드러난다 |
+| 코드로 직접 등록 | 컨테이너의 등록 메서드 | 조건이나 되풀이로 빈을 정할 때 | 설정을 읽는 과정 없이 정의를 바로 더한다 |
 
 ---
 
-## 정리
+## 4. 설정에서 빈을 잇는 두 방법
 
-### 스프링 컨테이너의 역할
-
-1. **객체 생성과 관리**: 스프링 빈의 생성, 초기화, 소멸 관리
-2. **의존관계 주입**: 빈 간의 의존관계 설정
-3. **설정 정보 처리**: 다양한 형식의 설정 정보 지원
-
-### 핵심 개념
-
-| 개념 | 설명 |
-|:-----|:-----|
-| IoC | 제어의 역전, 프레임워크가 흐름을 제어 |
-| DI | 의존관계 주입, 외부에서 객체를 주입 |
-| BeanFactory | 스프링 빈 관리/조회 기본 기능 |
-| ApplicationContext | BeanFactory + 부가 기능 |
-| BeanDefinition | 빈 설정 메타 정보 추상화 |
-
-### 자주 사용하는 빈 조회 메서드
+`@Bean` 메서드가 다른 빈을 필요로 할 때는 매개변수로 받을 수도 있고, 그 빈의 메서드를 부를 수도 있다.
 
 ```java
-// 이름으로 조회
-ac.getBean("beanName", Type.class);
+@Configuration
+class CallStyleConfig {
 
-// 타입으로 조회
-ac.getBean(Type.class);
+  @Bean
+  OrderService orderService() {
+    return new OrderService(
+        memberRepository(),
+        discountPolicy());
+  }
 
-// 해당 타입의 모든 빈 조회
-ac.getBeansOfType(Type.class);
+  @Bean
+  MemberRepository memberRepository() {
+    return new MemoryMembers();
+  }
 
-// 모든 빈 이름 조회
-ac.getBeanDefinitionNames();
+  @Bean
+  DiscountPolicy discountPolicy() {
+    return new RateDiscount();
+  }
+}
 ```
+
+| 구분 | 매개변수로 받기 | 메서드 부르기 | 왜 |
+|:----|:---------|:--------|:---|
+| 가리키는 것 | 타입에 맞는 빈 | 그 메서드가 등록한 빈 | 매개변수는 빈이 어디에 등록됐는지 몰라도 된다. 메서드를 부르려면 그 빈을 만드는 메서드를 알아야 한다 |
+| 설정을 나눌 때 | 그대로 쓴다 | 다른 설정 클래스를 주입받아 그 메서드를 부른다 | 다른 설정에 있는 빈도 타입으로 찾을 수 있다 |
+| 기대는 것 | 주입 | `@Configuration`의 특별한 처리 | 예의 메서드는 몸을 실행할 때마다 새 객체를 만든다. 컨테이너가 호출을 가로채면 몸을 바로 실행하지 않고 그 빈을 컨테이너에서 찾는다 |
+
+위 예에서 `memberRepository()`는 메서드의 몸을 바로 실행하는 호출처럼 보인다. 컨테이너가 이 호출을 가로채면 "그 빈을 달라"는 요청이 되고, 빈이 싱글톤이면 만들어 둔 것을 받는다. 만들어져 있지 않으면 그때 만든다. 이 처리는 컨테이너가 관리하는 `@Configuration` 클래스의 기본 동작이다. `proxyBeanMethods = false`로 끄거나 `@Configuration`이 없으면 평범한 자바 호출로 돈다.
 
 ---
 
-## 참고 자료
+## 5. 빈 찾기
 
-- [Spring Framework Reference - Container](https://docs.spring.io/spring-framework/reference/core/beans.html)
-- 인프런 - 스프링 핵심 원리 기본편 (김영한)
+둘째 원리다. 직접 찾든 주입을 받든, 컨테이너는 이름과 타입을 바탕으로 빈을 찾는다.
+
+```java
+class Lookup {
+  static void examples(
+      ApplicationContext context) {
+
+    // 타입으로 하나
+    context.getBean(
+        DiscountPolicy.class);
+
+    // 이름과 타입으로 하나
+    context.getBean("discountPolicy",
+        DiscountPolicy.class);
+
+    // 타입에 맞는 것 모두
+    Map<String, DiscountPolicy> all =
+      context.getBeansOfType(
+        DiscountPolicy.class);
+  }
+}
+```
+
+| 찾는 법 | 맞는 것이 없으면 | 맞는 것이 여럿이면 | 왜 |
+|:-----|:----------|:-----------|:---|
+| 타입 | `NoSuchBeanDefinitionException` | 우선할 것이 정해져 있으면 그것, 아니면 `NoUniqueBeanDefinitionException` | 하나를 달라고 했으므로 하나로 정해져야 한다 |
+| 이름과 타입 | `NoSuchBeanDefinitionException` | 이름이 하나를 가리킨다 | 이름은 맞는데 타입이 다르면 `BeanNotOfRequiredTypeException`이다 |
+| 타입에 맞는 것 모두 | 빈 `Map` | 이름을 키로 모두 담는다 | 여럿을 기대하는 요청이라 없는 것도 답이다 |
+
+타입으로 찾을 때는 그 타입의 하위 타입도 맞는다. `getBeansOfType(DiscountPolicy.class)`는 이 역할을 구현한 빈을 모은다. `Object`처럼 넓은 타입으로 모으면, 이 컨테이너가 자기 일을 하려고 등록한 빈까지 함께 나온다.
+
+주입은 여기에 단서를 더 쓴다. 맞는 빈이 여럿일 때 타입만 준 `getBean`은 우선할 것이 없으면 실패하지만, 주입은 받는 자리에 적힌 한정자나 매개변수의 이름까지 보고 고를 수 있다. 직접 찾을 때 실패한 타입이 주입에서는 풀릴 수 있는 까닭이다. 매개변수의 이름을 단서로 쓰려면 컴파일한 클래스에 그 이름이 남아 있어야 한다.
+
+### 5.1 업무 코드가 찾지 않는 까닭
+
+```java
+// 컨테이너를 알아야 하는 업무 객체
+class PullingOrderService {
+  final ApplicationContext ctx;
+
+  PullingOrderService(
+      ApplicationContext ctx) {
+    this.ctx = ctx;
+  }
+
+  int pay(int price) {
+    DiscountPolicy policy = ctx
+      .getBean(DiscountPolicy.class);
+    return price
+        - policy.discount(price);
+  }
+}
+```
+
+셋째 원리다. 이 클래스도 돌아가지만 잃는 것이 있다.
+
+| 구분 | 생성자로 받기 | 컨테이너에서 찾기 | 왜 |
+|:----|:--------|:-----------|:---|
+| 필요한 것이 보이는가 | 생성자에 적혀 있다 | 메서드 안을 읽어야 안다 | 컨테이너를 받으면 무엇이든 꺼낼 수 있어, 타입이 필요한 것을 말해 주지 않는다 |
+| 빠졌을 때 드러나는 때 | 그 빈을 만들 때 | 그 메서드가 불릴 때 | 컨테이너는 메서드 안의 호출을 미리 볼 수 없다 |
+| 컨테이너 없이 만들 수 있는가 | 인자를 넣어 만든다 | 컨테이너가 있어야 한다 | 업무 객체가 스프링의 타입에 묶였다 |
+
+직접 찾는 코드가 맞는 자리도 있다. 애플리케이션을 띄우는 `main`이나 테스트처럼 컨테이너 밖에서 첫 빈을 꺼내는 자리다. 그곳은 주입을 받는 쪽이 아니라 조립하는 쪽의 코드다.
+
+---
+
+## 6. BeanFactory와 ApplicationContext
+
+```text
+      BeanFactory
+      빈을 만들고 찾는다
+             ▲
+             │ 확장
+             │
+   ┌─────────┴─────────┐
+   │ ApplicationContext│
+   │ + 이벤트          │
+   │ + 메시지          │
+   │ + 환경 (설정값)   │
+   │ + 리소스          │
+   └───────────────────┘
+```
+
+`BeanFactory`는 스프링 컨테이너의 기본 역할로, 빈을 만들고 찾는다. `ApplicationContext`는 그것을 넓혀 애플리케이션에 필요한 것을 더한 역할이다. 이 장에서 쓰는 컨테이너는 `ApplicationContext`다.
+
+| 더한 것 | 하는 일 | 왜 컨테이너에 있나 |
+|:-----|:-----|:------------|
+| 이벤트 (`ApplicationEventPublisher`) | 빈이 알린 일을 듣는 빈에게 전한다 | 누가 듣는지를 아는 것은 빈을 모두 아는 컨테이너다. 알리는 쪽은 듣는 쪽을 몰라도 된다 |
+| 메시지 (`MessageSource`) | 키와 언어로 문구를 찾는다 | 문구를 코드에서 떼어 내 언어마다 바꾼다 |
+| 환경 (`EnvironmentCapable`) | `Environment`를 꺼내 설정값과 활성 프로파일을 읽는다 | 어떤 빈을 등록할지, 어떤 값을 넣을지가 여기에 달려 있다 |
+| 리소스 (`ResourceLoader`) | 클래스패스, 파일, URL의 자원을 같은 방법으로 연다 | 설정 파일을 읽는 일부터 이것이 필요하다 |
+| 자동 처리 | 후처리기를 찾아 등록하고, 시작할 때 미루지 않은 싱글톤을 만든다 | `BeanFactory`만 쓰면 이 일을 직접 불러야 한다. 주입 애노테이션도 후처리기가 처리한다 |
+
+이벤트를 쓰면 한 업무가 끝난 뒤의 일을 그 업무에서 떼어 낼 수 있다. 아래의 `PaymentService`와 `PointListener`, 그리고 `PointBook`의 구현을 빈으로 등록했다고 하자. 컨테이너는 `PaymentService`에 이벤트를 알릴 통로를 넣어 주고, `PointListener`에서 `@EventListener`가 붙은 메서드를 찾아 이벤트를 받을 곳으로 등록한다.
+
+```java
+record OrderPaid(long id, int paid) { }
+
+class PaymentService {
+  final ApplicationEventPublisher bus;
+
+  PaymentService(
+      ApplicationEventPublisher e) {
+    this.bus = e;
+  }
+
+  void complete(long id, int paid) {
+    bus.publishEvent(
+      new OrderPaid(id, paid));
+  }
+}
+
+interface PointBook {
+  void add(long id, int points);
+}
+
+class PointListener {
+  final PointBook book;
+
+  PointListener(PointBook book) {
+    this.book = book;
+  }
+
+  @EventListener
+  void on(OrderPaid e) {
+    book.add(e.id(), e.paid() / 100);
+  }
+}
+```
+
+`PaymentService`는 포인트를 모른다. 기본 동작에서는 이벤트를 알린 스레드가 듣는 메서드를 차례로 부르므로, 듣는 쪽이 끝나야 `publishEvent`가 돌아오고 듣는 쪽의 예외도 알린 쪽으로 올라온다. 코드의 의존은 끊었지만 실행이 따로 떨어진 것은 아니다. 메서드를 부르는 것과 견주면 흐름이 코드에 바로 보이지 않는 값을 치른다.
+
+---
+
+## 7. 컨테이너를 넓히는 두 자리
+
+컨테이너는 정의를 모으는 때와 객체를 만드는 때에 끼어들 자리를 둔다.
+
+```text
+ 처음에 준 설정을 등록했다
+          │
+          ▼
+┌──────────────────────────┐
+│ BeanFactoryPostProcessor │
+│ 정의를 더하거나 고친다   │
+└─────────┬────────────────┘
+          │
+          ▼
+ 빈을 하나씩 만드는 과정
+          │
+          ▼
+┌──────────────────────────┐
+│ BeanPostProcessor        │
+│ 주입과 초기화에 끼어들어 │
+│ 객체를 다듬거나 바꾼다   │
+└──────────────────────────┘
+```
+
+| 구분 | `BeanFactoryPostProcessor` | `BeanPostProcessor` | 왜 |
+|:----|:------------------------|:------------------|:---|
+| 다루는 것 | 빈 정의 | 만들어진 객체 | 설계도를 고치는 일과 물건을 다듬는 일은 때가 다르다 |
+| 도는 때 | 컨테이너가 시작할 때, 업무 빈을 만들기 전 | 빈을 하나 만들 때마다 | 고친 정의가 반영되려면 그 빈을 만들기 전이어야 한다 |
+| 이것으로 되어 있는 것 | `@Configuration`과 `@Bean`을 읽어 정의를 더하는 일, `${...}` 값을 채우는 일 | `@Autowired`를 보고 주입하는 일, 부가 기능을 두른 객체로 바꾸는 일 | 스프링의 기능 여럿이 같은 자리에 끼운 부품이다 |
+
+앞의 것 가운데에는 새 정의를 더할 수 있는 종류가 있어 먼저 돌고, 자바 설정을 읽는 부품이 그 예다. 뒤의 것도 기본은 초기화 앞뒤에 끼어드는 것이고, 객체를 만들고 주입하는 때까지 끼어드는 종류가 따로 있어 `@Autowired`를 처리한다.
+
+`BeanPostProcessor`는 받은 객체 대신 다른 객체를 돌려줄 수 있다. 원래 객체를 감싼 객체를 돌려주면, 그 뒤로 이 빈을 받는 쪽은 감싼 것을 받는다. 받는 쪽의 코드는 바뀌지 않는다. 트랜잭션처럼 메서드의 앞뒤에 붙는 기능이 이렇게 들어온다.
+
+이런 후처리기는 자기가 다룰 빈보다 먼저 준비되어야 한다. 그래서 후처리기를 돌려주는 `@Bean` 메서드는 `static`으로 두는 것이 알맞다. `static`이면 설정 클래스의 객체를 만들지 않고도 부를 수 있다. 인스턴스 메서드로 두면 그 메서드를 부르려고 설정 클래스가 일찍 만들어져, 설정 클래스 자신이 받아야 할 후처리를 일부 받지 못할 수 있다.
+
+---
+
+## 8. 컨테이너가 여럿일 때
+
+컨테이너는 부모를 가질 수 있다. 자식은 자기에게 없는 빈을 부모에게 물어보고, 부모는 자식을 모른다. 아래는 직접 찾을 때의 규칙이다.
+
+| 물음 | 자식에서 | 부모에서 | 왜 |
+|:----|:-----|:-----|:---|
+| 이름으로 하나 찾기 | 자기에게 그 이름이 있으면 자기 것, 없으면 부모의 것 | 자식의 빈은 찾지 못한다 | 공통의 것은 부모에, 특별한 것은 자식에 둔다. 방향은 한쪽이다. 이름이 겹치면 부모의 것은 덮이는 것이 아니라 가려진다 |
+| 타입으로 하나 찾기 | 자기에게 맞는 타입이 없으면 부모의 것 | 자식의 빈은 찾지 못한다 | 자기에게 맞는 것이 있으면 부모까지 가지 않는다 |
+| 타입에 맞는 것 모두 (`getBeansOfType`) | 자식의 것만 모은다 | 부모의 것만 모은다 | 조상까지 모으는 조회는 따로 있다 |
+
+주입은 다르다. 자식의 빈에 넣을 것을 고를 때는 부모의 빈도 함께 후보가 될 수 있어, 직접 찾으면 하나로 정해지던 타입이 주입에서는 둘이 될 수 있다.
+
+싱글톤은 한 컨테이너가 빈 정의 하나에 객체 하나를 만들어 함께 쓴다는 뜻이다. 프로그램 전체에 하나라는 뜻이 아니라서, 같은 설정을 부모와 자식 양쪽에 등록하면 객체도 양쪽에 하나씩 생긴다.
+
+---
+
+## 9. 빈 하나를 따라가기
+
+`orderService`가 쓰일 수 있게 되기까지를 처음부터 따라간다.
+
+| 단계 | `orderService`에 일어나는 일 | 왜 |
+|:----|:----------------------|:---|
+| 설정을 읽음 | `appConfig`의 `orderService` 메서드로 만든다는 빈 정의가 생긴다 | 객체는 없고 만드는 방법만 있다 |
+| 정의를 고칠 기회 | 바뀌지 않는다 | 고치는 후처리기가 있었다면 여기서 바뀐다 |
+| 만들 차례 | 매개변수의 타입으로 회원 저장소와 할인 정책을 찾는다 | 메서드를 부르려면 인자가 있어야 한다 |
+| 의존하는 빈 | 만들어져 있지 않으면 먼저 만든다 | 뒤에 적혀 있어도 인자로 필요하면 앞선다 |
+| 만들기 | 메서드를 불러 돌려받은 객체를 맡는다 | 이때부터 빈이다 |
+| 다듬기 | 후처리기를 거친다. 부가 기능이 있으면 감싼 객체로 바뀐다 | 컨테이너는 후처리를 마친 객체를 빈으로 내어 준다 |
+| 보관 | 이름으로 저장한다 | 다음에 찾으면 같은 객체를 준다 |
+| 찾기 | `getBean`이나 다른 빈의 주입이 이것을 받는다 | 둘 다 컨테이너가 이름과 타입으로 빈을 찾는 일이다 |
+
+설정이 설계도가 되고 설계도가 객체가 됐고(첫째 원리), 이어질 때마다 타입으로 찾았고(둘째 원리), `OrderService`의 코드에는 이 모든 일의 흔적이 없다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 빈 | 컨테이너가 관리하는 객체 | 주입, 시작과 끝, 부가 기능은 컨테이너가 맡은 객체에 일어난다 |
+| 빈 정의 | 빈을 만드는 방법을 적은 설계도 | 설정의 형식이 달라도 같은 방식으로 다룬다 |
+| 시작 과정 | 정의를 모은 뒤 미루지 않은 싱글톤을 만든다 | 뒤에 적은 빈도 넣어 줄 수 있고, 문제가 시작할 때 드러난다 |
+| 이름 | 한 컨테이너에서 이름 하나는 빈 하나를 가리킨다 | 다른 설정의 `@Bean` 이름과 겹치면, 덮어쓰기 설정에 따라 하나만 남거나 시작에 실패한다 |
+| 타입 | 하위 타입까지 맞는다 | 여럿이 맞으면 고를 단서가 필요하다 |
+| 반환 타입 | 만들기 전에 컨테이너가 아는 타입 | 역할로 적으면 구현 타입으로는 일찍 찾지 못한다 |
+| 찾기와 받기 | 업무 객체는 받기만 한다 | 필요한 것이 생성자에 보이고, 빠진 것이 그 빈을 만들 때 드러난다 |
+| `ApplicationContext` | `BeanFactory`에 이벤트, 메시지, 환경, 리소스를 더한 것 | 애플리케이션이 쓰는 컨테이너다 |
+| 두 후처리기 | 정의를 더하거나 고치는 것 / 객체를 다듬거나 바꾸는 것 | 스프링의 기능 여럿이 이 자리에 끼워져 있다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **제어의 역전 (IoC), 의존관계 주입 (DI)**: 객체를 만들고 이어 주는 제어를 밖에 맡기는 것 / 필요한 객체를 밖에서 받는, 그 한 방법
+- **스프링 컨테이너**: 설정을 읽어 빈을 만들고 이어 주고 관리하는 쪽. 기본 역할은 `BeanFactory`, 애플리케이션에서 쓰는 것은 `ApplicationContext`
+- **빈**: 스프링 컨테이너가 관리하는 객체
+- **빈 정의 (`BeanDefinition`)**: 빈의 클래스나 만드는 메서드, 범위, 시작과 끝의 메서드를 적은 정보
+- **설정 클래스**: 어떤 빈을 등록하고 어떻게 만들지 자바 코드로 적는 클래스. `@Configuration`으로 나타낸다
+- **별칭**: 같은 빈을 가리키는 또 다른 이름
+- **후처리기**: 정해진 때에 빈 정의나 빈을 받아 고치거나 바꾸는 빈
+- **순환 의존**: 필요한 빈을 따라가면 처음 빈으로 돌아오는 관계. 생성자로 서로를 요구하면 어느 쪽도 먼저 만들 수 없다
+{{< /callout >}}
