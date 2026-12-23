@@ -1,499 +1,288 @@
 ---
 title: "04. 서블릿 기초"
+description: "폼이 요청이 되고 요청이 값이 되는 과정. 매개변수와 인코딩, 본문을 읽고 쓰는 방법, GET과 POST"
+summary: "HTML 폼과 요청, 매개변수 읽기, 문자 인코딩, 본문과 응답의 형식, GET과 POST의 차이"
 date: 2026-02-11
 weight: 4
 ---
 
-## 1. 서블릿의 세 가지 기본 기능
+서블릿이 하는 일은 요청에서 값을 읽고, 처리하고, 응답을 쓰는 것이다. 읽고 쓰는 일은 메서드 몇 개로 되지만, 그 메서드가 돌려주는 것이 무엇인지는 요청이 어떻게 만들어졌는지를 알아야 보인다. 이 장은 폼에 적은 값이 요청이 되고, 요청이 자바의 값이 되고, 자바의 값이 다시 응답이 되는 과정을 따라간다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.
 
-서블릿은 WAS(Tomcat 등)에서 **스레드 방식**으로 클라이언트 요청을 처리하는 자바 기술이다.
+첫째, **매개변수로 읽는 값은 이름이 붙은 글자다.** 숫자도 날짜도 글자로 읽는다. 오지 않을 수도 있고, 같은 이름으로 여럿이 올 수도 있다.
 
-### 기본 기능 수행 과정
+둘째, **오가는 것은 바이트이고, 읽는 방법은 따로 알려 준다.** 형식과 인코딩을 양쪽이 같게 알아야 같은 내용이 된다.
 
-```
-  클라이언트 (브라우저)
-        │
-        │ ① HTTP 요청
-        ▼
-┌────────────────┐
-│  톰캣 컨테이너   │
-│                │
-│  ┌──────────┐  │
-│  │ Servlet  │  │ ② 비즈니스 로직 처리 (DB 연동 등)
-│  └──────────┘  │
-│                │
-└───────┬────────┘
-        │ ③ 처리 결과 응답
-        ▼
-  클라이언트 (브라우저)
-```
-
-| 단계 | 설명 |
-|:----:|:-----|
-| 1 | 클라이언트로부터 요청을 받는다 |
-| 2 | DB 연동 등 비즈니스 로직을 처리한다 |
-| 3 | 처리된 결과를 클라이언트에 돌려준다 |
+셋째, **메서드는 무엇을 하려는 요청인지로 고른다.** GET은 읽는 요청이고 POST는 처리를 맡기는 요청이다. 폼은 그 선택에 따라 값을 주소에 싣거나 본문에 싣는다.
 
 ---
 
-## 2. 요청/응답 API
-
-요청·응답 관련 API는 모두 `javax.servlet.http` 패키지에 있다.
-
-### 톰캣의 객체 생성 흐름
-
-```
-    클라이언트 요청
-        │
-        ▼
-┌────────────────┐
-│  톰캣 컨테이너   │
-│                │
-│  Request 객체  │ ← 요청 정보
-│  Response 객체 │ ← 응답 기능
-│                │
-└───────┬────────┘
-        │ 두 객체를 전달
-        ▼
-  doGet() / doPost()
-```
-
-> 톰캣이 사용자 요청 정보를 `HttpServletRequest` 객체의 속성에 담아 전달하므로,
-> 서블릿에서는 이 객체의 메서드를 통해 데이터를 받거나 응답할 수 있다.
-
-### 메서드 시그니처
-
-```java
-protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-    throws ServletException, IOException {
-    // GET 요청 처리
-}
-
-protected void doPost(HttpServletRequest req, HttpServletResponse resp)
-    throws ServletException, IOException {
-    // POST 요청 처리
-}
-```
-
-### HttpServletRequest 주요 메서드
-
-| 반환형 | 메서드 | 기능 |
-|:-------|:-------|:-----|
-| `String` | `getParameter(name)` | 단일 파라미터 값 |
-| `String[]` | `getParameterValues(name)` | 같은 name의 여러 값 |
-| `Enumeration` | `getParameterNames()` | 모든 파라미터 name |
-| `String` | `getMethod()` | GET/POST/PUT 등 |
-| `String` | `getRequestURI()` | 컨텍스트 + 파일 경로 |
-| `String` | `getContextPath()` | 컨텍스트 경로 |
-| `String` | `getServletPath()` | 서블릿/JSP 이름 |
-| `String` | `getHeader(name)` | 특정 헤더 값 |
-| `Enumeration` | `getHeaderNames()` | 모든 헤더 name |
-| `Cookie[]` | `getCookies()` | 쿠키 배열 |
-| `HttpSession` | `getSession()` | 세션 (없으면 생성) |
-| `String` | `changeSessionId()` | 세션 ID 변경 후 반환 |
-
-### HttpServletResponse 주요 메서드
-
-| 반환형 | 메서드 | 기능 |
-|:-------|:-------|:-----|
-| `void` | `setContentType(type)` | MIME 타입 설정 |
-| `PrintWriter` | `getWriter()` | 문자 출력 스트림 |
-| `void` | `addCookie(cookie)` | 쿠키 추가 |
-| `void` | `addHeader(name, value)` | 헤더 추가 |
-| `void` | `sendRedirect(url)` | 리다이렉트 |
-| `String` | `encodeURL(url)` | 세션 ID 포함 URL 인코딩 |
-| `Collection` | `getHeaderNames()` | 응답 헤더 name 목록 |
-
----
-
-## 3. `<form>` 태그를 이용한 요청
-
-서블릿은 HTML/CSS/자바스크립트와 연동하여 동작하며, 사용자 요청은 주로 `<form>` 태그나 자바스크립트로 전송된다.
-
-### `<form>` 태그 속성
-
-| 속성 | 기능 |
-|:-----|:-----|
-| `name` | form 이름 (여러 form 구분용) |
-| `method` | 전송 방식 - GET 또는 POST (기본 GET) |
-| `action` | 전송 대상 서블릿/JSP (매핑 이름 사용) |
-| `enctype` | 인코딩 타입 (파일 업로드 시 `multipart/form-data`) |
-
-### 예제 - 로그인 폼
-
-**login.html**
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>로그인</title>
-</head>
-<body>
-    <form name="loginForm" method="post" action="login">
-        <label>아이디: <input type="text" name="id"></label><br>
-        <label>비밀번호: <input type="password" name="pw"></label><br>
-        <input type="submit" value="로그인">
-    </form>
-</body>
-</html>
-```
-
-**LoginServlet.java**
-```java
-@WebServlet("/login")
-public class LoginServlet extends HttpServlet {
-
-    @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        req.setCharacterEncoding("UTF-8");
-
-        String id = req.getParameter("id");
-        String pw = req.getParameter("pw");
-
-        resp.setContentType("text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-        out.println("<html><body>");
-        out.println("<h2>로그인 결과</h2>");
-        out.println("아이디: " + id + "<br>");
-        out.println("비밀번호: " + pw);
-        out.println("</body></html>");
-    }
-}
-```
-
-### form → 서블릿 요청 흐름
-
-```
-   login.html (form)
-        │
-        │ POST /login
-        │ id=test&pw=1234
-        ▼
-┌────────────────┐
-│  톰캣 컨테이너   │
-│                │
-│  URL 매핑 확인  │
-│  /login 탐색   │
-└───────┬────────┘
-        │
-        ▼
-  LoginServlet.doPost()
-        │
-        │ getParameter("id")
-        │ getParameter("pw")
-        ▼
-   응답 생성 → 브라우저
-```
-
----
-
-## 4. 파라미터 수신 메서드
-
-### 메서드 비교
-
-| 메서드 | 용도 | 반환형 |
-|:-------|:-----|:-------|
-| `getParameter(name)` | name을 알고 있을 때 단일 값 | `String` |
-| `getParameterValues(name)` | 같은 name으로 여러 값 전송 시 | `String[]` |
-| `getParameterNames()` | name을 모를 때 전체 조회 | `Enumeration` |
-
-### 예제 - getParameter
-
-```java
-// name=value 형태의 단일 값
-String username = req.getParameter("username");
-String age = req.getParameter("age");
-```
-
-### 예제 - getParameterValues (체크박스 등)
+## 1. 폼이 요청이 되는 과정
 
 ```html
-<form method="post" action="hobby">
-    <input type="checkbox" name="hobby" value="독서"> 독서
-    <input type="checkbox" name="hobby" value="운동"> 운동
-    <input type="checkbox" name="hobby" value="영화"> 영화
-    <input type="submit" value="전송">
+<form action="order" method="post">
+  <input name="item">
+  <input name="count">
+  <input type="checkbox"
+    name="gift" value="wrap">
+  <input type="checkbox"
+    name="gift" value="card">
+  <button>주문</button>
 </form>
 ```
 
+폼을 보내면 브라우저는 보낼 이름과 값의 목록을 먼저 만든다. 표시하지 않은 체크박스나 쓸 수 없게 해 둔 칸은 목록에 넣지 않는다. 그다음 목록을 정해진 형식의 글자로 엮는다. 기본 형식에서는 이름과 값을 `=`로 잇고, 짝을 `&`로 나눈다. `method`는 이것을 어디에 실을지를 정한다. 체크박스를 모두 비워 두고 보내면 이렇게 된다.
+
+```text
+GET 폼이라면
+
+GET /shop/order?item=pen&count=2
+```
+
+```text
+POST 폼이라면
+
+POST /shop/order
+
+item=pen&count=2
+```
+
+POST에서는 본문이 어떤 형식인지를 `Content-Type` 헤더로 함께 알린다. 기본 형식의 이름은 `application/x-www-form-urlencoded`다.
+
+| 폼의 속성 | 정하는 것 | 왜 |
+|:----|:----|:---|
+| `action` | 보낼 주소 | `order` 같은 상대 주소는 문서의 기준 주소를 따라 푼다. 기준을 따로 정하지 않았고 폼이 `/shop/form.html`에 있으면 `/shop/order`가 된다. `/order`라고 적으면 컨텍스트 경로가 빠진다 |
+| `method` | GET이나 POST | 적지 않으면 GET이다. 폼이 보낼 수 있는 HTTP 메서드는 이 둘이다 |
+| `enctype` | 본문에 엮는 방법 | 본문이 있는 POST에서만 뜻이 있다 |
+| 칸의 `name` | 값에 붙일 이름 | 이름이 없는 칸은 보내지 않는다. `id`는 화면 안에서 쓰는 것이다 |
+
+`&`나 `=`가 값에 들어 있으면 나누는 기호와 구별되지 않는다. 한글이나 빈칸도 그대로 실을 수 없다. 그래서 기본 형식에서는 영문자와 숫자 같은 것은 그대로 두고, 빈칸은 `+`로 적는다. 한글이나 `&`처럼 바꿔야 하는 글자는 바이트로 바꿔 바이트마다 `%`와 16진수 두 자리로 적는다. 값에 원래 있던 `+`도 `%2B`가 된다. UTF-8로 바꾼 "책"은 `%EC%B1%85`다. 이것을 URL 인코딩이라 한다. 되돌리는 일은 컨테이너가 하므로, 서블릿은 풀린 값을 받는다.
+
+---
+
+## 2. 매개변수 읽기
+
+컨테이너는 쿼리 문자열에서 이름과 값을 읽는다. 기본 형식으로 온 POST 본문이면 거기서도 읽어 하나로 합친다. 이렇게 이름으로 읽을 수 있게 된 값을 매개변수라 한다. 서블릿은 어디에 실려 왔는지를 가리지 않고 읽는다.
+
 ```java
-@WebServlet("/hobby")
-public class HobbyServlet extends HttpServlet {
-
-    @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        req.setCharacterEncoding("UTF-8");
-        String[] hobbies = req.getParameterValues("hobby");
-
-        resp.setContentType("text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-        out.println("<h2>선택한 취미</h2>");
-
-        if (hobbies != null) {
-            for (String hobby : hobbies) {
-                out.println(hobby + "<br>");
-            }
-        }
+@WebServlet("/order")
+public class OrderServlet
+    extends HttpServlet {
+  @Override
+  protected void doPost(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    request.setCharacterEncoding(
+      "UTF-8");
+    String item =
+      request.getParameter("item");
+    int count = toCount(
+      request.getParameter("count"));
+    String[] gifts = request
+      .getParameterValues("gift");
+    if (item == null || item.isBlank()
+        || count < 1) {
+      response.sendError(400);
+      return;
     }
+    int extras = gifts == null
+      ? 0 : gifts.length;
+    response.setContentType(
+      "text/plain; charset=UTF-8");
+    response.getWriter().printf(
+      "%s %d개, 고른 선물 %d",
+      item, count, extras);
+  }
+
+  int toCount(String text) {
+    try {
+      return Integer.parseInt(text);
+    } catch (NumberFormatException e) {
+      return 0;
+    }
+  }
 }
 ```
 
-### 예제 - getParameterNames (동적 파라미터 처리)
+첫째 원리가 이 코드의 모양을 정한다. 이름에 맞는 값을 물었을 때 돌아올 수 있는 것은 하나가 아니다.
 
-```java
-@WebServlet("/params")
-public class ParamServlet extends HttpServlet {
+| 보낸 모양 | `getParameter` | `getParameterValues` | 왜 |
+|:----|:----|:----|:---|
+| `count=2` | `"2"` | 원소가 하나인 배열 | 숫자로 바꾸는 것은 받는 쪽의 일이다 |
+| `count=` | 빈 문자열 | 빈 문자열 하나가 든 배열 | 칸은 있었고 비워 두었다 |
+| 이름이 오지 않음 | `null` | `null` | 그런 칸이 없었거나 보내지 않았다 |
+| `gift=wrap&gift=card` | 첫째 값 | 둘 다 | 같은 이름을 여러 번 보낼 수 있다 |
 
-    @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
+체크박스는 표시하지 않으면 이름까지 보내지 않는다. 그래서 하나도 고르지 않은 것은 빈 배열이 아니라 `null`이다. 같은 이름이 여럿일 수 있는 칸을 `getParameter`로 읽으면 첫째 값만 얻고, 나머지가 있다는 것을 모르고 지나간다.
 
-        req.setCharacterEncoding("UTF-8");
-        resp.setContentType("text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
+주소와 본문에 같은 이름이 있으면 주소의 값이 앞에 온다. `/order?count=1`에 `count=2`를 본문으로 보내면 `getParameter("count")`는 `"1"`이고, `getParameterValues`에는 둘이 그 차례로 들어 있다.
 
-        Enumeration<String> names = req.getParameterNames();
-        while (names.hasMoreElements()) {
-            String name = names.nextElement();
-            String value = req.getParameter(name);
-            out.println(name + " = " + value + "<br>");
-        }
-    }
-}
+폼의 칸이 숫자만 받게 되어 있어도, 서블릿은 그것을 믿을 수 없다. 요청은 폼을 거치지 않고도 만들 수 있다. 주소를 고쳐 적거나 다른 프로그램으로 보내면 어떤 글자든 온다. 브라우저의 검사는 쓰는 사람을 돕는 것이고, 서버의 검사는 자료를 지키는 것이다. 예에서 상품이 비었거나 수량이 양의 정수가 아니면 400으로 답하는 까닭이다. 요청이 잘못되었다는 뜻이다. `gift`가 정해 둔 값 가운데 하나인지는 이 예에서 확인하지 않는다.
+
+---
+
+## 3. 바이트와 글자
+
+둘째 원리다. `%EC%B1%85`를 풀면 바이트 셋이 나온다. 이것이 "책"이 되려면 어떤 규칙으로 글자를 바이트로 바꿨는지를 알아야 한다. 규칙이 인코딩이다. 보낸 쪽과 읽는 쪽의 인코딩이 다르면 바이트는 그대로인데 글자가 달라진다. 글자가 깨졌다고 하는 것이 이것이다.
+
+| 실린 자리 | 글자로 바꾸는 규칙을 정하는 것 | 왜 |
+|:----|:----|:---|
+| 주소의 쿼리 문자열 | 컨테이너의 설정 | 주소에는 인코딩을 알려 줄 자리가 없다 |
+| 본문 | `setCharacterEncoding`으로 정한 것, 없으면 요청의 `Content-Type`에 적힌 `charset`, 그것도 없으면 기본값 | 보낸 쪽이 알려 주지 않을 수 있다. 브라우저는 폼을 보내면서 `charset`을 적지 않는다 |
+
+`setCharacterEncoding("UTF-8")`이 정하는 것은 요청 하나의 본문을 읽을 규칙이다. 부르는 때도 중요하다. 기본 형식의 POST 폼이라면 매개변수를 처음 읽을 때 컨테이너가 본문을 한꺼번에 푼다. 본문을 직접 글자로 읽을 때는 `getReader`를 부르면서 글자로 바꾸는 도구가 만들어진다. 그 뒤에 인코딩을 정해도 반영되지 않는다. 그래서 둘보다 앞에 둔다.
+
+서블릿마다 적으면 빠뜨리는 곳이 생긴다. 애플리케이션 전체의 기본값은 `web.xml`에 한 번 적을 수 있다. 요청을 읽을 때의 것과 응답을 쓸 때의 것은 따로다. 요청을 UTF-8로 읽었다고 응답도 UTF-8로 나가지는 않는다.
+
+```xml
+<request-character-encoding>
+  UTF-8
+</request-character-encoding>
+<response-character-encoding>
+  UTF-8
+</response-character-encoding>
 ```
 
 ---
 
-## 5. 서블릿 응답 처리
+## 4. 본문을 직접 읽기
 
-### 응답 처리 절차
+컨테이너가 본문을 매개변수로 푸는 것은 폼의 형식일 때다. 다른 형식의 본문은 이름과 값으로 나누지 않으므로 직접 읽는다.
 
-```
-  doGet() / doPost()
-        │
-        ▼
-  ① setContentType()
-     MIME-TYPE 설정
-        │
-        ▼
-  ② getWriter()
-     출력 스트림 획득
-        │
-        ▼
-  ③ println()
-     데이터 출력
-        │
-        ▼
-  브라우저가 수신
-```
+| 본문의 형식 | 읽는 방법 | 왜 |
+|:----|:----|:---|
+| `application/x-www-form-urlencoded` | `getParameter` | 폼의 기본 형식이라, POST로 오면 컨테이너가 풀어 준다 |
+| `multipart/form-data` | 파일은 `getPart`, 파일이 아닌 칸은 `getParameter` | 파일을 함께 싣는 형식이다. `@MultipartConfig`나 `web.xml`로 받겠다고 적어 둔 서블릿에서 푼다 |
+| `application/json` | `getReader` | 구조를 읽는 일은 애플리케이션이 맡는다. JSON은 UTF-8로 주고받지만 `getReader`가 그것을 알지는 못하므로, 인코딩은 3절처럼 정한다 |
+| 이미지 같은 바이트 | `getInputStream` | 글자로 바꾸면 안 된다 |
 
-1. `doGet()` 또는 `doPost()` 안에서 처리
-2. `HttpServletResponse` 객체 이용
-3. `setContentType()`으로 MIME-TYPE 지정
-4. 자바 I/O 스트림으로 클라이언트에 전송
+파일을 받는 폼에 `enctype="multipart/form-data"`를 적는 까닭도 여기에 있다. 기본 형식에는 파일의 이름만 실리고 내용은 실리지 않는다. 이 형식은 칸마다 구획을 나누어 이름을 적고, 파일이 든 구획에는 파일 이름과 형식도 적는다.
 
-### MIME-TYPE
-
-서블릿이 브라우저로 데이터를 전송할 때, 전송 데이터의 종류를 미리 알려주면 브라우저가 더 빠르게 처리할 수 있다. 톰캣 컨테이너에 미리 설정된 데이터 종류를 **MIME-TYPE**이라 한다.
-
-| MIME-TYPE | 설명 |
-|:----------|:-----|
-| `text/html` | HTML 문서 |
-| `text/plain` | 일반 텍스트 |
-| `text/xml` | XML 문서 |
-| `application/json` | JSON 데이터 |
-| `application/pdf` | PDF 파일 |
-| `image/jpeg` | JPEG 이미지 |
-| `image/png` | PNG 이미지 |
-
-### 예제 - HTML 응답
-
-```java
-@WebServlet("/html-response")
-public class HtmlResponseServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        // ① MIME-TYPE 설정
-        resp.setContentType("text/html;charset=UTF-8");
-
-        // ② 출력 스트림 획득
-        PrintWriter out = resp.getWriter();
-
-        // ③ HTML 출력
-        out.println("<html>");
-        out.println("<head><title>응답 예제</title></head>");
-        out.println("<body>");
-        out.println("<h1>서블릿 응답</h1>");
-        out.println("<p>현재 시간: " + new java.util.Date() + "</p>");
-        out.println("</body>");
-        out.println("</html>");
-    }
-}
-```
-
-### 예제 - JSON 응답
-
-```java
-@WebServlet("/json-response")
-public class JsonResponseServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        resp.setContentType("application/json;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-        out.println("{\"name\": \"홍길동\", \"age\": 25}");
-    }
-}
-```
+본문은 한 번 흘러가는 바이트다. 폼 본문을 직접 읽으려고 스트림이나 리더를 먼저 얻으면, 본문의 값이 매개변수로 나오지 않을 수 있다. 반대로 컨테이너가 매개변수로 풀고 나면 같은 본문을 스트림으로 다시 읽을 수 없다. 쿼리 문자열은 본문이 아니므로 여기에 걸리지 않는다. JSON 본문이 온 요청에서 쿼리 문자열의 매개변수를 읽어도 본문은 그대로 남아 있다. `getReader`와 `getInputStream`도 둘 가운데 하나만 쓸 수 있다. 글자로 읽을지 바이트로 읽을지를 처음에 정하는 것이다.
 
 ---
 
-## 6. GET/POST 전송 방식
+## 5. 응답 쓰기
 
-### 비교
+둘째 원리는 응답에도 같다. 이번에는 서블릿이 보내는 쪽이라, 읽는 방법을 알려 줄 책임이 이쪽에 있다.
 
-| 구분 | GET | POST |
-|:-----|:----|:-----|
-| 데이터 위치 | URL 뒤 (`?name=value`) | HTTP Body |
-| 보안 | 노출됨 (취약) | 숨겨짐 (유리) |
-| 데이터 용량 | 제한 있음 (약 2KB~8KB) | 무제한 |
-| 처리 속도 | 빠름 | 상대적으로 느림 |
-| 기본값 | `<form>`의 기본 방식 | 명시적 지정 필요 |
-| 서블릿 메서드 | `doGet()` | `doPost()` |
-| 용도 | 조회, 검색 | 등록, 수정, 로그인 |
+| 적는 것 | 방법 | 왜 |
+|:----|:----|:---|
+| 결과가 어떤지 | `setStatus`, `sendError` | 본문을 읽지 않고도 잘되었는지 안다. 앞의 것은 상태 코드만 정하고, 뒤의 것은 오류 화면을 만드는 일까지 컨테이너에 맡긴다 |
+| 본문이 무엇인지 | `setContentType` | 같은 바이트도 HTML로 읽을 때와 글자로 읽을 때가 다르다 |
+| 본문 | `getWriter`, `getOutputStream` | 글자는 앞의 것으로, 바이트는 뒤의 것으로 쓴다. 한 응답에는 하나만 쓴다 |
 
-### GET 방식 동작
-
-```
-  브라우저 주소창
-  /search?keyword=자바&page=1
-  ─────────────────────────
-  URL에 데이터가 노출됨
-        │
-        ▼
-┌────────────────┐
-│  doGet() 호출   │
-│                │
-│  "keyword"→자바 │
-│  "page"  →1    │
-└────────────────┘
-```
-
-### POST 방식 동작
-
-```
-  브라우저 주소창
-  /login ← 데이터 보이지 않음
-  ─────────────────────────
-  HTTP Body에 숨겨서 전송
-  id=test&pw=1234
-        │
-        ▼
-┌────────────────┐
-│ doPost() 호출   │
-│                │
-│  "id"→test     │
-│  "pw"→1234     │
-└────────────────┘
-```
-
-### 예제 - GET/POST 모두 처리
+`text/html`이나 `application/json` 같은 이름을 미디어 타입이라 한다. 앞은 큰 갈래이고 뒤는 그 안의 형식이다. 브라우저는 이것을 보고 본문을 어떻게 읽을지 정한다. 주소가 `.jpg`로 끝난다고 해서 응답이 이미지가 되는 것은 아니다. 주소의 끝은 이름의 일부일 뿐이고, 형식을 말하는 것은 헤더다.
 
 ```java
-@WebServlet("/member")
-public class MemberServlet extends HttpServlet {
-
-    @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-        // GET: 회원 목록 조회
-        doHandle(req, resp);
-    }
-
-    @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-        // POST: 회원 등록
-        doHandle(req, resp);
-    }
-
-    private void doHandle(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-
-        req.setCharacterEncoding("UTF-8");
-        resp.setContentType("text/html;charset=UTF-8");
-        PrintWriter out = resp.getWriter();
-
-        String method = req.getMethod();
-        out.println("<h2>요청 방식: " + method + "</h2>");
-
-        Enumeration<String> names = req.getParameterNames();
-        while (names.hasMoreElements()) {
-            String name = names.nextElement();
-            String value = req.getParameter(name);
-            out.println(name + " = " + value + "<br>");
-        }
-    }
+@WebServlet("/stock")
+public class StockServlet
+    extends HttpServlet {
+  @Override
+  protected void doGet(
+      HttpServletRequest request,
+      HttpServletResponse response)
+      throws IOException {
+    response.setContentType(
+      "application/json");
+    response.setCharacterEncoding(
+      "UTF-8");
+    response.getWriter().print("""
+      {"item": "책", "count": 3}
+      """);
+  }
 }
 ```
+
+글자를 바이트로 바꿀 규칙은 `getWriter`를 부를 때 정해진다. 인코딩은 그보다 먼저 적어야 한다. 적지 않으면 애플리케이션이나 컨테이너의 기본값을 따르고, 그것도 없으면 ISO-8859-1을 쓴다. 이 규칙에는 한글이 없다. 나타낼 수 없는 글자는 다른 글자로 바뀌어 나가고, 읽는 쪽에서 되돌릴 수 없다. 3절의 글자 깨짐은 온 바이트를 다른 규칙으로 읽은 것이지만, 이것은 내보낼 때 글자를 잃은 것이다.
+
+{{< callout type="warning" >}}
+**형식과 값을 넣는 자리에 따라 특별한 글자가 다르다.** HTML의 글자 자리에 넣은 `<`는 태그의 시작으로, JSON의 문자열에 넣은 큰따옴표는 문자열의 끝으로 읽힐 수 있다. 받은 값을 글자로 이어 붙여 문서를 만들면, 값을 보낸 사람이 문서의 모양을 바꿀 수 있다. 넣는 자리의 문법에 맞게 특별한 글자를 바꾸거나, 그 형식을 만들어 주는 도구에 값을 건네야 한다. `OrderServlet`이 받은 값을 되돌려 주면서 `text/plain`이라고 적은 것은, 브라우저가 태그로 읽지 않게 하려는 것이다.
+{{< /callout >}}
 
 ---
 
-## 요약
+## 6. GET과 POST
 
-### 서블릿 요청/응답 핵심
+셋째 원리다. 폼에서 보이는 차이는 값이 실리는 자리지만, 고르는 기준은 자리가 아니라 뜻이다. GET은 읽는 요청이고 POST는 처리를 맡기는 요청이다. 다음은 폼을 두 메서드로 보냈을 때를 견준 것이다.
 
-| 항목 | 내용 |
-|:-----|:-----|
-| 요청 API | `HttpServletRequest` |
-| 응답 API | `HttpServletResponse` |
-| 단일 값 수신 | `getParameter(name)` |
-| 다중 값 수신 | `getParameterValues(name)` |
-| name 모를 때 | `getParameterNames()` |
-| 응답 타입 설정 | `setContentType(MIME-TYPE)` |
-| 출력 스트림 | `getWriter()` → `PrintWriter` |
+| 견줄 것 | GET 폼 | POST 폼 | 왜 |
+|:----|:----|:----|:---|
+| 값의 자리 | 주소 | 본문 | 무엇을 읽을지는 주소의 일부이고, 맡길 자료는 내용이다 |
+| 주소를 저장하거나 나누기 | 같은 조건으로 다시 묻는다 | 본문에 실은 값이 빠진다 | 주소만으로 되살릴 수 있는 것은 주소에 적힌 것뿐이다 |
+| 새로 고침 | 다시 읽는다 | 처리를 다시 맡길 수 있다. 브라우저가 먼저 묻기도 한다 | 두 번 보내면 두 번 처리될 수 있다 |
+| 기록에 남는 것 | 값이 든 주소 | 값이 빠진 주소 | 방문 기록과 접속 기록에는 주소가 적힌다 |
+| 크기 | 주소의 길이에 한도가 있을 수 있다 | 본문의 크기에 한도가 있을 수 있다 | HTTP가 정한 크기는 없고, 요청을 다루는 프로그램마다 정한다 |
 
-### 서블릿 응답 처리 패턴
+POST가 안전해서 비밀번호를 싣는 것이 아니다. 본문도 암호화하지 않은 연결에서는 그대로 읽힌다. 가려 주는 것은 HTTPS이고, 그때는 주소의 경로와 쿼리 문자열도 오가는 동안 함께 가려진다. 비밀번호를 본문에 싣는 까닭은 주소가 기록에 남기 때문이다.
 
-```java
-@WebServlet("/path")
-public class MyServlet extends HttpServlet {
+어느 쪽이 빠른지도 고르는 기준이 되지 않는다. 조회의 조건을 POST 본문에 실으면 주소만으로 같은 조회를 다시 할 수 없고, 변경을 GET으로 받으면 링크를 미리 읽는 것만으로 자료가 바뀔 수 있다. `doGet`과 `doPost`가 코드를 나눠 쓰는 것은 괜찮지만, 변경하는 처리가 `doGet`에서도 돌게 해서는 안 된다. 어느 메서드로 와도 똑같이 처리하면 메서드로 뜻을 가른 까닭이 없어진다.
 
-    @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
+---
 
-        // 1. 요청 인코딩 설정
-        req.setCharacterEncoding("UTF-8");
+## 7. 처리한 뒤 무엇을 보여 줄까
 
-        // 2. 파라미터 수신
-        String param = req.getParameter("name");
+POST로 주문을 받고 그 응답으로 완료 화면을 그려도 된다. 다만 그때 브라우저가 보고 있는 것은 POST의 결과라, 새로 고치면 주문을 다시 보낼 수 있다. 셋째 원리로 보면 주문은 처리를 맡기는 요청이고 완료 화면은 읽는 요청이다. 둘을 서로 다른 요청으로 나누면 이 되풀이가 없어진다.
 
-        // 3. 응답 MIME-TYPE 설정
-        resp.setContentType("text/html;charset=UTF-8");
-
-        // 4. 출력 스트림으로 응답
-        PrintWriter out = resp.getWriter();
-        out.println("<html><body>");
-        out.println("<h1>" + param + "</h1>");
-        out.println("</body></html>");
-    }
-}
+```text
+ 브라우저              서버
+   │ POST /order         │
+   ├────────────────────▶│ 처리한다
+   │ 302, Location       │
+   │◀────────────────────┤
+   │ GET /order/7        │
+   ├────────────────────▶│ 읽는다
+   │ 200, 화면           │
+   │◀────────────────────┤
 ```
 
-### GET vs POST 선택 기준
+`sendRedirect`는 상태 코드 302와 함께 `Location` 헤더에 다음 주소를 적어 보낸다. 폼을 POST로 보낸 브라우저가 이 응답을 따라가면 그 주소를 GET으로 요청한다. 그러면 보고 있는 것은 GET의 결과라, 새로 고쳐도 읽는 일만 되풀이된다.
 
-```
-조회/검색 → GET   (데이터 노출 OK, 북마크 가능)
-등록/수정 → POST  (데이터 숨김, 용량 무제한)
-```
+| 응답 | 새로 고침 | 왜 |
+|:----|:----|:---|
+| POST에 화면으로 답한다 | 주문을 다시 보낼 수 있다 | 화면을 만든 요청이 POST다 |
+| POST에 다음 주소로 답한다 | 완료 화면을 다시 읽는다 | 화면을 만든 요청이 GET이다 |
+
+이것이 모든 중복을 막지는 않는다. 답이 오기 전에 버튼을 두 번 누르면 POST가 두 번 갈 수 있다. 새로 고침으로 생기는 되풀이만 없앤 것이다.
+
+---
+
+## 8. 값 하나를 따라가기
+
+폼의 `item` 칸에 "책"을 적고 `count`에 2를 적어 `OrderServlet`에 보낸다. 폼은 기본 형식이고 양쪽 모두 UTF-8을 쓴다고 하자.
+
+| 때 | "책"의 모양 | 왜 |
+|:--|:-------|:---|
+| 폼에 적음 | 글자 | 브라우저의 화면에 있다 |
+| 보내기 | `item=%EC%B1%85` | UTF-8로 바이트 셋을 만들고, 그것을 `%`로 적는다 |
+| 받음 | `item=%EC%B1%85` | 컨테이너가 풀기 전이다 |
+| `setCharacterEncoding` | `item=%EC%B1%85` | 푸는 규칙만 정했다 |
+| 첫 `getParameter` | 자바의 `String` | `%`로 적은 것을 바이트 셋으로 되돌리고, 정한 규칙으로 읽어 글자를 만든다 |
+| `getWriter`에 쓰기 | UTF-8 바이트 | 응답에 적은 인코딩으로 바꾼다 |
+| 브라우저가 그림 | 글자 | `Content-Type`의 `charset`을 보고 같은 규칙으로 읽는다 |
+
+`count`의 2도 줄곧 글자였다가 `toCount`에서 숫자가 되었다. 값은 이름이 붙은 글자로 왔고(첫째 원리), 바이트와 글자를 오갈 때마다 규칙이 맞아야 했으며(둘째 원리), 처리를 맡기는 요청이라 POST로 보냈다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 매개변수 | 쿼리 문자열과 POST 폼 본문에서 읽은 이름과 값 | 어디에 실려 왔는지를 가리지 않고 읽는다 |
+| `null`과 빈 문자열 | 오지 않은 것 / 비워 보낸 것 | 표시하지 않은 체크박스는 이름도 오지 않는다 |
+| 서버의 검사 | 받은 글자를 바꾸고 확인한다 | 요청은 폼을 거치지 않고도 만들 수 있다 |
+| 요청의 인코딩 | 매개변수나 `getReader`로 읽기 전에 정한다 | 한 번 풀면 다시 풀지 않는다 |
+| 응답의 인코딩 | `getWriter`를 부르기 전에 정한다 | 나타낼 수 없는 글자는 내보낼 때 잃는다 |
+| 폼 본문 | 매개변수로 풀거나 직접 읽거나 하나다 | 한 번 흘러가면 끝이다 |
+| `Content-Type` | 본문을 읽는 방법을 알리는 헤더 | 바이트만으로는 무엇인지 모른다 |
+| GET과 POST | 읽는 요청 / 처리를 맡기는 요청 | 자리나 속도가 아니라 뜻으로 고른다 |
+| POST 뒤의 `sendRedirect` | 화면은 GET으로 다시 읽게 한다 | 새로 고침이 처리를 되풀이하지 않는다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **매개변수**: 컨테이너가 쿼리 문자열과 폼 본문에서 풀어, 이름으로 읽을 수 있게 한 값
+- **쿼리 문자열**: 주소에서 `?` 뒤의 부분. `#`이 있으면 그 앞까지다
+- **URL 인코딩**: 주소나 폼의 본문에 그대로 실을 수 없는 글자를 바이트로 바꿔 `%`와 16진수 두 자리로 적는 방법. 폼의 기본 형식에서는 빈칸을 `+`로 적는다
+- **문자 인코딩**: 글자와 바이트를 서로 바꾸는 규칙
+- **미디어 타입**: 본문이 어떤 형식인지를 나타내는 이름. MIME 타입이라고도 한다
+- **리다이렉트**: 다음에 요청할 주소를 알려 주는 응답
+{{< /callout >}}
