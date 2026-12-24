@@ -19,7 +19,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [서블릿 비즈니스 로직](05-servlet-business-logic) | SQL과 값의 분리, 커넥션 풀, 서비스와 DAO, 트랜잭션 |
 | [서블릿 확장 API](06-servlet-extension-api) | forward와 include와 리다이렉트, 속성의 세 범위, 설정값 |
 | [쿠키와 세션](07-cookie-and-session) | 쿠키가 돌아오는 조건, 세션과 세션 ID, 로그인과 로그아웃, 세션 지키기 |
-| [필터와 리스너](08-filter-and-listener) | 속성/스코프, Filter, Listener |
+| [필터와 리스너](08-filter-and-listener) | 요청에 끼어드는 필터와 그 차례, 시작과 끝을 알려 받는 리스너, 세션 세기 |
 | [JSP 등장 배경](09-jsp-intro) | JSP 변환 과정, 디렉티브 태그 |
 | [JSP 스크립트 요소](10-jsp-script-elements) | 선언문, 스크립트릿, 표현식, 내장 객체 |
 | [액션 태그](11-action-tags) | include, forward, useBean |
