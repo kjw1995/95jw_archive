@@ -24,7 +24,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [JSP 스크립트 요소](10-jsp-script-elements) | 선언문과 스크립틀릿과 표현식이 옮겨지는 자리, 내장 객체, 주석, 오류 화면과 첫 화면 |
 | [액션 태그](11-action-tags) | useBean의 찾기와 만들기, 이름을 맞춰 채우는 setProperty, getProperty와 식, 값을 실어 끼우고 넘기기 |
 | [표현 언어와 JSTL](12-expression-language-jstl) | 식이 이름을 찾고 타입을 맞추는 규칙, 조건과 반복 태그, 글자를 놓을 자리에 맞는 출력, 로케일에 맞춘 형식과 글 |
-| [스프링 프레임워크 시작하기](13-spring-framework-intro) | IoC, DI, AOP, 스프링 MVC |
+| [스프링 프레임워크 시작하기](13-spring-framework-intro) | 서블릿에 남은 되풀이를 옮기는 세 자리, 제어의 역전과 주입, 프록시로 끼우는 AOP, 요청을 나누는 DispatcherServlet |
 | [스프링 의존성 주입과 제어 역전](14-spring-di-ioc) | DI, IoC, 빈 설정, XML 주입 |
 | [스프링 AOP 기능](15-spring-aop) | Aspect, Advice, Pointcut, Weaving |
 | [스프링 MVC 기능](16-spring-mvc) | DispatcherServlet, 요청 처리 흐름 |
