@@ -1,362 +1,309 @@
 ---
 title: "14. 스프링 의존성 주입과 제어 역전"
+description: "객체를 잇는 일을 코드에서 떼어 글로 적는 방법. 만드는 방법을 적은 설정, 넣는 길 둘, 실행할 때 맞춰 보는 글자"
+summary: "조립하는 코드와 스프링 컨테이너, XML 빈 설정, 생성자와 세터로 넣기, value와 ref, 설정이 빈이 되는 과정과 잘못이 드러나는 때"
 date: 2026-03-07
 weight: 15
 ---
 
-의존성 주입(DI)과 제어 역전(IoC)의 동작 원리를 이해하고, XML 설정을 통해 빈을 생성·주입하는 방법을 다룬다.
+주문을 받는 객체는 주문을 보관하는 객체를 쓴다. 그러면 누군가는 두 객체를 만들어 이어야 한다. 쓰는 쪽이 직접 만들면 간단하지만, 바꾸고 싶을 때 쓰는 쪽을 고쳐야 한다. 그래서 만들어 잇는 일을 밖으로 옮긴다. 이 장은 옮긴 일을 스프링에 맡기는 방법을 XML 설정으로 본다. 설정이 코드와 떨어져 있어, 무엇을 적고 무엇을 스프링이 하는지가 잘 보인다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄인다. 원리는 셋이다.
+
+첫째, **설정은 객체가 아니라 만드는 방법을 적은 글이다.** 글을 읽어 객체를 만드는 일은 컨테이너가 한다.
+
+둘째, **넣는 길은 만들 때와 만든 뒤, 둘이다.** 꼭 필요한 것에는 앞의 길이, 기본값이 있는 것에는 뒤의 길이 맞는다. 빠뜨렸을 때의 결과가 다르기 때문이다.
+
+셋째, **글로 적은 것은 실행할 때 맞춰 본다.** 이름이 맞는지, 값을 바꿀 수 있는지를 컴파일러는 보지 않는다.
 
 ---
 
-## 1. 의존성 주입이란
+## 1. 만들어 잇는 자리
 
-객체 지향 프로그래밍에서 클래스는 특정 기능을 수행하는 **부품** 역할을 한다. 요구사항이 바뀌면 부품(클래스)을 교체해야 하는데, 클래스 간 관계를 코드에서 직접 맺으면 교체가 어렵다.
-
-**의존성 주입(Dependency Injection)** 은 클래스 간의 연관 관계를 코드가 아닌 **외부 설정**으로 정의하는 방식이다. 코드에서 직접적인 의존이 사라지므로 각 클래스의 변경이 자유로워진다(Loosely Coupled).
-
-```
-  직접 생성 (강한 결합)
-
-  ┌──────────┐
-  │ Service  │
-  │          │
-  │ new DAO()│ ← 코드에 박힘
-  └──────────┘
-
-  DI (느슨한 결합)
-
-  ┌──────────┐  주입
-  │ Service  │◄──── 스프링
-  │          │
-  │ dao 필드  │
-  └──────────┘
-```
-
-### DI의 장점
-
-| 장점 | 설명 |
-|:-----|:-----|
-| 코드 단순화 | 클래스 간 의존 관계를 최소화 |
-| 유지보수 용이 | 구현체 교체 시 설정만 변경 |
-| 테스트 편의 | Mock 객체를 쉽게 주입 가능 |
-| 제어 위임 | 객체 생성·소멸을 컨테이너가 관리 |
-
----
-
-## 2. 제어 역전(IoC)
-
-기존에는 **개발자가 직접** 객체를 생성하고 관계를 설정했다. 스프링에서는 이 제어권이 **프레임워크로 역전**된다. 이것이 IoC(Inversion of Control)다.
+주문을 받는 `OrderService`와 주문을 보관하는 `OrderStore`다.
 
 ```java
-// 기존: 개발자가 제어
-MemberDAO dao = new MemberDAO();
-MemberService svc = new MemberService();
-svc.setDao(dao);
+interface OrderStore {
+  void add(String order);
+}
 
-// IoC: 스프링이 제어
-// XML 설정만 작성하면 스프링이 알아서 생성·주입
+class MemoryOrderStore
+    implements OrderStore {
+  private final List<String> orders =
+    new CopyOnWriteArrayList<>();
+
+  public void add(String order) {
+    orders.add(order);
+  }
+}
+
+class OrderService {
+  private final OrderStore store;
+  private int limit = 100;
+
+  OrderService(OrderStore store) {
+    this.store = store;
+  }
+
+  public void setLimit(int limit) {
+    this.limit = limit;
+  }
+
+  void place(String item, int count) {
+    if (count > limit) {
+      throw new
+        IllegalArgumentException();
+    }
+    store.add(item + " " + count);
+  }
+}
 ```
 
-```
-  기존 방식         IoC 방식
+`OrderService`는 `OrderStore`라는 역할만 안다. 어느 구현을 쓰는지는 적혀 있지 않다. 한 번에 주문할 수 있는 개수는 100으로 두고, 바꿀 길을 `setLimit`으로 열어 두었다. 두 객체를 잇는 코드는 따로 둔다.
 
-  개발자            스프링 컨테이너
-     │                  │
-     ▼                  ▼
-  new 객체()       설정 파일 읽기
-     │                  │
-     ▼                  ▼
-  관계 설정         빈 자동 생성
-     │                  │
-     ▼                  ▼
-  사용              의존성 주입
-                        │
-                        ▼
-                     사용
+```java
+class Main {
+  public static void main(
+      String[] args) {
+    OrderStore store =
+      new MemoryOrderStore();
+    OrderService service =
+      new OrderService(store);
+    service.setLimit(10);
+
+    service.place("pen", 2);
+  }
+}
 ```
+
+이렇게 필요한 객체를 밖에서 넣어 주는 것이 의존성 주입(DI)이다. 스프링이 없어도 된다. 다만 객체가 늘면 `main`의 앞부분이 길어진다. 무엇을 먼저 만들지도 내가 맞춰야 한다. 만들어 잇는 일을 어디에 두는지에 따라 셋으로 나뉜다.
+
+| 만들어 잇는 자리 | `OrderService`가 아는 것 | 만드는 차례를 정하는 쪽 | 왜 |
+|:----|:----|:----|:---|
+| `OrderService` 안에서 `new` | 역할과 구현 | `OrderService` | 구현의 이름을 적어야 만들 수 있다 |
+| 따로 둔 조립 코드 | 역할 | 조립 코드를 적는 나 | 자바 코드는 적은 차례대로 실행된다 |
+| 스프링 컨테이너 | 역할 | 스프링 | 나는 관계를 적고, 스프링은 필요한 객체를 먼저 마련한다 |
+
+첫째에서 둘째로 가면 의존성 주입이다. 둘째에서 셋째로 가면 만들고 잇는 일의 주도권까지 프레임워크로 넘어간다. 흐름이나 객체를 마련하는 일의 주도권이 바깥으로 넘어간 것을 제어의 역전(IoC)이라 한다. 의존성 주입은 그 가운데 필요한 객체를 마련하는 일에 관한 것이다. 만드는 일이 넘어가도, 이 장의 예에서 어느 구현을 쓸지는 내가 설정에 적는다.
+
+---
+
+## 2. 잇는 방법을 글로 적기
+
+앞의 `main`에서 만들어 잇던 부분을 `orders.xml`에 옮긴다.
+
+```xml
+<beans>
+  <bean id="service"
+    class="com.example.OrderService">
+    <constructor-arg ref="store"/>
+    <property name="limit"
+      value="10"/>
+  </bean>
+
+  <bean id="store"
+    class="com.example.MemoryOrderStore"
+  />
+</beans>
+```
+
+여기에서는 `<beans>`에 붙는 선언을 줄였다. 실제 파일에는 `http://www.springframework.org/schema/beans`라는 네임스페이스와 그 스키마의 위치를 함께 적는다. 스프링은 그 스키마로 태그와 속성의 이름을 살핀다.
+
+| 적은 것 | 뜻 | 자바로 적으면 | 왜 |
+|:----|:----|:----|:---|
+| `id` | 빈의 이름 | 변수 이름 | 다른 빈이 이 이름으로 가리킨다 |
+| `class` | 만들 클래스 | `new` 뒤의 이름 | 이름만으로 찾으므로 패키지까지 적는다 |
+| `<constructor-arg>` | 생성자에 넘길 것 | 괄호 안의 인자 | 생성자는 만들 때 부른다 |
+| `<property>` | 세터에 넘길 것 | `setLimit(10)` | 이름에서 부를 세터를 찾는다 |
+
+첫째 원리다. 이 파일에는 객체가 없다. 만드는 방법만 있다. 그래서 `service`를 `store`보다 먼저 적어도 된다. 스프링 컨테이너가 파일을 먼저 읽어 두고, `service`를 만들다가 필요한 `store`를 찾아 그것부터 만든다. 컨테이너가 맡아 관리하는 객체를 빈이라 한다.
+
+```java
+class XmlMain {
+  public static void main(
+      String[] args) {
+    try (var context = new
+        ClassPathXmlApplicationContext(
+          "orders.xml")) {
+      OrderService service =
+        context.getBean("service",
+          OrderService.class);
+
+      service.place("pen", 2);
+    }
+  }
+}
+```
+
+`ClassPathXmlApplicationContext`는 클래스패스에서 XML을 읽는 스프링 컨테이너다. `getBean`은 이름으로 빈을 꺼낸다. 따로 정하지 않으면 컨테이너는 `<bean>` 하나에 객체를 하나 만들어 함께 쓴다. 이 방식을 싱글턴이라 한다. 그래서 같은 빈을 여러 번 꺼내도 같은 객체다. 컨테이너는 다 쓰면 닫는 객체라서 `try`로 감쌌다.
 
 {{< callout type="info" >}}
-DI와 IoC는 동전의 양면이다. IoC는 **제어권이 프레임워크로 넘어간다**는 개념이고, DI는 그 IoC를 **구체적으로 구현하는 방법**(의존 객체를 외부에서 주입)이다.
+`getBean`은 스프링 밖에서 안으로 들어가는 첫걸음에 쓴다. `OrderService`가 `getBean`으로 저장소를 꺼내면, 저장소가 필요하다는 사실이 생성자에서 사라지고 저장소를 얻는 일까지 스프링에 기댄다. 그것은 받는 것이 아니라 찾아가는 것이다. 스프링 MVC에서는 `DispatcherServlet`이 요청을 받아 맡을 빈으로 이어 주므로, 요청을 처리하는 코드가 컨테이너를 찾지 않아도 된다.
 {{< /callout >}}
 
 ---
 
-## 3. 빈(Bean)과 XML 설정
+## 3. 넣는 길 둘
 
-스프링에서 관리하는 객체를 **빈(Bean)** 이라 한다. XML 설정 파일에서 `<bean>` 태그로 빈을 정의하고, 스프링 컨테이너가 이를 읽어 객체를 생성한다.
+`<constructor-arg>`는 생성자로, `<property>`는 세터로 넣는다. 둘째 원리가 여기에서 나온다.
 
-### `<bean>` 태그 주요 속성
+| 견줄 것 | 생성자로 넣기 | 세터로 넣기 | 왜 |
+|:----|:----|:----|:---|
+| 넣는 때 | 객체를 만들면서 | 객체를 만든 뒤에 | 세터는 객체가 있어야 부를 수 있다 |
+| 설정에서 빠뜨리면 | 남은 인자로 부를 생성자가 없으면 만들지 못한다 | 부르지 않고 지나간다 | 객체를 만들려면 생성자 하나는 불러야 하지만, 세터는 부르지 않아도 객체가 있다 |
+| `final` 필드 | 채울 수 있다 | 채울 수 없다 | `final` 필드의 값은 생성이 끝날 때까지 정해져야 한다 |
+| 서로를 필요로 하는 두 빈 | 만들지 못한다 | 둘 다 싱글턴이면 이을 수 있다 | 생성자로는 어느 쪽도 먼저 만들 수 없다. 세터라면 한쪽을 만든 뒤, 나머지를 넣기 전에 다른 쪽에 건넬 수 있다 |
 
-| 속성 | 설명 |
-|:-----|:-----|
-| id | 빈의 고유 이름, 이 id로 빈에 접근 |
-| name | 빈의 별칭 |
-| class | 생성할 클래스 (패키지 포함 전체 경로) |
-| constructor-arg | 생성자를 통한 값 주입 |
-| property | setter를 통한 값 주입 |
+`OrderService`에 저장소가 없으면 주문을 적을 수 없다. 그래서 생성자로 받고, 인자 없는 생성자는 두지 않았다. 그런 생성자가 함께 있으면 빠뜨려도 스프링은 그쪽을 불러 객체를 만든다. `limit`은 정하지 않아도 100이라는 기본값이 있다. 그래서 세터로 받는다. 저장소를 세터로 받게 했다면, 설정에서 빠뜨려도 컨테이너는 시작하고 첫 주문에서 `null`을 만난다.
 
-### setter 주입 예제
+`<property>`의 이름은 필드가 아니라 세터에서 나온다. `limit`이라 적으면 스프링은 `setLimit`을 찾는다. 필드의 이름이 달라도 되고, 필드가 없어도 된다. 세터는 `public`이어야 찾는다.
 
-```java
-public class PersonServiceImpl implements PersonService {
-    private String name;
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public void sayHello() {
-        System.out.println("이름: " + name);
-    }
-}
-```
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE beans PUBLIC
-  "-//SPRING//DTD BEAN//EN"
-  "http://www.springframework.org/dtd/spring-beans-2.0.dtd">
-<beans>
-    <bean id="personService"
-        class="com.spring.ex01.PersonServiceImpl">
-        <property name="name">
-            <value>홍길동</value>
-        </property>
-    </bean>
-</beans>
-```
-
-```java
-// 실행 클래스
-XmlBeanFactory factory =
-    new XmlBeanFactory(
-        new FileSystemResource("person.xml")
-    );
-
-// id로 빈을 가져와 사용
-PersonService person =
-    (PersonService) factory.getBean("personService");
-person.sayHello(); // 이름: 홍길동
-```
-
-```
-  XML 설정 기반 빈 생성 흐름
-
-  person.xml
-      │ 읽기
-      ▼
-  ┌──────────────────┐
-  │ XmlBeanFactory   │
-  │ (스프링 컨테이너)  │
-  └────────┬─────────┘
-           │ 빈 생성
-           ▼
-  ┌──────────────────┐
-  │ PersonServiceImpl│
-  │ name = "홍길동"   │
-  └──────────────────┘
-```
-
----
-
-## 4. 생성자 주입
-
-setter가 아닌 **생성자**를 통해 값을 주입할 수도 있다. `<constructor-arg>` 태그를 사용한다.
-
-```java
-public class PersonServiceImpl implements PersonService {
-    private String name;
-    private int age;
-
-    // 인자 1개 생성자
-    public PersonServiceImpl(String name) {
-        this.name = name;
-    }
-
-    // 인자 2개 생성자
-    public PersonServiceImpl(String name, int age) {
-        this.name = name;
-        this.age = age;
-    }
-}
-```
-
-```xml
-<beans>
-    <!-- 인자 1개 생성자 -->
-    <bean id="personService1"
-        class="com.spring.ex01.PersonServiceImpl">
-        <constructor-arg value="이순신" />
-    </bean>
-
-    <!-- 인자 2개 생성자 -->
-    <bean id="personService2"
-        class="com.spring.ex01.PersonServiceImpl">
-        <constructor-arg value="손흥민" />
-        <constructor-arg value="23" />
-    </bean>
-</beans>
-```
-
-### setter 주입 vs 생성자 주입
-
-| 구분 | setter 주입 | 생성자 주입 |
-|:-----|:-----|:-----|
-| 태그 | `<property>` | `<constructor-arg>` |
-| 시점 | 객체 생성 후 | 객체 생성 시 |
-| 필수 여부 | 선택적 | 필수 의존성 강제 |
-| 불변 보장 | 불가 (`final` 사용 불가) | 가능 (`final` 사용 가능) |
-
-{{< callout type="info" >}}
-스프링 공식 문서에서도 **생성자 주입을 권장**한다. `final` 키워드로 불변성을 보장하고, 의존성 누락 시 컴파일 시점에 오류를 잡을 수 있기 때문이다.
-{{< /callout >}}
-
----
-
-## 5. 참조형 빈 주입 (ref)
-
-주입할 값이 기본형(String, int 등)이 아니라 **다른 빈 객체**인 경우, `value` 대신 `ref` 속성을 사용한다.
-
-```java
-public class MemberService {
-    private MemberDAO dao;
-
-    // setter 주입
-    public void setDao(MemberDAO dao) {
-        this.dao = dao;
-    }
-}
-```
-
-```xml
-<beans>
-    <!-- DAO 빈 생성 -->
-    <bean id="memberDAO"
-        class="com.spring.ex02.MemberDAO" />
-
-    <!-- Service 빈에 DAO 빈 주입 -->
-    <bean id="memberService"
-        class="com.spring.ex02.MemberService">
-        <property name="dao" ref="memberDAO" />
-    </bean>
-</beans>
-```
-
-### value vs ref 비교
-
-| 속성 | 용도 | 예시 |
-|:-----|:-----|:-----|
-| value | 기본형 데이터 주입 | `<constructor-arg value="홍길동" />` |
-| ref | 다른 빈 객체 주입 | `<property name="dao" ref="memberDAO" />` |
-
-```
-  ref를 이용한 빈 주입
-
-  ┌──────────────────┐
-  │ 스프링 컨테이너    │
-  │                  │
-  │ ① memberDAO 생성  │
-  │        │         │
-  │        │ ref     │
-  │        ▼         │
-  │ ② memberService  │
-  │    dao ← 주입     │
-  └──────────────────┘
-```
+생성자의 인자는 어느 매개변수의 것인지 적지 않아도 된다. 스프링은 매개변수마다 그대로 넣을 수 있는 타입의 인자를 찾고, 없으면 남은 인자 가운데 먼저 적은 것을 꺼내 타입을 바꿔 본다. 그래서 적은 차례만으로 들어갈 자리가 정해지지는 않는다. 어느 매개변수의 것인지를 적을 수도 있다. `index="0"`은 첫째 자리를, `type`은 매개변수의 타입을, `name`은 매개변수의 이름을 가리킨다.
 
 {{< callout type="warning" >}}
-`ref`로 참조하는 빈의 **id가 존재하지 않으면** 스프링 컨테이너 초기화 시점에 `NoSuchBeanDefinitionException`이 발생한다. 빈 id의 오타에 주의하자.
+뜻과 다르게 들어가도 스프링이 알리지 않을 때가 있다. 문자열을 받는 생성자와 `int`를 받는 생성자가 함께 있으면 `value="23"`은 양쪽에 다 맞는다. 스프링은 바꾸지 않고 넣을 수 있는 문자열 쪽을 부른다. `int` 쪽을 부르려면 `type="int"`를 적는다. `name`에는 조건이 있다. 스프링이 매개변수의 이름을 알아낼 수 있어야 한다. 자바의 클래스 파일에는 그렇게 컴파일했을 때만 이름이 남는다. 이름을 알 수 없으면, 같은 타입의 인자가 둘일 때 이름을 적었는데도 차례대로 들어가 뒤바뀔 수 있다. 자리를 적는 `index`는 이름에 기대지 않는다.
 {{< /callout >}}
 
 ---
 
-## 6. DI 동작 흐름 정리
+## 4. 값은 글자로, 객체는 이름으로
 
-전체적인 DI 동작 흐름을 단계별로 정리하면 다음과 같다.
+속성에 적을 수 있는 것은 글자뿐이다. 그래서 그 글자가 값인지, 다른 빈을 가리키는 이름인지를 속성으로 나눈다.
 
-```
-  DI 동작 흐름
-
-  ① XML 설정 작성
-        │
-        ▼
-  ② 컨테이너 초기화
-  (XmlBeanFactory 등)
-        │
-        ▼
-  ③ 빈 객체 생성
-  (class 속성 기반)
-        │
-        ▼
-  ④ 의존성 주입
-  (property /
-   constructor-arg)
-        │
-        ▼
-  ⑤ getBean()으로
-     빈 사용
+```text
+  value="10"        ref="store"
+       │                 │
+       ▼                 ▼
+┌──────────────┐  ┌──────────────┐
+│ 받는 타입을  │  │ 그 이름의    │
+│ 보고 바꾼다  │  │ 빈을 찾는다  │
+└──────┬───────┘  └──────┬───────┘
+       ▼                 ▼
+    int 10         저장소 객체
 ```
 
-### 실무 활용 패턴
+| 견줄 것 | `value` | `ref` | 왜 |
+|:----|:----|:----|:---|
+| 적는 것 | 값을 나타내는 글자 | 빈의 이름 | 둘 다 글자라 모양만으로는 가릴 수 없다 |
+| 스프링이 하는 일 | 받는 쪽의 타입으로 바꾼다 | 그 이름의 빈을 찾고, 정의만 있고 객체가 없으면 먼저 만든다 | 값은 글자에서 만들 수 있고, 빈은 따로 정의되어 있다 |
+| 바뀌어 들어가는 것 | 수, 참과 거짓, 문자열, 열거형의 상수 | 컨테이너가 맡은 객체 | 글자에서 바꿀 방법이 있는 타입이라야 `value`로 적을 수 있다 |
 
-```java
-// 1. 인터페이스 정의
-public interface MemberDAO {
-    List<MemberVO> listMembers();
-}
+`value="store"`라고 적으면 스프링은 이름이 `store`인 빈을 찾지 않는다. 글자 `store`를 `OrderStore`로 바꾸려다 실패한다. 받는 타입이 문자열이라면 실패하지도 않고 글자 그대로 들어간다.
 
-// 2. 구현체 작성
-public class MemberDAOImpl implements MemberDAO {
-    @Override
-    public List<MemberVO> listMembers() {
-        // DB 조회 로직
-    }
-}
+문자열을 받는 자리에 `value=""`를 적으면 빈 문자열이 들어간다. `null`은 아니다. 객체를 받는 자리에 `null`을 넣으려면 `<null/>`을 태그의 안에 적는다. `limit`처럼 `int`를 받는 자리에는 넣을 수 없다. 생성자로 받는다고 `null`까지 막지는 않는다. 인자를 빠뜨리는 것과 `null`을 넘기는 것은 다르다.
 
-// 3. Service는 인터페이스에 의존
-public class MemberService {
-    private MemberDAO dao;
+---
 
-    public void setDao(MemberDAO dao) {
-        this.dao = dao;
-    }
-}
+## 5. 글이 객체가 되기까지
+
+컨테이너는 읽으면서 만들지 않는다. 파일을 읽어 빈마다 만드는 방법을 정리해 등록한 다음에 만든다. 정리한 것을 빈 정의라 한다.
+
+```text
+┌──────────────────────────────┐
+│ XML을 읽어 스키마와 맞춰 본다│
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 빈마다 빈 정의를 만든다      │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 생성자를 불러 객체를 만든다  │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 세터를 불러 나머지를 넣는다  │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 맡아 두고, 달라면 건넨다     │
+└──────────────────────────────┘
 ```
+
+만들기 전에 빈 정의를 등록해 두므로, 앞에 적은 빈이 뒤에 적은 빈을 가리킬 수 있다. `ref`에 적은 이름은 빈 정의에 그대로 적혀 있다가, 그 빈을 만드는 때에 찾는다. 그때 상대의 객체가 없으면 먼저 만든다.
+
+셋째 원리는 잘못 적었을 때 드러난다. 자바로 적었다면 컴파일러가 알려 줄 것을, 글에서는 그 글을 쓰는 때가 되어야 안다.
+
+| 잘못 적은 것 | 드러나는 때 | 왜 |
+|:----|:----|:---|
+| 태그나 속성의 이름 | 파일을 읽을 때 | 스키마에 없는 이름이다 |
+| `class`의 클래스 이름 | 늦어도 그 빈을 만들 때 | 만들려면 이름으로 클래스를 찾아야 한다 |
+| `service`의 `<constructor-arg>`를 빠뜨림 | 그 빈을 만들 때 | 인자 없이 부를 생성자가 없다 |
+| `ref`의 이름 | 생성자나 세터에 넘길 빈을 찾을 때 | 그런 이름의 빈이 없다 |
+| `<property>`의 이름 | 세터로 넣을 때 | 부를 세터가 없다 |
+| `limit`에 `value="ten"` | 세터로 넣을 때 | `int`로 바꿀 수 없다 |
+| `limit`의 `<property>`를 빠뜨림 | 스프링은 알리지 않는다 | 세터가 있다는 것만으로 꼭 불러야 하는지는 알 수 없다 |
+| 타입은 맞는데 다른 빈을 가리킴 | 스프링은 알리지 않는다 | 적은 대로 이을 수 있다 |
+
+2절의 두 빈처럼 따로 정하지 않은 빈은 `ClassPathXmlApplicationContext`가 시작하면서 모두 만든다. 그래서 읽을 때 걸리는 첫 줄뿐 아니라, 만들고 넣을 때 걸리는 다음 다섯 줄도 컨테이너가 시작하지 못하는 것으로 드러난다. 주문을 받기 전에 알게 된다는 뜻이다. 빈을 처음 쓸 때 만들도록 미루면, 그 다섯 줄이 드러나는 때도 미뤄질 수 있다. 읽을 때 하는 검사는 미뤄지지 않고, 시작할 때 만드는 다른 빈이 그 빈을 필요로 하면 함께 만들어진다.
+
+---
+
+## 6. 갈아 끼우기와 설정의 형식
+
+주문을 파일에 보관하는 구현을 만들었다고 하자. `OrderStore`를 구현하고, 파일의 이름을 생성자로 받는다. 설정에서 `store`만 바꾼다.
 
 ```xml
-<!-- 구현체를 교체하려면 class만 변경 -->
-<bean id="memberDAO"
-    class="com.spring.ex02.MemberDAOImpl" />
-
-<bean id="memberService"
-    class="com.spring.ex02.MemberService">
-    <property name="dao" ref="memberDAO" />
+<bean id="store"
+  class="com.example.FileOrderStore">
+  <constructor-arg
+    value="orders.txt"/>
 </bean>
 ```
 
-{{< callout type="info" >}}
-인터페이스 기반 설계와 DI를 함께 사용하면, 구현체를 바꿀 때 **XML 설정의 class 값만 변경**하면 된다. Service 코드는 전혀 수정할 필요가 없다.
-{{< /callout >}}
+`OrderService`도, `service`의 설정도 그대로다. `OrderService`가 역할의 타입으로 받고, 설정은 이름으로 가리키기 때문이다. `OrderService`가 `MemoryOrderStore`로 받았다면 설정만 바꿔서는 넣을 수 없다. 갈아 끼울 수 있게 하는 것은 XML이 아니라 받는 쪽의 타입이다. 설정은 고르는 자리를 한곳에 모을 뿐이다. 새 구현이 역할의 약속을 지켜야 한다는 조건도 그대로 남는다.
+
+파일을 고친다고 만들어 둔 객체의 관계가 바뀌지는 않는다. 글과 객체는 다른 것이기 때문이다. 고친 설정을 다시 읽어 객체를 새로 만들어야 한다. 있던 클래스를 다시 컴파일하지 않아도 될 뿐이다.
+
+만드는 방법을 적는 형식은 XML만이 아니다.
+
+| 형식 | 적는 곳 | 잘 맞는 곳 | 왜 |
+|:----|:----|:----|:---|
+| XML | 클래스 밖의 파일 | 클래스를 고치거나 다시 컴파일하지 않고 바꾸려는 조립 | 클래스는 자기가 어떻게 쓰이는지 모른다. 그 대신 이름이 틀려도 컴파일러가 모른다 |
+| 자바 설정의 `@Bean` 메서드 | 설정용 클래스 | 만드는 과정에 코드가 필요한 객체, 고칠 수 없는 클래스 | `new`를 직접 적으므로 클래스와 인자의 타입을 컴파일러가 본다 |
+| 클래스에 붙인 애노테이션 | 빈이 될 클래스 | 내가 만든 클래스 | 클래스마다 설정을 따로 적지 않는다. 그 대신 클래스를 고칠 수 있어야 한다 |
+
+어느 형식으로 등록해도 컨테이너는 빈 정의를 바탕으로 객체를 만든다. 그래서 한 컨테이너에 섞을 수 있다. 다만 애노테이션은 그것을 읽는 부품이 있어야 읽힌다. 2절의 XML만으로는 빈의 클래스에 `@Autowired`가 있어도 넣어 주지 않는다. XML에 `context` 네임스페이스를 선언하고 `<context:annotation-config/>`를 더하면, 이미 등록한 빈에서 그 표시를 읽어 넣는 부품이 함께 등록된다. 클래스를 찾아 빈으로 등록하는 일은 이 태그가 하지 않는다. 찾을 패키지를 적는 `<context:component-scan>`이 그 일을 하고, 따로 정하지 않으면 `@Autowired`를 읽는 부품까지 함께 등록한다.
 
 ---
 
-## 요약
+## 7. 설정 하나를 따라가기
 
-| 개념 | 한 줄 정리 |
-|:-----|:-----|
-| DI | 객체 간 의존 관계를 외부 설정으로 주입 |
-| IoC | 객체 생성·관리 제어권을 프레임워크에 위임 |
-| 빈(Bean) | 스프링 컨테이너가 관리하는 객체 |
-| `<property>` | setter를 통한 주입 |
-| `<constructor-arg>` | 생성자를 통한 주입 |
-| value | 기본형 데이터 주입 |
-| ref | 다른 빈 객체 참조 주입 |
+`service`의 설정은 2절의 것이고, `store`는 6절의 것이다. 컨테이너가 시작할 때부터 주문 하나까지 따라간다.
 
-### 주입 방식 선택 가이드
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 읽기 | `orders.xml`을 읽어 `service`와 `store`의 빈 정의를 등록한다 | 등록해 두어야 뒤에 적은 빈도 이름으로 찾는다 |
+| 만들기 시작 | 먼저 등록한 `service`부터 만들려 한다 | 이 예에서는 등록한 차례로 살핀다 |
+| 필요한 것 먼저 | 생성자에 넘길 `store`를 찾고, 정의는 있는데 객체가 없으므로 먼저 만든다 | `ref`가 가리키는 빈이다 |
+| 글자 넣기 | `orders.txt`를 `FileOrderStore`의 생성자에 넘긴다 | 받는 타입이 문자열이라 그대로 들어간다 |
+| 생성자 | `store`를 넘겨 `OrderService`를 만든다 | 이때 `final` 필드가 채워진다 |
+| 세터 | `10`을 `int`로 바꿔 `setLimit`을 부른다 | 객체가 있어야 부를 수 있다 |
+| 꺼내기 | `getBean`이 만들어 둔 `service`를 돌려준다 | 싱글턴이라 시작할 때 만든 것을 함께 쓴다 |
+| 주문 | `place`가 `store.add`를 부른다 | `OrderService`는 파일에 적히는지 모른다 |
 
-| 상황 | 권장 방식 |
-|:-----|:-----|
-| 필수 의존성 | 생성자 주입 |
-| 선택적 의존성 | setter 주입 |
-| 불변 객체 | 생성자 주입 + `final` |
-| 다른 빈 주입 | `ref` 속성 사용 |
+`service`에서 `<property>`를 지우면 시작은 되고 제한은 100으로 남는다. `service`에서 `<constructor-arg>`를 지우면 시작하지 못한다. 넣는 길을 고르는 일은 빠뜨렸을 때 무슨 일이 일어날지를 고르는 일이다.
+
+컨테이너는 글을 읽어 객체를 만들었고(첫째 원리), 저장소는 만들 때, 제한은 만든 뒤에 넣었으며(둘째 원리), `store`라는 이름과 `10`이라는 글자는 넣는 때에 맞춰 보았다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 의존성 주입 | 필요한 객체를 만들지 않고 밖에서 받는다 | 쓰는 쪽이 구현의 이름을 몰라도 된다 |
+| 제어의 역전 | 이 장에서는 만들고 잇는 일이 컨테이너로 넘어간 것 | 나는 관계를 적고, 필요한 객체를 먼저 마련하는 일은 컨테이너가 한다 |
+| 빈 정의 | 만드는 방법을 정리해 등록한 것 | 객체보다 먼저 있어서, 적은 차례와 상관없이 이름으로 가리킬 수 있다 |
+| `<constructor-arg>` | 만들 때 넣는다. 빠져서 부를 생성자가 없으면 만들지 못한다 | 객체를 만들려면 생성자 하나는 불러야 한다 |
+| `<property>` | 만든 뒤에 세터로 넣는다. 빠져도 스프링은 알리지 않는다 | 세터가 있다는 것만으로 꼭 불러야 하는지는 알 수 없다 |
+| `value` | 글자를 받는 타입으로 바꿔 넣는다 | 속성에는 글자만 적을 수 있다 |
+| `ref` | 이름이 가리키는 빈을 넣는다 | 다른 빈과 같은 객체를 쓰려면 그 빈을 가리켜야 한다 |
+| 드러나는 때 | 이름을 찾지 못하거나 값을 바꾸지 못하면 실행할 때 드러난다 | 컴파일러는 XML을 보지 않는다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **의존성**: 객체가 일을 하는 데 필요한 다른 객체. 의존관계라고도 한다
+- **조립**: 객체를 만들어 서로 잇는 일
+- **스프링 컨테이너**: 설정을 읽어 빈을 만들고 이어서 맡아 두는 객체
+- **빈**: 스프링 컨테이너가 맡아 관리하는 객체
+- **싱글턴**: 한 컨테이너에서 빈 정의 하나에 객체를 하나 만들어 함께 쓰는 방식
+- **빈 정의**: 빈의 클래스, 생성자에 넘길 것, 세터에 넘길 것처럼 빈 하나를 만드는 방법을 정리한 정보
+- **프로퍼티**: 세터나 게터의 이름으로 정해지는 객체의 속성. 필드와 이름이 같을 필요는 없다
+{{< /callout >}}
