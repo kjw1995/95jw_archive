@@ -1,583 +1,313 @@
 ---
 title: "12. 표현 언어와 JSTL"
+description: "화면에 값을 적는 식과 흐름을 맡는 태그. 이름을 찾는 방법, 타입을 맞추는 규칙, 글자를 놓을 자리, 형식과 언어"
+summary: "표현 언어가 이름을 찾고 타입을 바꾸는 규칙, JSTL의 조건과 반복, c:out과 c:url, fmt의 로케일"
 date: 2026-03-02
 weight: 13
 ---
 
-JSP에서 자바 코드를 완전히 제거하기 위한 표현 언어(EL)와 JSTL(JSP Standard Tag Library)의 문법과 활용법을 다룬다.
+서블릿이 자료를 마련해 넘기면 JSP에 남는 일은 셋이다. 값을 꺼내 적고, 있는지 없는지에 따라 다르게 그리고, 여럿이면 되풀이한다. 표현 언어의 식이 앞의 일을, JSTL의 태그가 뒤의 두 일을 맡는다. 모양은 자바와 비슷한데 규칙은 다르다. 자바라면 예외가 날 자리에서 조용히 넘어가고, 컴파일되지 않을 계산이 된다. 이 장은 그 규칙을 본다. 원리는 셋이다.
+
+첫째, **식은 이름으로 찾고, 담긴 것이 없으면 비워 둔다.** 따로 정하지 않으면 그렇다. 그래서 화면이 끊기지 않지만, 이름을 잘못 적어도 알려 주지 않는다.
+
+둘째, **식은 쓰이는 자리에 맞춰 값의 타입을 바꾼다.** 무엇으로 바꿀지는 연산자와 받는 쪽이 정한다.
+
+셋째, **식은 값을 내고, 태그는 그 값으로 일을 한다.** 식은 값을 고르고 계산한다. 화면의 한 덩어리를 처리할지 건너뛸지 정하고 되풀이하는 일은 태그가 맡는다.
 
 ---
 
-## 1. 표현 언어(EL)란
+## 1. 식과 태그로 그리는 화면
 
-표현 언어(Expression Language)는 JSP 2.0부터 도입된 데이터 출력 기능이다. 기존 표현식(`<%= %>`)의 자바 코드가 복잡해지는 문제를 해결하기 위해 등장했다.
-
-### 기본 형식
+주문 목록을 보여 주는 화면이다. 서블릿이 주문의 목록을 `orders`라는 이름으로 요청 속성에 담아 넘긴다.
 
 ```jsp
-${표현식 또는 값}
-```
-
-### 표현식 vs EL 비교
-
-```jsp
-<%-- 기존 표현식 --%>
-<%= request.getAttribute("name") %>
-<%= ((MemberVO)request.getAttribute("member")).getName() %>
-
-<%-- 표현 언어 --%>
-${name}
-${member.name}
-```
-
-### EL의 특징
-
-| 특징 | 설명 |
-|:-----|:-----|
-| 간결한 문법 | `${}` 안에 속성명만 작성 |
-| 내장 객체 지원 | EL 전용 내장 객체 제공 |
-| 연산자 지원 | 산술, 비교, 논리, empty 연산자 |
-| 빈 속성 접근 | `.` 또는 `[]`로 프로퍼티 접근 |
-| 자동 형변환 | 문자열을 숫자로 자동 변환 |
-
-{{< callout type="info" >}}
-JSP 페이지에서 EL을 사용하려면 페이지 디렉티브에 `isELIgnored="false"`를 설정해야 한다. JSP 2.0 이상에서는 기본값이 `false`이므로 별도 설정 없이 사용 가능하다.
-{{< /callout >}}
-
----
-
-## 2. EL의 자료형과 연산자
-
-### 자료형
-
-| 자료형 | 예시 | 설명 |
-|:-----|:-----|:-----|
-| 불리언 | `true`, `false` | 참/거짓 |
-| 정수 | `42`, `-7` | 0~9, 음수는 `-` 사용 |
-| 실수 | `3.14`, `1.4e5` | 소수점, 지수 표현 가능 |
-| 문자열 | `'hello'`, `"hello"` | 따옴표로 감싸서 사용 |
-| null | `null` | 값 없음 |
-
-### 연산자
-
-| 종류 | 연산자 | 문자 표현 |
-|:-----|:-----|:-----|
-| 산술 | `+`, `-`, `*`, `/`, `%` | `div`, `mod` |
-| 비교 | `==`, `!=`, `<`, `>`, `<=`, `>=` | `eq`, `ne`, `lt`, `gt`, `le`, `ge` |
-| 논리 | `&&`, `\|\|`, `!` | `and`, `or`, `not` |
-| empty | `empty 값` | null이거나 빈 값이면 true |
-| 조건 | `조건 ? 값1 : 값2` | 삼항 연산자 |
-
-### 연산자 사용 예시
-
-```jsp
-<%-- 산술 연산 --%>
-<p>합계: ${10 + 20}</p>
-<p>나머지: ${10 mod 3}</p>
-
-<%-- 비교 연산 --%>
-<p>같은가: ${name eq "홍길동"}</p>
-<p>큰가: ${score gt 90}</p>
-
-<%-- 논리 연산 --%>
-<p>${age ge 19 and age le 65}</p>
-
-<%-- empty 연산 --%>
-<p>비어있나: ${empty memberList}</p>
-
-<%-- 삼항 연산 --%>
-<p>${score ge 60 ? "합격" : "불합격"}</p>
-```
-
-{{< callout type="warning" >}}
-JSP에서 `<`와 `>` 기호는 태그로 인식될 수 있다. EL에서는 비교 연산 시 **문자 표현(`lt`, `gt`, `le`, `ge`)을 사용하는 것이 안전**하다.
-{{< /callout >}}
-
----
-
-## 3. EL 내장 객체
-
-EL은 JSP 내장 객체와 별도로 `${}` 안에서 사용할 수 있는 전용 내장 객체를 제공한다.
-
-### 내장 객체 목록
-
-| 구분 | 내장 객체 | 설명 |
-|:-----|:-----|:-----|
-| 스코프 | `pageScope` | page 영역 바인딩 객체 |
-| | `requestScope` | request 바인딩 객체 |
-| | `sessionScope` | session 바인딩 객체 |
-| | `applicationScope` | application 바인딩 객체 |
-| 요청 파라미터 | `param` | 단일 값 (`getParameter`) |
-| | `paramValues` | 복수 값 (`getParameterValues`) |
-| 헤더 | `header` | 요청 헤더 단일 값 |
-| | `headerValues` | 요청 헤더 배열 값 |
-| 쿠키 | `cookie` | 쿠키 이름으로 값 조회 |
-| JSP | `pageContext` | pageContext 객체 참조 |
-| 초기화 | `initParam` | 컨텍스트 초기화 파라미터 |
-
-### 사용 예시
-
-```jsp
-<%-- 요청 파라미터 --%>
-<p>아이디: ${param.id}</p>
-<p>취미: ${paramValues.hobby[0]}</p>
-
-<%-- 스코프별 속성 접근 --%>
-<p>${requestScope.membersList}</p>
-<p>${sessionScope.loginUser}</p>
-
-<%-- 헤더 정보 --%>
-<p>브라우저: ${header["User-Agent"]}</p>
-
-<%-- 컨텍스트 경로 --%>
-<p>${pageContext.request.contextPath}</p>
-
-<%-- 쿠키 --%>
-<p>${cookie.JSESSIONID.value}</p>
-```
-
-### 스코프 우선순위
-
-같은 이름의 속성이 여러 스코프에 바인딩되어 있으면 **좁은 범위가 우선**한다.
-
-```
-  EL 속성 검색 순서
-
-  ${name} 접근 시
-
-  page → request → session → application
-  (좁음)                        (넓음)
-  우선순위 높음 ──────► 우선순위 낮음
-```
-
-```jsp
-<%-- 특정 스코프를 지정하여 접근 --%>
-<p>${requestScope.name}</p>
-<p>${sessionScope.name}</p>
-```
-
----
-
-## 4. EL에서 객체 접근
-
-### 빈 속성 접근
-
-```jsp
-<%-- . 연산자 사용 --%>
-${member.name}
-
-<%-- [] 연산자 사용 --%>
-${member["name"]}
-```
-
-### Collection 접근
-
-```jsp
-<%-- List 접근 (인덱스) --%>
-${memberList[0].name}
-${memberList[1].email}
-
-<%-- Map 접근 (키) --%>
-${memberMap.hong}
-${memberMap["admin"]}
-```
-
-### has-a 관계 접근
-
-객체가 다른 객체를 속성으로 가지는 경우 `.`으로 체이닝한다.
-
-```jsp
-<%-- 부서 정보를 가진 회원 --%>
-${member.department.name}
-${member.department.location}
-```
-
-```
-  has-a 관계 접근
-
-  member
-  ┌──────────────────┐
-  │ name: "홍길동"    │
-  │ department ──────┼──┐
-  └──────────────────┘  │
-                        ▼
-                  department
-                  ┌────────────────┐
-                  │ name: "개발팀"  │
-                  │ location: "3층"│
-                  └────────────────┘
-
-  ${member.department.name} → "개발팀"
-```
-
----
-
-## 5. 커스텀 태그와 JSTL
-
-액션 태그와 EL을 사용해도 **조건문과 반복문**에서는 여전히 자바 코드가 필요하다. 이를 해결하기 위해 **JSTL(JSP Standard Tag Library)**이 등장했다.
-
-### 커스텀 태그의 종류
-
-| 종류 | 설명 |
-|:-----|:-----|
-| JSTL | 표준화된 태그 라이브러리 |
-| 프레임워크 태그 | 스프링, 스트러츠 등에서 제공 |
-| 개발자 태그 | 필요에 따라 직접 작성 |
-
-### JSTL 라이브러리 종류
-
-| 라이브러리 | 접두어 | 기능 |
-|:-----|:-----|:-----|
-| 코어 | `c` | 변수, 흐름 제어, 반복문, URL |
-| 국제화 | `fmt` | 지역, 메시지, 숫자·날짜 형식 |
-| XML | `x` | XML 파싱, 흐름 제어 |
-| 데이터베이스 | `sql` | SQL 실행 |
-| 함수 | `fn` | 문자열 처리 함수 |
-
----
-
-## 6. Core 태그 라이브러리
-
-가장 많이 사용되는 JSTL 라이브러리로, 변수 선언·조건문·반복문을 태그로 처리한다.
-
-### taglib 선언 (필수)
-
-```jsp
+<%@ page
+  contentType="text/html; charset=UTF-8"
+  pageEncoding="UTF-8" %>
 <%@ taglib prefix="c"
-    uri="http://java.sun.com/jsp/jstl/core" %>
-```
-
-### Core 태그 목록
-
-| 기능 | 태그 | 설명 |
-|:-----|:-----|:-----|
-| 변수 | `<c:set>` | 변수 설정 |
-| | `<c:remove>` | 변수 제거 |
-| 출력 | `<c:out>` | 값 출력 (XSS 방지) |
-| 조건 | `<c:if>` | 단일 조건문 |
-| | `<c:choose>` | 다중 조건문 (switch) |
-| 반복 | `<c:forEach>` | 반복문 |
-| | `<c:forTokens>` | 구분자 기반 반복 |
-| URL | `<c:import>` | 외부 자원 포함 |
-| | `<c:redirect>` | 리다이렉트 |
-| | `<c:url>` | URL 생성 |
-| 예외 | `<c:catch>` | 예외 처리 |
-
-### `<c:set>` - 변수 설정
-
-```jsp
-<%-- 변수 선언 --%>
-<c:set var="name" value="홍길동" />
-<c:set var="age" value="25" />
-
-<%-- 스코프 지정 --%>
-<c:set var="loginId" value="admin"
-    scope="session" />
-
-<%-- 빈 속성에 값 설정 --%>
-<c:set target="${member}" property="name"
-    value="홍길동" />
-```
-
-### `<c:if>` - 조건문
-
-```jsp
-<c:if test="${score ge 90}">
-    <p>A등급입니다.</p>
-</c:if>
-
-<c:if test="${empty memberList}">
-    <p>등록된 회원이 없습니다.</p>
-</c:if>
-```
-
-{{< callout type="warning" >}}
-`<c:if>`에는 `else`가 없다. else 처리가 필요하면 `<c:choose>`를 사용해야 한다.
-{{< /callout >}}
-
-### `<c:choose>` - 다중 조건문
-
-```jsp
+  uri="jakarta.tags.core" %>
+<%@ taglib prefix="fmt"
+  uri="jakarta.tags.fmt" %>
 <c:choose>
-    <c:when test="${score ge 90}">
-        <p>A등급</p>
-    </c:when>
-    <c:when test="${score ge 80}">
-        <p>B등급</p>
-    </c:when>
-    <c:when test="${score ge 70}">
-        <p>C등급</p>
-    </c:when>
-    <c:otherwise>
-        <p>F등급</p>
-    </c:otherwise>
+  <c:when test="${empty orders}">
+    <p>주문이 없습니다</p>
+  </c:when>
+  <c:otherwise>
+    <c:forEach var="order"
+      items="${orders}"
+      varStatus="status">
+      <p>
+        ${status.count}.
+        <c:out value="${order.item}" />
+        <fmt:formatNumber
+          value="${order.price
+            * order.count}" />원
+      </p>
+    </c:forEach>
+  </c:otherwise>
 </c:choose>
 ```
 
-### `<c:forEach>` - 반복문
+목록에 든 것은 다음 클래스의 객체다.
 
-```jsp
-<%-- 기본 반복 (1~10) --%>
-<c:forEach var="i" begin="1" end="10" step="1">
-    <p>${i}</p>
-</c:forEach>
+```java
+public class Order {
+  private final String item;
+  private final int price;
+  private final int count;
 
-<%-- 컬렉션 반복 --%>
-<c:forEach var="member" items="${memberList}">
-    <tr>
-        <td>${member.id}</td>
-        <td>${member.name}</td>
-        <td>${member.email}</td>
-    </tr>
-</c:forEach>
+  public Order(String item,
+      int price, int count) {
+    this.item = item;
+    this.price = price;
+    this.count = count;
+  }
 
-<%-- varStatus로 상태 정보 사용 --%>
-<c:forEach var="member" items="${memberList}"
-    varStatus="status">
-    <tr class="${status.index mod 2 == 0
-        ? 'even' : 'odd'}">
-        <td>${status.count}</td>
-        <td>${member.name}</td>
-    </tr>
-</c:forEach>
+  public String getItem() {
+    return item;
+  }
+
+  public int getPrice() {
+    return price;
+  }
+
+  public int getCount() {
+    return count;
+  }
+}
 ```
 
-### forEach varStatus 속성
+`${`와 `}` 사이가 식이다. 식은 두 군데에 적는다. HTML 사이에 적으면 값을 글자로 바꿔 그 자리에 적고, 태그의 속성에 적으면 값을 그 태그에 건넨다. 이 화면의 `test`는 참과 거짓을, `items`는 주문의 목록을 받는다. 글자로 바꾸지 않고 그대로 건네는 것이다. 셋째 원리의 앞뒤가 이렇게 이어진다.
 
-| 속성 | 설명 |
-|:-----|:-----|
-| `index` | 0부터 시작하는 인덱스 |
-| `count` | 1부터 시작하는 반복 횟수 |
-| `first` | 첫 번째 반복이면 true |
-| `last` | 마지막 반복이면 true |
-| `current` | 현재 항목 |
+| 하는 일 | 적는 것 | 왜 |
+|:----|:----|:---|
+| 값을 찾고 계산한다 | `${order.price * order.count}` | 결과가 값 하나다 |
+| 갈래를 고른다 | `<c:choose>`, `<c:when>` | HTML 덩어리를 그리거나 건너뛴다 |
+| 되풀이한다 | `<c:forEach>` | 같은 덩어리를 값만 바꿔 그린다 |
+| 특별한 글자를 바꿔 적는다 | `<c:out>` | 식만 적으면 값이 있는 그대로 나간다 |
+| 수의 모양을 맞춘다 | `<fmt:formatNumber>` | 자릿점을 찍는 방법은 나라마다 다를 수 있다 |
 
-### `<c:forTokens>` - 구분자 기반 반복
+JSTL은 이런 태그를 모아 둔 표준 라이브러리다. 묶음마다 접두사를 정해 부른다.
 
-```jsp
-<c:forTokens var="color"
-    items="빨강,주황,노랑,초록,파랑"
-    delims=",">
-    <p>${color}</p>
-</c:forTokens>
-```
+---
 
-### `<c:out>` - 안전한 출력
+## 2. 이름을 따라 찾기
 
-```jsp
-<%-- HTML 태그를 이스케이프하여 출력 --%>
-<c:out value="${userInput}"
-    escapeXml="true" />
+`${order.item}`은 두 걸음이다. 먼저 `order`라는 이름의 속성을 페이지, 요청, 세션, 애플리케이션 범위의 차례로 찾는다. 그다음 찾은 객체에서 `item`을 꺼낸다. 어떻게 꺼낼지는 앞에 있는 것이 정한다.
 
-<%-- 값이 null일 때 기본값 출력 --%>
-<c:out value="${name}" default="이름 없음" />
-```
+| 앞에 있는 것 | 꺼내는 방법 | 왜 |
+|:----|:----|:---|
+| 빈 | `order.item`은 `getItem`을 부른다 | 필드가 아니라 게터가 속성을 드러낸다 |
+| `Map` | `prices.pen`은 `get("pen")`을 부른다 | 이름을 열쇠로 쓴다 |
+| `List`와 배열 | `orders[0]`은 첫 번째 것을 꺼낸다 | 차례가 이름을 대신한다 |
 
-{{< callout type="info" >}}
-사용자 입력값을 출력할 때는 반드시 `<c:out>`을 사용해야 한다. `${}`만 사용하면 **XSS(Cross-Site Scripting) 공격**에 취약하다. `<c:out>`은 HTML 특수문자를 자동으로 이스케이프한다.
+점은 대괄호를 줄여 적은 것이다. `order.item`과 `order["item"]`은 같다. 줄여 적을 수 없을 때가 있어 둘 다 있다. `header["user-agent"]`를 점으로 적으면 `-`가 빼기로 읽힌다. 대괄호 안에는 식을 적는다. `"item"`은 글자 그대로 이름이 되고, `order[name]`은 `name`으로 찾은 값이 이름이 된다. `orders[i + 1]`처럼 차례를 계산할 수도 있다.
+
+목록의 크기처럼 게터가 아닌 것은 메서드로 부른다. `${orders.size()}`처럼 괄호를 적는다.
+
+따라가다 끊길 때의 규칙이 자바와 다르다. 첫째 원리다.
+
+| 만난 것 | 되는 일 | 왜 |
+|:----|:----|:---|
+| `${none}`, 어느 범위에도 없다 | `null`이 되고, 화면에는 아무것도 나오지 않는다 | 없는 속성은 오류가 아니다 |
+| `${none.item}`, 앞이 `null`이다 | `null`이다 | 예외로 화면을 끊기보다 비워 두는 쪽을 골랐다 |
+| `${orders[99]}`, 범위를 벗어났다 | `null`이다 | 위와 같다 |
+| `${prices.pne}`, `Map`에 그런 열쇠가 없다 | `null`이다 | `get`이 `null`을 돌려준다 |
+| `${order.itme}`, 빈에 그런 속성이 없다 | 예외가 난다 | 클래스에 없는 이름은 잘못 적은 것이다 |
+
+{{< callout type="warning" >}}
+첫 이름을 잘못 적어도, 따로 정하지 않으면 오류가 나지 않는다. 서블릿이 `orders`로 담았는데 화면에 `${empty order}`라고 적으면, 주문이 있어도 없다고 나온다. 화면이 비어 있을 때 자료가 없는 것인지 이름이 다른 것인지는 화면만 보고 알 수 없다. `page` 지시자에 `errorOnELNotFound="true"`를 적으면 찾지 못한 첫 이름을 예외로 알린다.
 {{< /callout >}}
 
-### 자바 코드 vs JSTL 비교
+---
 
-```jsp
-<%-- 자바 코드 방식 --%>
-<%
-    List<MemberVO> list = (List<MemberVO>)
-        request.getAttribute("memberList");
-    if (list != null) {
-        for (MemberVO m : list) {
-%>
-    <tr>
-        <td><%= m.getName() %></td>
-    </tr>
-<%
-        }
-    }
-%>
+## 3. 식이 마련해 둔 이름
 
-<%-- EL + JSTL 방식 --%>
-<c:forEach var="m" items="${memberList}">
-    <tr>
-        <td>${m.name}</td>
-    </tr>
-</c:forEach>
-```
+속성으로 담지 않아도 식에서 쓸 수 있는 이름이 있다. JSP의 내장 객체와는 다른 목록이다. 둘에 모두 있는 것은 `pageContext`뿐이다.
+
+| 이름 | 꺼내는 것 | 왜 |
+|:----|:----|:---|
+| `pageScope`, `requestScope`, `sessionScope`, `applicationScope` | 그 범위의 속성 | 차례로 찾지 않고 한 범위만 본다 |
+| `param`, `header` | 요청 매개변수와 헤더의 첫 값 | 하나만 온다고 볼 때 쓴다 |
+| `paramValues`, `headerValues` | 같은 이름의 값 모두. 배열이다 | 이름 하나에 값이 여럿일 수 있다 |
+| `cookie` | 쿠키 객체. 값은 `cookie.id.value` | 꺼낸 것이 글자가 아니라 `Cookie`다 |
+| `initParam` | 애플리케이션의 초기화 매개변수 | `ServletContext`에 적어 둔 것이다 |
+| `pageContext` | JSP의 `pageContext` 객체 | 나머지 것에 게터로 닿는다 |
+
+앞의 것들은 `Map`처럼 꺼내고, `pageContext`만 빈처럼 꺼낸다. 컨텍스트 경로는 `${pageContext.request.contextPath}`다. `request`는 식이 아는 이름이 아니라서 `${request.contextPath}`라고 적으면 그런 속성을 찾다가 비워 둔다.
+
+`param`이나 `header`처럼 마련된 이름은 속성보다 먼저다. 같은 이름으로 담은 속성은 `${requestScope.header}`처럼 범위를 적어야 나온다.
+
+범위를 적으면 뜻이 분명해진다. 같은 이름이 여러 범위에 있으면 이름만 적은 식은 좁은 쪽을 쓰므로, 요청 속성을 빠뜨렸을 때 세션에 남은 같은 이름의 것이 나올 수도 있다. `${requestScope.orders}`는 요청에 없으면 비어 있다.
 
 ---
 
-## 7. 포매팅 태그 라이브러리
+## 4. 타입을 맞춰 계산하기
 
-숫자와 날짜를 원하는 형식으로 출력하는 태그 라이브러리다.
+요청 매개변수는 글자이고 속성에는 무엇이든 담긴다. 식은 적을 때 타입을 밝히지 않으므로, 계산할 때 맞춰 바꾼다. 둘째 원리다.
 
-### taglib 선언
+| 식 | 결과 | 왜 |
+|:----|:----|:---|
+| `${"10" + 5}` | 15 | `+`는 더하기만 한다. 글자를 수로 바꾼다 |
+| `${"a" += "b"}` | ab | 글자를 잇는 연산자가 따로 있다 |
+| `${10 / 4}` | 2.5 | 정수끼리도 실수로 나눈다 |
+| `${none + 1}` | 1 | 더하고 빼고 곱하고 나눌 때 `null`과 빈 글자는 0이다 |
+| `${param.n > 9}`, `n=10` | 참 | 한쪽이 수이면 다른 쪽도 수로 바꾼다 |
+| `${param.a > param.b}`, `a=9`, `b=10` | 참 | 둘 다 글자라 글자의 차례로 견준다 |
+| `${none < 9}` | 거짓 | `<`와 `>`로 견줄 때 `null`은 0이 되지 않는다 |
 
-```jsp
-<%@ taglib prefix="fmt"
-    uri="http://java.sun.com/jsp/jstl/fmt" %>
-```
+수로 바꿀 수 없는 글자를 만나면 예외가 난다. `${param.n + 1}`은 `n=abc`인 요청에서 실패한다. 없는 것에는 너그럽고, 잘못된 것에는 그렇지 않다.
 
-### `<fmt:formatNumber>` - 숫자 포매팅
+받는 쪽이 타입을 정하기도 한다. `<c:if>`의 `test`에 글자를 건네면 참과 거짓으로 바꾼다. 대소문자를 가리지 않고 `true`만 참이라, `1`도 `yes`도 거짓이다. 글자가 있는지를 물으려면 `not empty`를 적는다.
 
-```jsp
-<%-- 천 단위 구분 --%>
-<fmt:formatNumber value="1234567"
-    groupingUsed="true" />
-<%-- 출력: 1,234,567 --%>
+견주는 연산자에는 글자로 된 이름도 있다. `==`는 `eq`, `<`는 `lt`, `>`는 `gt`다. 뜻은 같다. JSP의 식 안에서는 `<`를 그대로 적어도 태그로 읽히지 않는다. XML 문서로 적을 때처럼 `<`를 그대로 둘 수 없는 곳을 위해 마련된 것이다.
 
-<%-- 통화 형식 --%>
-<fmt:formatNumber value="50000"
-    type="currency" currencyCode="KRW" />
-<%-- 출력: ₩50,000 --%>
+글자를 견줄 때 `==`는 자바와 달리 내용을 본다. 식이 `equals`로 견주기 때문이다. 열거형도 이름을 적어 견준다. `Order`에 열거형을 돌려주는 `getState()`를 더하면 `${order.state == "PAID"}`처럼 적을 수 있다. 식이 글자를 열거형으로 바꾼다.
 
-<%-- 퍼센트 --%>
-<fmt:formatNumber value="0.85"
-    type="percent" />
-<%-- 출력: 85% --%>
+비었는지는 `empty`로 묻는다.
 
-<%-- 패턴 지정 --%>
-<fmt:formatNumber value="3.14159"
-    pattern="#.##" />
-<%-- 출력: 3.14 --%>
-```
+| 값 | `empty` | `== null` | 왜 |
+|:----|:----|:----|:---|
+| 담긴 것이 없다 | 참 | 참 | 없으면 `null`이다 |
+| 빈 글자 | 참 | 거짓 | 글자는 있다. 비워 둔 칸이 이렇게 온다 |
+| 빈 목록, 빈 `Map` | 참 | 거짓 | 객체는 있다. 든 것이 없다 |
+| 0 | 거짓 | 거짓 | 0도 값이다 |
 
-### `<fmt:formatDate>` - 날짜 포매팅
+1절의 화면이 `empty`를 쓴 까닭이 여기에 있다. 목록을 담지 않았을 때와 빈 목록을 담았을 때를 한 번에 거른다.
 
-```jsp
-<%-- 날짜만 --%>
-<fmt:formatDate value="${now}"
-    type="date" dateStyle="long" />
-<%-- 출력: 2026년 3월 2일 --%>
-
-<%-- 시간만 --%>
-<fmt:formatDate value="${now}"
-    type="time" />
-
-<%-- 날짜 + 시간 --%>
-<fmt:formatDate value="${now}"
-    type="both" />
-
-<%-- 커스텀 패턴 --%>
-<fmt:formatDate value="${now}"
-    pattern="yyyy-MM-dd HH:mm:ss" />
-<%-- 출력: 2026-03-02 14:30:00 --%>
-```
-
-### formatNumber 주요 속성
-
-| 속성 | 설명 |
-|:-----|:-----|
-| `value` | 포매팅할 숫자 |
-| `type` | number, currency, percent |
-| `pattern` | 출력 패턴 (DecimalFormat) |
-| `groupingUsed` | 천 단위 구분 여부 (기본: true) |
-| `currencyCode` | 통화 코드 (KRW, USD 등) |
-
-### formatDate 주요 속성
-
-| 속성 | 설명 |
-|:-----|:-----|
-| `value` | 포매팅할 날짜 |
-| `type` | date, time, both |
-| `dateStyle` | full, long, medium, short |
-| `pattern` | 출력 패턴 (SimpleDateFormat) |
-| `timeZone` | 시간대 지정 |
+글자를 자르거나 찾거나 바꾸는 일은 함수로 한다. `functions` 묶음에 `fn`이라는 접두사를 붙이면 `${fn:length(order.item)}`처럼 식 안에서 부른다.
 
 ---
 
-## 8. 다국어 태그 라이브러리
+## 5. 태그가 맡는 흐름
 
-다국어 기능을 구현할 때 사용하는 태그 라이브러리다.
+`<c:if>`는 `test`가 참일 때만 본문을 처리한다. 거짓일 때 할 일을 적는 자리가 없다. 갈래가 둘 이상이면 `<c:choose>`로 묶는다. 적은 차례로 보다가 처음 참인 `<c:when>` 하나만 처리하고, 없으면 `<c:otherwise>`를 처리한다. 그래서 넓은 조건을 앞에 적으면 뒤의 좁은 조건에는 닿지 않는다.
 
-### 주요 태그
+`<c:forEach>`는 `items`에 든 것을 하나씩 `var`에 적은 이름으로 담고 본문을 되풀이한다.
 
-| 태그 | 설명 |
-|:-----|:-----|
-| `<fmt:setLocale>` | 언어(Locale) 지정 |
-| `<fmt:setBundle>` | 리소스 번들 지정 |
-| `<fmt:message>` | 번들에서 메시지 조회 |
-| `<fmt:requestEncoding>` | 요청 인코딩 지정 |
+| `items`에 온 것 | 되풀이하는 것 | 왜 |
+|:----|:----|:---|
+| `List`, `Set`, 배열 | 든 것 하나씩 | 컬렉션이 내주는 차례를 따른다 |
+| `Map` | 열쇠와 값의 짝. `e.key`, `e.value`로 꺼낸다 | 둘 다 필요할 수 있다 |
+| `null` | 한 번도 돌지 않는다 | 빈 목록처럼 다룬다 |
+| 적지 않고 `begin`과 `end`만 적는다 | 그 사이의 정수 | 목록이 없어도 정한 만큼 그린다. 끝도 들어간다 |
 
-### 사용 예시
+`varStatus`에 이름을 적으면 몇 번째인지를 알 수 있다. `count`는 몇 번째로 도는지를 1부터 센다. `index`는 목록에서의 자리로, 0부터 센 것이다. 처음부터 하나씩 돌면 둘은 1만 다르지만, `begin="3"`이면 처음의 `count`는 1이고 `index`는 3이다. `first`와 `last`는 처음과 마지막일 때 참이다.
+
+`var`에 적은 것은 자바의 변수가 아니라 페이지 범위의 속성이다. 그래서 식이 찾을 수 있다. 되풀이가 끝나면 페이지 범위에서 없어진다. 요청 범위에 같은 이름이 있었다면 그 뒤의 식에는 그것이 다시 보인다.
+
+`<c:set>`으로 속성을 직접 담을 수도 있다. 긴 식을 두 군데에서 쓸 때 이름을 붙이는 데 맞다. `scope`를 적지 않으면 페이지 범위에 담는다. 값이 `null`이면 담는 대신 그 이름의 속성을 없앤다. 이때 `scope`를 적지 않았으면 모든 범위에서 없앤다. 화면에서 `scope="session"`으로 담으면 그리는 일이 다음 요청의 자료를 바꾸게 되어, 어디에서 바뀌었는지 찾기 어렵다.
 
 ```jsp
-<%-- 한국어 로케일 설정 --%>
-<fmt:setLocale value="ko_KR" />
-<fmt:setBundle basename="messages"
-    var="msg" />
-
-<%-- 메시지 출력 --%>
-<fmt:message key="greeting" bundle="${msg}" />
+<c:set var="total"
+  value="${order.price
+    * order.count}" />
+<c:if test="${total >= 10000}">
+  <p>배송비가 없습니다</p>
+</c:if>
 ```
 
-리소스 번들 파일(`messages_ko.properties`)에 한글을 저장할 때는 **아스키 코드로 변환**해야 한다. JDK의 `native2ascii` 도구를 사용한다.
+이 조건이 화면에만 있으면 규칙이 화면에 흩어진다. 배송비를 정하는 것은 주문의 규칙이다. `Order`에 `boolean`을 돌려주는 `isFreeShipping()`을 더하면, 화면은 `${order.freeShipping}`만 묻는다. 식으로 할 수 있는 계산이 모두 화면의 일은 아니다.
 
 ---
 
-## 9. 문자열 처리 함수
+## 6. 글자를 놓을 자리
 
-JSTL은 문자열을 처리하는 함수 라이브러리도 제공한다.
+HTML 사이의 식은 값을 있는 그대로 적는다. 값에 `<`가 들어 있으면 브라우저가 태그로 읽을 수 있다. 남이 보낸 글자가 이렇게 해서 스크립트로 도는 것을 크로스 사이트 스크립팅(XSS)이라 한다. `<c:out>`은 특별한 글자 다섯을 화면에 글자로 보이는 표기로 바꿔 적는다. `<`, `>`, `&`, 큰따옴표, 작은따옴표다. 식 안에서는 `${fn:escapeXml(order.item)}`이 같은 일을 한다. 이것으로 막히는지는 글자를 놓는 자리에 달렸다.
 
-### taglib 선언
+| 놓는 자리 | 맞는 것 | 왜 |
+|:----|:----|:---|
+| 태그 사이의 글 | `<c:out>` | 태그가 시작되지 않는다 |
+| `title`처럼 글을 받는, 따옴표로 감싼 속성 값 | `<c:out>` | 따옴표를 닫지 못한다 |
+| 주소의 매개변수 | `<c:url>` 안의 `<c:param>` | `&`나 `=`가 값에 있어도 나뉘지 않게 인코딩한다 |
+| `href`에 넣을 주소 전체 | `<c:out>`만으로는 모자란다 | 특별한 글자를 바꿔도 `javascript:`로 시작하는 주소는 스크립트로 읽힌다. 정해 둔 주소인지 확인해야 한다 |
+| `<script>`의 안, `onclick` 같은 속성 | `<c:out>`은 맞지 않는다 | 자바스크립트로 읽히는 자리라 규칙이 HTML과 다르다 |
 
-```jsp
-<%@ taglib prefix="fn"
-    uri="http://java.sun.com/jsp/jstl/functions" %>
-```
-
-### 주요 함수
-
-| 함수 | 반환 | 설명 |
-|:-----|:-----|:-----|
-| `fn:contains(A, B)` | boolean | A에 B가 포함되어 있는지 |
-| `fn:endsWith(A, B)` | boolean | A가 B로 끝나는지 |
-| `fn:indexOf(A, B)` | int | A에서 B의 첫 위치 |
-| `fn:length(A)` | int | A의 길이 |
-| `fn:replace(A, B, C)` | String | A에서 B를 C로 변환 |
-| `fn:toLowerCase(A)` | String | 소문자로 변환 |
-| `fn:toUpperCase(A)` | String | 대문자로 변환 |
-| `fn:substring(A, B, C)` | String | A의 B~C 인덱스 부분 문자열 |
-| `fn:split(A, B)` | String[] | A를 B 기준으로 분리 |
-| `fn:trim(A)` | String | 앞뒤 공백 제거 |
-
-### 사용 예시
+찾은 말을 다시 보여 주는 링크라면 두 가지를 차례로 거친다.
 
 ```jsp
-<c:set var="text" value="Hello JSTL World" />
-
-<p>길이: ${fn:length(text)}</p>
-<p>소문자: ${fn:toLowerCase(text)}</p>
-<p>포함: ${fn:contains(text, "JSTL")}</p>
-<p>부분: ${fn:substring(text, 6, 10)}</p>
-<p>변환: ${fn:replace(text, "World", "JSP")}</p>
+<c:url var="link" value="/orders">
+  <c:param name="q"
+    value="${param.q}" />
+</c:url>
+<a href="<c:out value="${link}" />">
+  <c:out value="${param.q}" />
+</a>
 ```
+
+`<c:param>`은 매개변수의 이름과 값을 주소에 맞게 인코딩한다. `<c:url>`은 그것을 주소의 뒤에 잇고, `/`로 시작하는 주소의 앞에 컨텍스트 경로를 붙인다. `value`에 바로 적은 글자는 인코딩하지 않는다. 완성된 주소를 속성에 놓을 때는 HTML의 규칙을 따르도록 `<c:out>`을 거친다. `<c:out>`은 값이 `null`일 때 대신 적을 것을 `default`로 받는다. 빈 글자는 `null`이 아니라서 `default`가 나오지 않는다.
+
+{{< callout type="warning" >}}
+`${`는 `<script>` 안에서도 JSP의 식이다. 자바스크립트의 템플릿 문자열에 `${name}`을 적으면 브라우저에 가기 전에 JSP가 값으로 바꾸고, 담긴 것이 없으면 빈자리만 남는다. `\${name}`이라고 적으면 JSP는 글자로 남긴다. 스크립트를 따로 둔 파일은 JSP가 처리하지 않으므로 이런 일이 없다.
+{{< /callout >}}
 
 ---
 
-## 요약
+## 7. 형식과 언어
 
-### 표현식 → EL 전환
+같은 수와 날짜도 읽는 사람의 나라에 따라 다르게 적는다. `fmt` 묶음의 태그는 로케일에 맞춰 모양을 정한다. 로케일은 언어와 지역을 가리키는 이름이다. `ko`처럼 언어만 적기도 하고 `ko_KR`처럼 지역까지 적기도 한다. 따로 정한 것이 없으면, 브라우저가 `Accept-Language` 헤더로 보낸 것을 바라는 차례대로 보며 맞는 것을 고른다.
 
-| 기존 (표현식) | EL |
-|:-----|:-----|
-| `<%= request.getAttribute("name") %>` | `${name}` |
-| `<%= request.getParameter("id") %>` | `${param.id}` |
-| `<%= session.getAttribute("user") %>` | `${sessionScope.user}` |
-| `<%= member.getName() %>` | `${member.name}` |
+| 적는 것 | 되는 일 | 왜 |
+|:----|:----|:---|
+| `<fmt:formatNumber>` | 로케일에 맞춰 자릿점을 찍는다 | 3,000을 3.000으로 적는 나라도 있다 |
+| `pattern="#,##0.0"` | 자리의 모양을 직접 정한다 | 쉼표와 점은 자리의 표시다. 나오는 글자는 로케일을 따른다 |
+| `<fmt:formatDate>` | 날짜의 모양을 맞춘다 | 날짜를 적는 차례도 로케일마다 다르다. 시간대는 따로 정한 것이 없으면 서버의 것을 쓴다 |
+| `<fmt:setLocale>` | 로케일을 고정한다 | 브라우저가 보낸 것보다 앞선다 |
 
-### 자바 코드 → JSTL 전환
+`<fmt:formatDate>`는 `java.util.Date`를 받는다. `LocalDateTime`이나 `ZonedDateTime` 같은 `java.time`의 타입을 건네면 예외가 난다. 식에 이것을 `Date`로 바꾸는 규칙이 없기 때문이다. 이런 값은 서블릿이나 빈의 게터에서 글자로 바꿔 건넨다.
 
-| 기존 (자바 코드) | JSTL |
-|:-----|:-----|
-| `if (조건) { }` | `<c:if test="${조건}">` |
-| `if-else` | `<c:choose>` + `<c:when>` |
-| `for (변수 : 컬렉션)` | `<c:forEach>` |
-| `out.print(값)` | `<c:out value="${값}">` |
-| `변수 = 값` | `<c:set var="" value="">` |
+글 자체를 언어마다 다르게 보여 주려면, 글을 화면에서 떼어 내 파일에 두고 이름으로 부른다. 이 파일의 묶음을 리소스 번들이라 한다.
 
-### JSTL 라이브러리 정리
+```jsp
+<fmt:setBundle basename="messages" />
+<p>
+  <fmt:message key="orders.empty" />
+</p>
+```
 
-| 라이브러리 | URI 접미어 | 접두어 | 주요 기능 |
-|:-----|:-----|:-----|:-----|
-| Core | `/core` | `c` | 변수, 조건, 반복 |
-| 포매팅 | `/fmt` | `fmt` | 숫자·날짜 형식 |
-| 함수 | `/functions` | `fn` | 문자열 처리 |
+클래스패스에 `messages_ko.properties`와 `messages_en.properties`를 두면 로케일에 맞는 파일에서 `orders.empty`를 찾는다. 바라는 언어를 차례로 보아도 맞는 파일이 없으면 언어를 붙이지 않은 `messages.properties`를 쓴다. 고른 파일에 그 이름의 글이 없을 때도 `messages.properties`에서 찾는다. 그래서 여기에는 모든 글을 두고, 언어를 붙인 파일에는 다르게 적을 글만 두어도 된다. 끝까지 없으면 이름의 앞뒤에 물음표를 붙여 적는다. 자바는 이 파일을 UTF-8로 읽으므로 한글을 그대로 적는다.
+
+---
+
+## 8. 요청 둘을 따라가기
+
+1절의 화면을 서블릿이 넘기는 자리에 두었다고 하자. 처음 요청은 한국어 브라우저가 보냈고, 서블릿은 `연필`을 1000원에 3개 주문한 것 하나를 `orders`에 담았다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 갈래 | `${empty orders}`가 거짓이라 `<c:otherwise>`를 처리한다 | 요청 범위에서 목록을 찾았다 |
+| 되풀이 | 주문을 `order`라는 이름으로 담는다 | 페이지 범위의 속성이라 식이 찾는다 |
+| 계산 | 1000과 3을 곱해 태그에 건넨다 | 식은 값만 낸다 |
+| 적기 | `1. 연필 3,000원` | 자릿점은 요청에 맞춰 고른 로케일을 따른다 |
+
+다음은 서블릿이 같은 목록을 `orderList`라는 이름으로 담은 요청이다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 갈래 | `${empty orders}`가 참이다 | 어느 범위에도 그 이름이 없어 `null`이다 |
+| 적기 | "주문이 없습니다" | 오류는 나지 않는다 |
+
+앞의 요청에서는 이름을 따라 값을 찾아 태그에 건넸고, 뒤의 요청에서는 찾지 못한 것을 비어 있는 것으로 다뤘다. 두 화면 모두 정상으로 응답한다. 이름은 식이 찾았고(첫째 원리), 목록과 수는 받는 태그에 맞는 타입으로 건너갔으며(둘째 원리), 덩어리를 고르고 되풀이하는 일은 태그가 맡았다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 식 `${ }` | 값 하나를 낸다. 좁은 범위부터 이름을 찾는다 | 덩어리를 고르고 되풀이하는 일은 태그가 맡는다 |
+| 점과 대괄호 | 점은 대괄호를 줄여 적은 것이다. 대괄호에는 식을 적는다 | `-`가 든 이름이나 계산한 차례도 쓸 수 있다 |
+| 없는 이름 | `null`이 되고 화면이 빈다. 빈에 없는 속성은 예외다 | 이름이 틀렸는지 자료가 없는지 화면만으로는 모른다 |
+| 연산자 | 수와 견주면 수로, 글자끼리는 글자로 견준다. `<`와 `>`는 한쪽이 `null`이면 거짓이다 | 요청 매개변수는 글자이거나 `null`이다 |
+| `empty` | `null`, 빈 글자, 빈 목록이 모두 참이다 | 없는 것과 비어 있는 것을 함께 거른다 |
+| `<c:choose>` | 처음 참인 갈래 하나만 처리한다 | `<c:if>`에는 거짓일 때의 자리가 없다 |
+| `<c:forEach>` | `items`에 든 것을 이름으로 담으며 되풀이한다 | `null`이면 돌지 않는다 |
+| `<c:out>` | HTML의 특별한 글자를 바꿔 적는다 | 태그 사이의 글과, 글을 받는 따옴표로 감싼 속성 값에 맞다. 자바스크립트 자리에는 맞지 않는다 |
+| `fmt` 묶음 | 로케일에 맞춰 수와 날짜와 글을 적는다 | 정하지 않으면 요청에 담긴 것에서 고른다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **표현 언어(EL)**: `${`와 `}` 사이에 적는 식의 문법. 속성을 이름으로 꺼내고 계산한다
+- **JSTL**: 화면에 필요한 태그와 함수를 모은 표준 라이브러리. 묶음마다 `uri`가 다르다
+- **로케일**: 언어와 지역을 가리키는 이름. 언어만 적기도 한다. 수와 날짜의 모양, 글의 언어를 고르는 데 쓴다
+- **리소스 번들**: 같은 이름의 글을 언어마다 다른 파일에 둔 묶음
+- **크로스 사이트 스크립팅(XSS)**: 남이 보낸 글자가 코드로 읽혀, 보는 사람의 브라우저에서 스크립트로 도는 것
+{{< /callout >}}
