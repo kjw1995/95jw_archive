@@ -1,484 +1,304 @@
 ---
 title: "11. 자바 코드를 없애는 액션 태그"
+description: "JSP의 표준 액션이 대신하는 코드. 자바 빈을 찾고 채우고 꺼내는 태그, 다른 자원을 끼우고 넘기는 태그"
+summary: "표준 액션의 정체, 자바 빈의 속성, useBean의 찾기와 만들기, setProperty의 이름 맞추기, jsp:param"
 date: 2026-03-02
 weight: 12
 ---
 
-JSP에서 자바 코드를 줄이기 위한 액션 태그(인클루드, 포워드, useBean, setProperty, getProperty)의 문법과 동작 원리를 다룬다.
+JSP에 자바 코드를 직접 적지 않으려면, 그 코드가 하던 일을 다른 것이 맡아야 한다. `jsp`로 시작하는 액션 태그가 그 가운데 하나다. 태그의 이름만 보면 객체를 만들고 값을 넣는 일처럼 보이지만, 만들지 않을 때도 있고 넣지 않을 때도 있다. 이 장은 태그마다 어떤 코드를 대신하는지를 본다. 원리는 셋이다.
+
+첫째, **태그는 정해진 코드를 대신 적은 것이다.** 코드가 사라지는 것이 아니라, 변환하는 쪽이 만들어 준다.
+
+둘째, **빈은 이름으로 찾고, 없을 때만 만든다.** 어디에서 찾을지는 범위가 정한다.
+
+셋째, **요청 매개변수는 이름이 같은 속성으로 들어간다.** 짝을 따로 적지 않으면 그렇다. 한꺼번에 채우게 하면, 어느 속성에 넣을지를 보내는 쪽도 고를 수 있다.
 
 ---
 
-## 1. JSP 액션 태그란
+## 1. 태그가 대신하는 코드
 
-JSP 페이지에서 자바 코드를 직접 작성하면 화면이 복잡해지고 유지보수가 어려워진다. **액션 태그**는 자바 코드를 XML 형태의 태그로 대체하여 JSP 페이지를 깔끔하게 유지하는 기능이다.
-
-### 액션 태그의 종류
-
-| 액션 태그 | 형식 | 용도 |
-|:-----|:-----|:-----|
-| 인클루드 | `<jsp:include>` | 다른 JSP를 현재 페이지에 포함 |
-| 포워드 | `<jsp:forward>` | 다른 JSP로 요청 전달 |
-| 유즈빈 | `<jsp:useBean>` | 자바 빈 객체 생성 |
-| 셋프로퍼티 | `<jsp:setProperty>` | 빈 속성에 값 설정 (setter) |
-| 겟프로퍼티 | `<jsp:getProperty>` | 빈 속성 값 조회 (getter) |
-
-```
-  액션 태그의 역할
-
-  [기존 방식]
-  JSP 페이지
-  ┌──────────────────┐
-  │ <% Java 코드 %>   │
-  │ HTML + Java 혼재  │
-  │ 유지보수 어려움     │
-  └──────────────────┘
-
-  [액션 태그 방식]
-  JSP 페이지
-  ┌──────────────────┐
-  │ <jsp:xxx> 태그    │
-  │ HTML + 태그 분리   │
-  │ 유지보수 용이       │
-  └──────────────────┘
-```
-
----
-
-## 2. 인클루드 액션 태그
-
-인클루드 액션 태그(`<jsp:include>`)는 화면을 여러 JSP로 분할하여 관리할 때 사용한다. 인클루드 **디렉티브** 태그(`<%@ include %>`)와 비슷하지만 동작 방식이 다르다.
-
-### 기본 형식
+주문할 상품의 이름과 수량을 요청 매개변수로 받아, 맞는지 다시 보여 주는 화면이다. 자바 코드는 한 줄도 없다.
 
 ```jsp
-<jsp:include page="포함할 JSP 페이지"
-    flush="true 또는 false">
+<%@ page
+  contentType="text/html; charset=UTF-8"
+  pageEncoding="UTF-8"
+  session="false" %>
+<%@ taglib prefix="c"
+  uri="jakarta.tags.core" %>
+<jsp:useBean id="order"
+  class="com.example.OrderForm"
+  scope="request" />
+<jsp:setProperty name="order"
+  property="*" />
+<jsp:include
+  page="/WEB-INF/header.jsp">
+  <jsp:param name="title"
+    value="주문 확인" />
 </jsp:include>
+<p>
+  <c:out value="${order.item}" />
+  <jsp:getProperty name="order"
+    property="count" />개
+</p>
 ```
 
-- `page`: 포함할 JSP 파일 경로
-- `flush`: 포함 전 출력 버퍼 비움 여부
+`jsp`라는 접두사는 JSP가 스스로 정해 둔 것이라 `taglib` 지시자가 필요 없다. 이 접두사의 태그를 표준 액션이라 한다. 컨테이너는 JSP를 서블릿으로 옮길 때 표준 액션을 만나면, 그 태그가 뜻하는 일을 하는 코드를 그 자리에 만들어 넣는다. 첫째 원리다.
 
-### 처리 과정
+| 태그 | 대신하는 일 | 왜 |
+|:----|:----|:---|
+| `<jsp:useBean>` | 객체를 찾는다. `class`를 적었으면, 없을 때 만들어 담는다 | 뒤의 태그와 식이 이름으로 부를 객체가 있어야 한다 |
+| `<jsp:setProperty>` | 세터를 부른다 | 글자로 온 값을 속성의 타입으로 바꾸는 일까지 맡는다 |
+| `<jsp:getProperty>` | 게터를 불러 그 값을 출력한다 | 값을 적는 일이 화면의 일이다 |
+| `<jsp:include>` | 다른 자원의 출력을 그 자리에 끼운다 | 되풀이되는 부분을 한곳에 둔다 |
+| `<jsp:forward>` | 다른 자원에 요청을 넘기고 이 화면을 끝낸다 | 그리는 일을 통째로 맡긴다 |
+| `<jsp:param>` | 끼우거나 넘길 때 요청 매개변수를 더한다 | 받는 쪽이 읽는 방법이 그대로다 |
 
-```
-  인클루드 액션 태그 처리 흐름
-
-  브라우저 → main.jsp 요청
-      │
-      ▼
-  main.jsp 컴파일
-      │
-      │ <jsp:include page="header.jsp">
-      ▼
-  header.jsp 별도 컴파일
-      │
-      │ 실행 결과 반환
-      ▼
-  main.jsp가 결과를 포함하여
-      │
-      │ 최종 응답 전송
-      ▼
-  브라우저
-```
-
-### 사용 예시
-
-```jsp
-<%-- main.jsp --%>
-<%@ page contentType="text/html;charset=UTF-8" %>
-<html>
-<body>
-    <jsp:include page="header.jsp" flush="false">
-        <jsp:param name="title"
-            value="메인 페이지" />
-    </jsp:include>
-
-    <h2>본문 내용</h2>
-    <p>여기에 메인 콘텐츠가 들어갑니다.</p>
-
-    <jsp:include page="footer.jsp"
-        flush="false" />
-</body>
-</html>
-```
-
-```jsp
-<%-- header.jsp --%>
-<%@ page contentType="text/html;charset=UTF-8" %>
-<%
-    String title = request.getParameter("title");
-%>
-<header>
-    <h1><%= title %></h1>
-    <nav>메뉴 영역</nav>
-</header>
-<hr>
-```
-
-### 인클루드 액션 태그 vs 디렉티브 태그
-
-| 구분 | 인클루드 액션 태그 | 인클루드 디렉티브 태그 |
-|:-----|:-----|:-----|
-| 문법 | `<jsp:include>` | `<%@ include %>` |
-| 처리 시점 | 요청 시 (런타임) | 변환 시 (컴파일 타임) |
-| 자바 파일 | 각각 별도 생성 | 하나로 합쳐서 생성 |
-| 데이터 전달 | `<jsp:param>`으로 동적 전달 | 정적 포함만 가능 |
-| 변수 공유 | 불가 (별도 서블릿) | 가능 (같은 서블릿) |
-| 적합 용도 | 독립적인 모듈 포함 | 공통 코드 삽입 |
-
-```
-  변환 방식 비교
-
-  [디렉티브 태그]
-  A.jsp + B.jsp
-       │ 합쳐서 변환
-       ▼
-  A_jsp.java (하나의 파일)
-
-  [액션 태그]
-  A.jsp    B.jsp
-    │        │ 각각 변환
-    ▼        ▼
-  A_jsp.java B_jsp.java
-    │        │
-    └───┬────┘
-        │ 실행 시 결과 합침
-        ▼
-    최종 응답
-```
-
-{{< callout type="info" >}}
-**레이아웃 모듈화**(헤더, 푸터, 사이드바)에는 인클루드 액션 태그가 적합하다. 각 모듈이 독립적으로 컴파일되므로 수정 시 해당 파일만 재컴파일하면 된다.
-{{< /callout >}}
+접두사가 `jsp`인데 표준에 없는 이름을 적으면 변환하지 못한다. `<c:out>`도 액션이지만 라이브러리가 더해 준 것이라, `taglib` 지시자로 묶음을 알려야 한다. 이런 것을 커스텀 액션이라 한다.
 
 ---
 
-## 3. 포워드 액션 태그
+## 2. 자바 빈
 
-포워드 액션 태그(`<jsp:forward>`)는 서블릿의 `RequestDispatcher.forward()`를 태그로 대체한 것이다. 자바 코드 없이 다른 JSP로 요청을 전달할 수 있다.
-
-### 기본 형식
-
-```jsp
-<jsp:forward page="포워딩할 JSP 페이지">
-    <jsp:param name="파라미터명"
-        value="값" />
-</jsp:forward>
-```
-
-### 사용 예시
-
-```jsp
-<%-- login.jsp --%>
-<%@ page contentType="text/html;charset=UTF-8" %>
-<html>
-<body>
-    <form action="loginProcess.jsp" method="post">
-        <input type="text" name="id"
-            placeholder="아이디">
-        <input type="password" name="pwd"
-            placeholder="비밀번호">
-        <button type="submit">로그인</button>
-    </form>
-</body>
-</html>
-```
-
-```jsp
-<%-- loginProcess.jsp --%>
-<%@ page contentType="text/html;charset=UTF-8" %>
-<%
-    String id = request.getParameter("id");
-    String pwd = request.getParameter("pwd");
-%>
-<% if ("admin".equals(id)
-        && "1234".equals(pwd)) { %>
-    <jsp:forward page="main.jsp">
-        <jsp:param name="userName"
-            value="관리자" />
-    </jsp:forward>
-<% } else { %>
-    <jsp:forward page="login.jsp">
-        <jsp:param name="error"
-            value="로그인 실패" />
-    </jsp:forward>
-<% } %>
-```
-
-### 포워드 동작 원리
-
-```
-  포워드 액션 태그 흐름
-
-  브라우저
-      │ loginProcess.jsp 요청
-      ▼
-  loginProcess.jsp
-      │ 로직 처리
-      │ <jsp:forward page="main.jsp">
-      ▼
-  main.jsp
-      │ 화면 출력
-      ▼
-  브라우저 (URL은 loginProcess.jsp)
-```
-
-{{< callout type="warning" >}}
-포워드 액션 태그를 사용하면 **현재 페이지의 출력 내용은 모두 무시**되고 포워딩된 페이지의 출력만 브라우저에 전송된다. 브라우저 URL은 변경되지 않는다.
-{{< /callout >}}
-
----
-
-## 4. 자바 빈과 useBean 액션 태그
-
-### 자바 빈이란
-
-자바 빈(JavaBean)은 웹 프로그래밍에서 데이터를 저장하고 전달하는 객체다. DTO(Data Transfer Object)·VO(Value Object)와 같은 개념이다.
-
-### 자바 빈 작성 규칙
-
-| 규칙 | 설명 |
-|:-----|:-----|
-| 접근 제한자 | 속성은 `private`으로 선언 |
-| getter/setter | 각 속성마다 제공, 첫 글자 소문자 |
-| 기본 생성자 | 인자 없는 생성자 필수 |
-| 직렬화 | `Serializable` 구현 (선택) |
+빈을 다루는 세 태그에는 클래스와 속성의 이름만 적혀 있다. 그 이름만으로 객체를 만들고 메서드를 부를 수 있어야 하므로, 이름을 짓는 약속이 필요하다. 그 약속에 따라 메서드로 속성을 드러내는 객체를 자바 빈이라 한다. 다음은 `com.example` 패키지에 둔 클래스다.
 
 ```java
-// MemberBean.java
-public class MemberBean
-        implements java.io.Serializable {
-    private String id;
-    private String name;
-    private String email;
+public class OrderForm {
+  private String item;
+  private int count = 1;
 
-    // 기본 생성자 (필수)
-    public MemberBean() {}
+  public String getItem() {
+    return item;
+  }
 
-    public String getId() { return id; }
-    public void setId(String id) {
-        this.id = id;
-    }
+  public void setItem(String item) {
+    this.item = item;
+  }
 
-    public String getName() { return name; }
-    public void setName(String name) {
-        this.name = name;
-    }
+  public int getCount() {
+    return count;
+  }
 
-    public String getEmail() { return email; }
-    public void setEmail(String email) {
-        this.email = email;
-    }
+  public void setCount(int count) {
+    this.count = count;
+  }
 }
 ```
 
-### useBean 액션 태그
+| 약속 | 이 예에서 | 왜 |
+|:----|:----|:---|
+| 태그가 만들 것이면 `public` 클래스와 인자 없는 `public` 생성자 | 생성자를 적지 않아 컴파일러가 만들어 준다 | 태그에는 생성자에 건넬 인자를 적는 자리가 없다 |
+| 읽을 속성에는 `public` 게터 | `getItem`, `getCount` | 속성의 이름에서 메서드의 이름을 알아낸다 |
+| 바꿀 속성에는 `public` 세터 | `setItem`, `setCount` | 세터가 없으면 읽기만 하는 속성이다 |
 
-`<jsp:useBean>` 태그는 `new` 연산자를 대신하여 자바 빈 객체를 생성한다.
+속성은 필드가 아니다. 메서드의 이름에서 `get`이나 `set`을 떼고 첫 글자를 소문자로 바꾼 것이 속성의 이름이다. 그래서 `getItem`이 있으면 필드의 이름이 무엇이든 속성은 `item`이다. 다만 `getURL`처럼 뗀 뒤의 앞 두 글자가 모두 대문자면 `URL` 그대로 둔다. 필드를 `private`으로 두는 것은 값을 메서드로만 다루게 하려는 자바의 설계이지, 태그가 확인하는 약속이 아니다. 기본형 `boolean` 속성은 게터의 이름을 `isGift`처럼 지을 수 있다.
 
-```jsp
-<jsp:useBean id="빈 이름"
-    class="패키지.클래스명"
-    scope="접근 범위" />
-```
-
-| 속성 | 설명 |
-|:-----|:-----|
-| `id` | JSP에서 빈을 참조할 이름 |
-| `class` | 패키지를 포함한 전체 클래스명 |
-| `scope` | 접근 범위 (page, request, session, application). 기본값: page |
-
-### useBean vs 자바 코드 비교
-
-```jsp
-<%-- 자바 코드 방식 --%>
-<%
-    MemberBean member = new MemberBean();
-    member.setId("hong");
-    member.setName("홍길동");
-%>
-
-<%-- useBean 액션 태그 방식 --%>
-<jsp:useBean id="member"
-    class="com.bean.MemberBean"
-    scope="page" />
-<jsp:setProperty name="member"
-    property="id" value="hong" />
-<jsp:setProperty name="member"
-    property="name" value="홍길동" />
-```
+생성자를 하나라도 적으면 컴파일러는 인자 없는 생성자를 만들어 주지 않는다. 인자를 받는 생성자만 적어 두면 `<jsp:useBean>`이 객체를 만들 수 없으므로, 인자 없는 것도 함께 적는다.
 
 ---
 
-## 5. setProperty와 getProperty 액션 태그
+## 3. 찾고, 없으면 만들기
 
-### setProperty - 값 설정
+`<jsp:useBean>`은 `new`를 대신하는 태그가 아니다. 둘째 원리다. 1절의 태그가 하는 일을 자바로 적으면 다음과 같다.
 
-`<jsp:setProperty>`는 자바 빈의 setter 메서드를 대체한다.
+```java
+OrderForm order = (OrderForm)
+  request.getAttribute("order");
+if (order == null) {
+  order = new OrderForm();
+  request.setAttribute(
+    "order", order);
+}
+```
+
+`id`에 적은 `order`는 두 가지 이름이 된다. 하나는 요청 범위에 객체를 담는 이름이고, 하나는 자바 지역 변수의 이름이라 뒤의 스크립틀릿에서도 쓸 수 있다. `${order.item}`에서는 `order`가 담아 둔 이름이고, `item`이 빈의 속성이다.
+
+| 적는 것 | 뜻 | 왜 |
+|:----|:----|:---|
+| `id` | 찾을 이름이자 담을 이름 | 다른 태그가 `name`에 이 이름을 적어 가리킨다 |
+| `class` | 없을 때 만들 클래스. 패키지까지 적는다 | 이름만으로 클래스를 찾아 만든다 |
+| `scope` | 찾고 담을 범위. 적지 않으면 페이지 범위 | 이 태그는 적은 범위만 본다. 범위를 적지 않은 식과 빈의 다른 두 태그는 좁은 범위부터 차례로 찾는다 |
+| `type` | 변수의 타입. `class` 없이 이것만 적으면 만들지 않는다 | 앞에서 담아 둔 것만 받을 때 쓴다. 없으면 예외가 난다 |
+
+범위는 담아 둔 이름으로 어디에서 언제까지 찾을 수 있는지를 정한다. 페이지 범위에 담으면 끼워 넣는 `header.jsp`에서 보이지 않고, 요청 범위에 담으면 보인다. 세션 범위에 담으면 처음 요청에서 만든 것을 같은 세션의 다음 요청이 찾아 쓴다. 이때 태그에 본문을 두면 만들 때만 할 일을 적을 수 있다.
 
 ```jsp
-<jsp:setProperty name="빈 이름"
-    property="속성명" value="값" />
+<jsp:useBean id="last"
+  class="com.example.OrderForm"
+  scope="session">
+  <jsp:setProperty name="last"
+    property="count" value="10" />
+</jsp:useBean>
 ```
 
-| 속성 | 설명 |
-|:-----|:-----|
-| `name` | useBean의 `id`에 지정한 이름 |
-| `property` | 값을 설정할 속성 이름 |
-| `value` | 설정할 값 |
+본문은 새로 만들었을 때만 처리한다. 찾았으면 건너뛰므로, 다음 요청이 앞의 요청에서 바뀐 값을 10으로 되돌리지 않는다. 같은 `<jsp:setProperty>`를 태그의 뒤에 적었다면 요청마다 10이 된다. 1절의 화면은 `session="false"`를 적어 세션에 참여하지 않으므로, 세션 범위를 쓰는 이 태그를 둘 수 없다.
 
-### getProperty - 값 조회
+---
 
-`<jsp:getProperty>`는 자바 빈의 getter 메서드를 대체한다.
+## 4. 이름을 맞춰 채우기
 
-```jsp
-<jsp:getProperty name="빈 이름"
-    property="속성명" />
+`property="*"`는 요청 매개변수의 이름을 하나씩 보며, 이름이 같고 세터가 있는 속성을 찾는다. 있으면 값을 타입에 맞게 바꿔 세터를 부른다. 셋째 원리다. 이름은 대문자와 소문자를 가린다.
+
+```text
+┌─ 요청 매개변수 ─┐  ┌─ OrderForm ───┐
+│ item=pen        ├─▶│ setItem       │
+│ count=3         ├─▶│ setCount      │
+│ color=red       │  │               │
+└─────────────────┘  └───────────────┘
+      color는 맞는 속성이 없어 버린다
 ```
 
-### 전체 사용 예시
+이름이 다르거나 값을 직접 정할 때는 속성을 하나씩 적는다.
 
-```jsp
-<%@ page contentType="text/html;charset=UTF-8" %>
+| 적는 것 | 넣는 값 | 왜 |
+|:----|:----|:---|
+| `property="*"` | 이름이 같고 세터가 있는 속성을 찾은 요청 매개변수 모두 | 하나씩 적지 않아도 된다 |
+| `property="count"` | 요청 매개변수 `count` | 따로 적지 않으면 같은 이름에서 찾는다 |
+| `property="count" param="qty"` | 요청 매개변수 `qty` | 폼의 이름과 속성의 이름이 다를 수 있다 |
+| `property="count" value="3"` | 적은 값 | 요청에서 오지 않는 값도 있다 |
 
-<%-- 자바 빈 생성 --%>
-<jsp:useBean id="member"
-    class="com.bean.MemberBean"
-    scope="page" />
+요청 매개변수는 글자다. 자바의 기본형과 그것을 감싼 클래스, `String`은 바꾸는 방법이 정해져 있다. `LocalDate`처럼 정해져 있지 않은 타입은, 바꾸는 방법을 따로 마련하지 않으면 세터가 있어도 예외가 난다. 정해진 타입에서도 생각과 다른 일이 셋 생긴다.
 
-<%-- 속성 설정 --%>
-<jsp:setProperty name="member"
-    property="id" value="hong" />
-<jsp:setProperty name="member"
-    property="name" value="홍길동" />
-<jsp:setProperty name="member"
-    property="email"
-    value="hong@example.com" />
+| 온 것 | 되는 일 | 왜 |
+|:----|:----|:---|
+| `count=` | 세터를 부르지 않아 있던 값이 남는다. 새로 만든 `OrderForm`이면 1이다 | 비어 있는 매개변수는 오지 않은 것과 같이 다룬다 |
+| `count=abc` | 예외가 난다. 뒤의 것은 그리지 못한다 | 수로 바꿀 수 없다 |
+| `gift=on` | `boolean` 속성이면 거짓이 된다 | 대소문자를 가리지 않고 `true`인 글자만 참으로 바꾼다 |
 
-<html>
-<body>
-    <h2>회원 정보</h2>
-    <p>아이디:
-        <jsp:getProperty name="member"
-            property="id" /></p>
-    <p>이름:
-        <jsp:getProperty name="member"
-            property="name" /></p>
-    <p>이메일:
-        <jsp:getProperty name="member"
-            property="email" /></p>
-</body>
-</html>
-```
-
-### property="*" 자동 바인딩
-
-form 파라미터 이름과 빈 속성 이름이 같으면 `property="*"`로 한 번에 설정할 수 있다.
-
-```jsp
-<%-- form에서 id, name, email 전송 시 --%>
-<jsp:useBean id="member"
-    class="com.bean.MemberBean"
-    scope="page" />
-<jsp:setProperty name="member"
-    property="*" />
-```
-
-```
-  property="*" 동작 원리
-
-  form 전송 파라미터
-  ┌──────────────────┐
-  │ id=hong          │
-  │ name=홍길동       │
-  │ email=hong@..    │
-  └────────┬─────────┘
-           │ property="*"
-           ▼
-  MemberBean
-  ┌──────────────────┐
-  │ setId("hong")    │
-  │ setName("홍길동") │
-  │ setEmail("hong") │
-  └──────────────────┘
-```
+마지막 줄은 체크박스에서 만난다. `value`를 적지 않은 체크박스를 고르면 `on`이 온다. 골랐는데 거짓이 되므로, 고른 것을 참으로 받으려면 `value="true"`를 적어야 한다. 고르지 않으면 매개변수가 오지 않아 세터를 부르지 않는다. 세션에 담아 둔 빈처럼 이미 참인 것을 다시 쓰면 참이 그대로 남는다.
 
 {{< callout type="warning" >}}
-`property="*"`를 사용할 때는 **form 파라미터 이름과 빈 속성 이름이 정확히 일치**해야 한다. 이름이 다르면 해당 속성은 설정되지 않는다.
+`property="*"`는 폼에 칸이 있는지를 보지 않는다. `OrderForm`에 `setPrice`를 더하면, 폼에 가격 칸이 없어도 주소에 `price=1`을 붙인 요청이 가격을 바꾼다. 셋째 원리의 다른 쪽이다. 서버가 정할 값은 폼을 받는 빈에 두지 않는다. 받을 것만 가진 클래스를 따로 두면, 맞출 이름이 없어 들어올 길도 없다.
 {{< /callout >}}
 
 ---
 
-## 6. useBean의 scope 속성
+## 5. 꺼내어 적기
 
-useBean으로 생성한 빈의 scope에 따라 접근 가능한 범위가 달라진다.
+`<jsp:getProperty>`는 게터를 불러 받은 값을 글자로 바꿔 그 자리에 적는다. 같은 일을 식으로도 할 수 있다.
 
-| scope | 접근 범위 | 유지 기간 |
-|:-----|:-----|:-----|
-| page | 현재 JSP 페이지 | 페이지 요청 동안 |
-| request | forward/include된 페이지 | 같은 요청 동안 |
-| session | 같은 브라우저 | 세션 유지 동안 |
-| application | 모든 사용자 | 서버 재시작 전까지 |
+| 견줄 것 | `<jsp:getProperty>` | `${order.item}` | 왜 |
+|:----|:----|:----|:---|
+| 앞에 있어야 할 것 | `<jsp:useBean>`처럼 이름을 알리는 태그 | 없다 | 태그는 앞에서 알려 둔 이름만 쓴다. 식은 요청을 처리할 때 범위에서 이름을 찾는다 |
+| 게터가 `null`을 돌려줄 때 | `null`이라는 글자가 나온다 | 아무것도 나오지 않는다 | 앞은 자바에서 글자로 바꾸는 방법을 따르고, 뒤는 `null`을 빈 글자로 바꾼다 |
+| 속성의 속성 | 꺼낼 수 없다 | `${order.buyer.name}`처럼 이어 적는다 | 앞은 이름 하나만 받는다 |
+| HTML의 특별한 글자 | 바꾸지 않는다 | 바꾸지 않는다 | 둘 다 값을 있는 그대로 적는다 |
 
-### scope별 동작 예시
-
-```jsp
-<%-- page: 현재 페이지에서만 --%>
-<jsp:useBean id="pageBean"
-    class="com.bean.MemberBean"
-    scope="page" />
-
-<%-- request: forward된 곳에서도 사용 --%>
-<jsp:useBean id="reqBean"
-    class="com.bean.MemberBean"
-    scope="request" />
-
-<%-- session: 로그인 정보 등 --%>
-<jsp:useBean id="loginUser"
-    class="com.bean.MemberBean"
-    scope="session" />
-```
-
-```
-  scope별 빈 접근 범위
-
-  page     현재 JSP만
-           ┌──────┐
-           │ A.jsp │
-           └──────┘
-
-  request  forward 포함
-           ┌──────┐    ┌──────┐
-           │ A.jsp │ ─► │ B.jsp │
-           └──────┘    └──────┘
-
-  session  같은 브라우저의 모든 JSP
-           ┌──────────────────┐
-           │ 로그인~로그아웃    │
-           │ 동안 모든 페이지   │
-           └──────────────────┘
-```
+1절의 화면이 두 값을 다르게 적은 까닭이 마지막 줄에 있다. `count`는 `int`라 수만 나온다. `item`은 보낸 사람이 정한 글자라, 태그가 들어 있으면 문서의 일부가 된다. 그래서 `<c:out>`을 거친다.
 
 ---
 
-## 요약
+## 6. 값을 실어 끼우고 넘기기
 
-### 액션 태그 비교
+`<jsp:include>`와 `<jsp:forward>`는 서블릿에서 `RequestDispatcher`로 하던 일을 태그로 적은 것이다. `page`에 적은 경로는 이 JSP의 자리에서 찾고, `/`로 시작하면 애플리케이션의 맨 위에서 찾는다. 다음은 1절의 화면이 끼우는 `header.jsp`다.
 
-| 액션 태그 | 대체하는 자바 코드 | 용도 |
-|:-----|:-----|:-----|
-| `<jsp:include>` | `RequestDispatcher.include()` | 페이지 포함 |
-| `<jsp:forward>` | `RequestDispatcher.forward()` | 페이지 이동 |
-| `<jsp:useBean>` | `new 클래스()` | 빈 객체 생성 |
-| `<jsp:setProperty>` | `bean.setXxx()` | 속성 설정 |
-| `<jsp:getProperty>` | `bean.getXxx()` | 속성 조회 |
+```jsp
+<%@ page
+  contentType="text/html; charset=UTF-8"
+  pageEncoding="UTF-8"
+  session="false" %>
+<%@ taglib prefix="c"
+  uri="jakarta.tags.core" %>
+<h1>
+  <c:out value="${param.title}" />
+</h1>
+```
 
-### 인클루드 방식 비교
+`<jsp:param>`은 받는 쪽이 보는 요청 매개변수에 하나를 더한다. 요청 매개변수는 이름 하나에 값이 여럿일 수 있는데, 같은 이름이 이미 있으면 더한 것이 앞에 온다. `${param.title}`은 그 가운데 첫 값을 쓴다. 그래서 브라우저가 `title`을 보냈더라도 "주문 확인"이 나온다. 끼우기가 끝나면 더한 것은 사라진다.
 
-| 구분 | 액션 태그 | 디렉티브 태그 |
-|:-----|:-----|:-----|
-| 처리 시점 | 요청 시 | 변환 시 |
-| 파일 생성 | 각각 별도 | 하나로 합침 |
-| 데이터 전달 | `<jsp:param>` 가능 | 불가 |
-| 적합 용도 | 레이아웃 모듈화 | 공통 코드 삽입 |
+넘길 때도 같다. 다음은 본보기 주문을 보여 주는 `sample.jsp`다.
+
+```jsp
+<jsp:forward page="/confirm.jsp">
+  <jsp:param name="item"
+    value="pen" />
+  <jsp:param name="count" value="1" />
+</jsp:forward>
+```
+
+받는 `confirm.jsp`가 1절의 화면이다. `property="*"`가 `pen`과 1을 채운다. 배열이 아닌 속성에는 이때도 첫 값이 들어간다. 요청 매개변수에는 그 값을 누가 정했는지 적혀 있지 않다. 받는 쪽을 고치지 않고 쓸 수 있어 편하지만, 믿을 값을 싣기에는 맞지 않는다.
+
+| 견줄 것 | `<jsp:param>` | 요청 속성 | 왜 |
+|:----|:----|:----|:---|
+| 실을 수 있는 것 | 글자 | 객체 | 요청 매개변수는 글자다 |
+| 브라우저도 보낼 수 있는가 | 있다 | 없다 | 요청 매개변수는 주소와 본문에서도 온다 |
+| 맞는 것 | 제목처럼 누가 바꿔도 해가 없는 값 | 서버가 확인한 결과 | 속성은 서버의 코드만 담을 수 있다 |
+
+로그인을 확인한 뒤 이름을 `<jsp:param>`으로 넘기고 받는 화면이 그 이름만 보고 믿으면, 화면의 주소에 이름을 붙여 바로 부른 요청도 믿게 된다.
+
+`<jsp:forward>`는 서블릿에서 부르는 `forward`와 하나가 다르다. 메서드는 부른 뒤 돌아오지만, 태그는 그 자리에서 화면을 끝낸다. 뒤에 적은 것은 돌지 않는다. 버퍼에 있던 것을 버리고 넘기는 것, 응답이 커밋된 뒤에는 넘기지 못하는 것은 같다.
+
+`<jsp:param>`에 한글을 적으면 요청의 문자 인코딩이 관여한다. 컨테이너가 이름과 값을 인코딩해 실어야 할 때 그것을 쓰기 때문이다. JSP 파일을 읽는 `pageEncoding`과는 다른 것이라, 정해 두지 않으면 한글이 깨질 수 있다. `web.xml`의 다음 설정이 애플리케이션의 기본값을 정한다.
+
+```xml
+<request-character-encoding>
+  UTF-8
+</request-character-encoding>
+```
+
+{{< callout type="warning" >}}
+`page`에는 식을 적을 수 있지만, `page="${param.view}"`처럼 요청에서 온 글자를 그대로 적지 않는다. 서버 안에서 부르는 것이라 `/WEB-INF` 아래도 열린다. 보낸 쪽이 고를 수 있게 하려면, 받은 이름을 정해 둔 경로 가운데 하나로 바꾼다.
+{{< /callout >}}
+
+---
+
+## 7. 태그에 맡길 일과 맡기지 않을 일
+
+자바 코드가 보이지 않는다고 화면의 일만 남은 것은 아니다. 1절의 화면은 요청을 읽고, 객체를 만들고, 값을 바꿔 넣는다. `count=abc`가 오면 그 자리에서 예외가 난다. `<jsp:setProperty>`에는 바꾸지 못한 값을 따로 받아, 무엇이 틀렸는지 알리는 자리가 없다.
+
+| 하고 싶은 일 | 액션 태그로 | 서블릿과 식으로 | 왜 |
+|:----|:----|:----|:---|
+| 요청 값을 객체에 담기 | `<jsp:useBean>`과 `<jsp:setProperty>` | 서블릿이 읽어 확인하고 요청 속성에 담는다 | 틀린 값에 답을 고르는 것은 그리기 전의 일이다 |
+| 갈 곳 고르기 | `<jsp:forward>` | 서블릿이 고른다 | 판단은 화면에 두지 않는다 |
+| 값 적기 | `<jsp:getProperty>` | `<c:out>`과 식 | 이름을 알리는 태그가 필요 없다 |
+| 조각 끼우기 | `<jsp:include>` | 그대로 쓴다 | 화면을 이루는 일이다 |
+
+서블릿이 `order`라는 이름으로 요청 속성에 담아 넘기면, 1절의 화면에서 `<jsp:setProperty>`를 뺀다. 남겨 두면 요청 매개변수가 서블릿이 담은 값을 덮는다. 수량도 `${order.count}`로 적으면 `<jsp:useBean>`까지 뺄 수 있다. `<jsp:getProperty>`를 그대로 쓰려면 `<jsp:useBean>`이 이름을 알려 주어야 하는데, 이때는 담긴 것을 찾아 쓰고 새로 만들지 않는다. 둘째 원리 때문이다.
+
+---
+
+## 8. 요청 둘을 따라가기
+
+1절의 화면이 `confirm.jsp`이고 6절의 설정이 있다고 하자. 처음 요청은 `/confirm.jsp?item=pen&count=`다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 찾기 | 요청 범위에 `order`가 없어 새로 만들어 담는다 | 앞에서 담은 쪽이 없다 |
+| 채우기 | `setItem`만 부른다 | `count`는 비어 있어 처음 값 1이 남는다 |
+| 끼우기 | `header.jsp`가 제목을 적는다 | `title`은 이때만 보인다 |
+| 적기 | `pen`과 1을 적는다 | 식과 태그가 같은 객체를 본다 |
+
+다음 요청은 `/sample.jsp?item=eraser`다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 넘기기 | `item`과 `count`를 더해 `confirm.jsp`로 넘긴다 | `sample.jsp`는 여기서 끝난다 |
+| 찾기 | `order`를 새로 만들어 담는다 | 다른 요청이라 앞의 것은 없다 |
+| 채우기 | `item`에 `pen`을 넣는다 | 값이 둘이고, 더한 `pen`이 `eraser`보다 앞에 온다 |
+| 적기 | `pen`과 1을 적는다 | `count`는 더한 것 하나뿐이다 |
+
+자바 코드를 적지 않아도 정해진 코드가 돌고(첫째 원리), 객체는 찾아서 없을 때만 만들며(둘째 원리), 요청 매개변수는 이름이 같은 속성으로 들어간다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| 표준 액션 | 접두사가 `jsp`인 태그. 정해진 코드로 옮겨진다 | JSP가 스스로 정해 둔 것이라 지시자가 필요 없다 |
+| 자바 빈 | 약속한 이름의 `public` 게터와 세터로 속성을 드러내는 객체 | 태그와 식이 이름만으로 메서드를 찾는다 |
+| `<jsp:useBean>` | 정한 범위에서 찾는다. `class`를 적었으면, 없을 때 만들어 담는다 | 앞에서 담은 것을 이어 쓸 수 있다. 만들려면 인자 없는 생성자가 있어야 한다 |
+| `<jsp:setProperty>` | 요청 매개변수나 적은 값을 세터로 넣는다. 비어 있는 매개변수는 넣지 않는다 | 글자를 속성의 타입으로 바꾸는 일을 맡는다 |
+| `property="*"` | 요청 매개변수마다 이름이 같고 세터가 있는 속성을 찾아 채운다 | 보낸 쪽이 이름을 고를 수 있어, 받을 속성만 둔다 |
+| `<jsp:getProperty>` | 게터의 값을 있는 그대로 적는다 | 남이 정한 글자는 `<c:out>`을 거친다 |
+| `<jsp:include>` | 다른 자원의 출력을 그 자리에 끼우고 이어서 그린다 | 되풀이되는 부분을 한곳에 둔다 |
+| `<jsp:param>` | 끼우거나 넘기는 동안만 요청 매개변수를 더한다 | 받는 쪽이 읽는 방법이 그대로다. 믿을 값은 요청 속성에 담는다 |
+| `<jsp:forward>` | 넘기고 이 화면을 끝낸다 | 뒤에 적은 것은 돌지 않는다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **표준 액션**: JSP 명세가 정해 둔 태그. 접두사가 `jsp`다
+- **커스텀 액션**: 라이브러리가 더한 태그. `taglib` 지시자로 묶음을 알려야 쓸 수 있다
+- **자바 빈**: 약속한 이름의 메서드로 속성을 드러내는 객체
+- **속성(프로퍼티)**: 게터와 세터의 이름에서 드러나는 빈의 값. 요청이나 세션에 담는 속성과는 다르다
+- **게터, 세터**: 속성을 읽는 메서드와 바꾸는 메서드
+{{< /callout >}}
