@@ -1,7 +1,9 @@
 ---
-title: "19. 마이바티스 프레임워크"
+title: "18. 마이바티스 프레임워크"
 date: 2026-03-14
-weight: 19
+weight: 18
+aliases:
+  - /education/java/web-programming/19-mybatis/
 ---
 
 마이바티스(MyBatis) 프레임워크의 개념과 설정, 동적 SQL 작성법을 다룬다.

@@ -1,9 +1,11 @@
 ---
-title: "18. 스프링 JDBC 기능"
+title: "17. 스프링 JDBC 기능"
 description: "JDBC의 되풀이를 템플릿에 맡기고 달라지는 조각만 건네는 방법. 행을 값으로 옮기기, 하나를 찾기, 뜻으로 나눈 예외"
 summary: "템플릿을 손으로 만들어 보기, JdbcTemplate과 RowMapper, 0행과 여러 행, 이름으로 건네는 값, DataAccessException, 연결을 빌리는 때"
 date: 2026-03-12
-weight: 18
+weight: 17
+aliases:
+  - /education/java/web-programming/18-spring-jdbc/
 ---
 
 JDBC로 조회하려면 연결을 빌리고, 문장을 만들고, 필요한 값을 넣고, 결과를 읽고, 모두 닫아야 한다. 무엇을 조회하든 이 차례는 같다. 변경할 때도 빌리고 준비하고 닫는 차례는 같고, 실행해서 결과를 받는 방법이 다르다. 스프링 JDBC는 같은 부분을 `JdbcTemplate`이라는 객체에 모아 두었다. 이 장은 그런 객체를 작게 만들어 본 다음, `JdbcTemplate`이 무엇을 맡고 무엇을 남기는지 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄인다. 원리는 셋이다.

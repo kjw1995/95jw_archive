@@ -28,12 +28,12 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [스프링 의존성 주입과 제어 역전](14-spring-di-ioc) | 조립 코드와 스프링 컨테이너, XML 빈 설정, 생성자와 세터로 넣기, value와 ref, 잘못 적은 설정이 드러나는 때 |
 | [스프링 AOP 기능](15-spring-aop) | 손으로 만드는 프록시, 포인트컷과 어드바이스, 끼우는 때 다섯, 두 가지 프록시, 끼워지지 않는 자기 호출과 겹치는 차례 |
 | [스프링 MVC 기능](16-spring-mvc) | 손으로 만드는 프론트 컨트롤러, 핸들러를 찾고 부르는 부품들, 모델과 뷰, 예외가 가는 길, DispatcherServlet의 등록과 두 컨테이너 |
-| [스프링 JDBC 기능](18-spring-jdbc) | 손으로 만드는 템플릿, 행을 객체로 옮기는 콜백, 하나를 찾을 때, 이름으로 건네는 값, 뜻으로 나눈 예외, 연결을 빌리는 때 |
-| [마이바티스 프레임워크](19-mybatis) | SqlSession, 동적 SQL, 매퍼 XML |
-| [스프링 트랜잭션](20-spring-transaction) | @Transactional, 전파 규칙, 격리 레벨 |
-| [스프링 애너테이션 기능](21-spring-annotations) | @Controller, @RequestParam, @Autowired |
-| [메이븐 사용법](22-maven) | pom.xml, 의존성 관리, log4j |
-| [스프링 여러 가지 기능](23-spring-features) | 파일 업로드, 이메일, 인터셉터, 다국어 |
-| [스프링 REST API](24-spring-rest-api) | @RestController, @PathVariable, ResponseEntity |
-| [스프링 부트](25-spring-boot) | 자동 설정, 타임리프, 그레이들, @Mapper |
+| [스프링 JDBC 기능](17-spring-jdbc) | 손으로 만드는 템플릿, 행을 객체로 옮기는 콜백, 하나를 찾을 때, 이름으로 건네는 값, 뜻으로 나눈 예외, 연결을 빌리는 때 |
+| [마이바티스 프레임워크](18-mybatis) | SqlSession, 동적 SQL, 매퍼 XML |
+| [스프링 트랜잭션](19-spring-transaction) | @Transactional, 전파 규칙, 격리 레벨 |
+| [스프링 애너테이션 기능](20-spring-annotations) | @Controller, @RequestParam, @Autowired |
+| [메이븐 사용법](21-maven) | pom.xml, 의존성 관리, log4j |
+| [스프링 여러 가지 기능](22-spring-features) | 파일 업로드, 이메일, 인터셉터, 다국어 |
+| [스프링 REST API](23-spring-rest-api) | @RestController, @PathVariable, ResponseEntity |
+| [스프링 부트](24-spring-boot) | 자동 설정, 타임리프, 그레이들, @Mapper |
 | [JNDI](jndi) | 네이밍 서비스, DataSource |

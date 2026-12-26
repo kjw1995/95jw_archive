@@ -1,7 +1,9 @@
 ---
-title: "25. 스프링 부트 사용하기"
+title: "24. 스프링 부트 사용하기"
 date: 2026-03-25
-weight: 25
+weight: 24
+aliases:
+  - /education/java/web-programming/25-spring-boot/
 ---
 
 스프링 부트의 개념과 특징, 타임리프, 그레이들, 마이바티스 연동 방법을 다룬다.

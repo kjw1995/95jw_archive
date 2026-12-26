@@ -1,7 +1,9 @@
 ---
-title: "23. 스프링에서 지원하는 여러 가지 기능"
+title: "22. 스프링에서 지원하는 여러 가지 기능"
 date: 2026-03-23
-weight: 23
+weight: 22
+aliases:
+  - /education/java/web-programming/23-spring-features/
 ---
 
 스프링의 파일 업로드, 이메일 전송, 인터셉터(다국어 지원) 기능을 다룬다.

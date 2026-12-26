@@ -1,7 +1,7 @@
 ---
 title: JNDI (Java Naming and Directory Interface)
 date: 2025-12-28
-weight: 5
+weight: 25
 ---
 
 JNDI는 Java 애플리케이션에서 네이밍 및 디렉터리 서비스에 접근하기 위한 표준 API입니다.

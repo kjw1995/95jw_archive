@@ -1,7 +1,9 @@
 ---
-title: "21. 스프링 애너테이션 기능"
+title: "20. 스프링 애너테이션 기능"
 date: 2026-03-17
-weight: 21
+weight: 20
+aliases:
+  - /education/java/web-programming/21-spring-annotations/
 ---
 
 스프링 애너테이션을 이용한 빈 등록, 요청 매핑, 의존성 주입 방법을 다룬다.

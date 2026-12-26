@@ -1,7 +1,9 @@
 ---
-title: "20. 스프링 트랜잭션"
+title: "19. 스프링 트랜잭션"
 date: 2026-03-16
-weight: 20
+weight: 19
+aliases:
+  - /education/java/web-programming/20-spring-transaction/
 ---
 
 스프링의 트랜잭션 개념과 속성, 애너테이션 기반 트랜잭션 적용 방법을 다룬다.

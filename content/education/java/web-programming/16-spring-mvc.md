@@ -3,7 +3,7 @@ title: "16. 스프링 MVC 기능"
 description: "요청을 받는 서블릿 하나가 일을 나눠 맡기는 구조. 찾기와 부르기, 결과와 화면의 구별, 예외가 가는 길"
 summary: "프론트 컨트롤러를 손으로 만들어 보기, HandlerMapping과 HandlerAdapter, 모델과 ViewResolver, 예외 처리, DispatcherServlet의 등록"
 date: 2026-03-09
-weight: 17
+weight: 16
 ---
 
 화면마다 서블릿을 두면, 요청을 읽고 화면으로 넘기는 코드가 서블릿마다 되풀이된다. 요청을 서블릿 하나가 받게 하면 그 코드를 한 번만 적는다. 이런 서블릿을 프론트 컨트롤러라 한다. 스프링 MVC의 `DispatcherServlet`이 그것이다. 이 장은 프론트 컨트롤러를 작게 만들어 본 다음, `DispatcherServlet`이 같은 일을 어떻게 나눠 맡기는지 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄인다. 원리는 셋이다.

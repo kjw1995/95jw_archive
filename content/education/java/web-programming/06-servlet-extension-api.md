@@ -3,7 +3,7 @@ title: "06. 서블릿 확장 API 사용하기"
 description: "한 요청을 여럿이 나눠 처리하는 방법. forward와 include와 리다이렉트, 속성과 범위, ServletContext와 설정값"
 summary: "RequestDispatcher와 sendRedirect의 차이, 요청과 세션과 애플리케이션 범위의 속성, 초기화 매개변수"
 date: 2026-02-19
-weight: 7
+weight: 6
 ---
 
 서블릿 하나가 모든 일을 하지는 않는다. 값을 마련하는 서블릿과 화면을 그리는 JSP가 나뉘고, 처리를 마친 서블릿이 다른 화면으로 보내기도 한다. 나누고 나면 두 가지를 정해야 한다. 다음 차례를 누가 부르는지, 그리고 앞에서 만든 값을 뒤에서 어떻게 받는지다. 이 장은 이 두 물음에 서블릿 API가 주는 답을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄이고 접근 제어자는 필요한 것만 남긴다. 원리는 셋이다.

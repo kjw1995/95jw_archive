@@ -1,7 +1,9 @@
 ---
-title: "22. 메이븐 사용법"
+title: "21. 메이븐 사용법"
 date: 2026-03-22
-weight: 22
+weight: 21
+aliases:
+  - /education/java/web-programming/22-maven/
 ---
 
 메이븐(Maven)을 이용한 프로젝트 빌드, 의존성 관리, 로깅(log4j) 설정 방법을 다룬다.

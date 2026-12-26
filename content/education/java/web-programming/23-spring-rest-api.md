@@ -1,7 +1,9 @@
 ---
-title: "24. 스프링 REST API 사용하기"
+title: "23. 스프링 REST API 사용하기"
 date: 2026-03-24
-weight: 24
+weight: 23
+aliases:
+  - /education/java/web-programming/24-spring-rest-api/
 ---
 
 스프링에서 REST API를 구현하는 방법과 관련 애너테이션을 다룬다.
