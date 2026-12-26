@@ -27,7 +27,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [스프링 프레임워크 시작하기](13-spring-framework-intro) | 서블릿에 남은 되풀이를 옮기는 세 자리, 제어의 역전과 주입, 프록시로 끼우는 AOP, 요청을 나누는 DispatcherServlet |
 | [스프링 의존성 주입과 제어 역전](14-spring-di-ioc) | 조립 코드와 스프링 컨테이너, XML 빈 설정, 생성자와 세터로 넣기, value와 ref, 잘못 적은 설정이 드러나는 때 |
 | [스프링 AOP 기능](15-spring-aop) | 손으로 만드는 프록시, 포인트컷과 어드바이스, 끼우는 때 다섯, 두 가지 프록시, 끼워지지 않는 자기 호출과 겹치는 차례 |
-| [스프링 MVC 기능](16-spring-mvc) | DispatcherServlet, 요청 처리 흐름 |
+| [스프링 MVC 기능](16-spring-mvc) | 손으로 만드는 프론트 컨트롤러, 핸들러를 찾고 부르는 부품들, 모델과 뷰, 예외가 가는 길, DispatcherServlet의 등록과 두 컨테이너 |
 | [스프링 JDBC 기능](18-spring-jdbc) | JdbcTemplate, RowMapper, DataSource |
 | [마이바티스 프레임워크](19-mybatis) | SqlSession, 동적 SQL, 매퍼 XML |
 | [스프링 트랜잭션](20-spring-transaction) | @Transactional, 전파 규칙, 격리 레벨 |
