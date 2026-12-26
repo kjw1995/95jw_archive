@@ -1,380 +1,393 @@
 ---
 title: "15. 스프링 AOP 기능"
+description: "여러 메서드에 걸친 일을 한곳에 적고 끼우는 방법. 대신 서는 프록시, 어디에와 무엇을의 구별, 끼워지지 않는 호출"
+summary: "프록시를 손으로 만들어 보기, 애스펙트와 포인트컷과 어드바이스, 다섯 가지 어드바이스, 두 가지 프록시, 자기 호출과 겹치는 차례"
 date: 2026-03-09
 weight: 16
 ---
 
-관점 지향 프로그래밍(AOP)의 개념과 스프링에서 AOP를 구현하는 방법을 다룬다.
+걸린 시간을 기록하는 일은 주문을 적는 규칙과 상관이 없다. 그런데 메서드마다 같은 코드가 앞뒤로 붙는다. 권한을 살피거나 트랜잭션을 여닫는 일도 그렇다. 이렇게 여러 곳에 걸치는 일을 관심사로 묶어 따로 적고, 필요한 자리에 끼우는 방법이 관점 지향 프로그래밍(AOP)이다. 스프링은 그것을 객체 하나를 더 세워서 한다. 이 장은 그 객체를 손으로 만들어 본 다음, 스프링이 대신 만들게 한다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄인다. 원리는 셋이다.
+
+첫째, **끼우는 일은 대신 서는 객체가 한다.** 부르는 쪽은 원래 객체가 아니라 그것을 감싼 프록시를 부른다.
+
+둘째, **어디에 끼울지와 무엇을 할지를 따로 적는다.** 그래서 한 번 적은 일을 여러 메서드에 끼울 수 있다.
+
+셋째, **프록시를 지난 호출에만 끼워진다.** 원래 객체가 자기 메서드를 부르면 그 호출은 프록시를 지나지 않는다.
 
 ---
 
-## 1. 관점 지향 프로그래밍의 등장
+## 1. 여러 메서드에 걸치는 일
 
-애플리케이션에는 **주기능**(비즈니스 로직)과 **보조 기능**(로깅, 트랜잭션, 보안 등)이 함께 존재한다. 보조 기능은 여러 클래스에 걸쳐 반복되므로 코드 중복이 생기고, 수정 시 여러 곳을 함께 고쳐야 한다.
+주문을 적는 역할과 그 구현이다.
 
-**AOP(Aspect-Oriented Programming)** 는 주기능과 보조 기능을 분리한 뒤, 보조 기능을 원하는 주기능에 선택적으로 적용하는 프로그래밍 방식이다.
+```java
+interface Orders {
+  void place(String item, int count);
 
+  void placeAll(List<String> items);
+
+  int size();
+}
+
+class BasicOrders implements Orders {
+  private final List<String> orders =
+    new CopyOnWriteArrayList<>();
+
+  public void place(
+      String item, int count) {
+    if (count < 1) {
+      throw new
+        IllegalArgumentException();
+    }
+    orders.add(item + " " + count);
+  }
+
+  public void placeAll(
+      List<String> items) {
+    for (String item : items) {
+      place(item, 1);
+    }
+  }
+
+  public int size() {
+    return orders.size();
+  }
+}
 ```
-  AOP 적용 전       AOP 적용 후
 
-  ┌──────────┐    ┌──────────┐
-  │ ServiceA │    │ ServiceA │
-  │ 로깅      │    │ 주기능만  │
-  │ 트랜잭션   │    └──────────┘
-  │ 주기능    │
-  └──────────┘    ┌──────────┐
-  ┌──────────┐    │ ServiceB │
-  │ ServiceB │    │ 주기능만  │
-  │ 로깅      │    └──────────┘
-  │ 트랜잭션   │
-  │ 주기능    │    ┌──────────┐
-  └──────────┘    │ Aspect   │
-                  │ 로깅      │
-                  │ 트랜잭션   │
-                  └──────────┘
-```
+메서드마다 걸린 시간을 기록하려 한다. 적을 수 있는 자리는 셋이다.
 
-### AOP의 장점
+| 적는 자리 | 메서드가 늘면 | 업무 코드 | 왜 |
+|:----|:----|:----|:---|
+| 메서드의 몸 | 늘어난 메서드에 또 적는다 | 고친다 | 기록과 업무가 한 메서드에 섞인다 |
+| `Orders`를 구현해 `BasicOrders`를 감싸는 클래스 | 감싸는 클래스에 또 적는다 | 고치지 않는다 | 역할이 같아 대신 설 수 있지만, 메서드마다 하나씩 적는다 |
+| 인터페이스의 호출이 모두 모이는 메서드 하나 | 그대로다 | 고치지 않는다 | 어느 메서드를 불렀는지를 값으로 받는다 |
 
-| 장점 | 설명 |
-|:-----|:-----|
-| 코드 중복 제거 | 보조 기능을 한 곳에서 관리 |
-| 가독성 향상 | 주기능 코드에만 집중 가능 |
-| 유지보수 용이 | 보조 기능 변경 시 Aspect만 수정 |
-| 선택적 적용 | 원하는 메서드에만 보조 기능 적용 |
+둘째 자리에서 업무와 기록은 갈라졌다. 셋째 자리는 되풀이까지 없앤다. 그런 자리를 자바가 마련해 준다.
 
 ---
 
-## 2. AOP 관련 용어
+## 2. 대신 서는 객체를 손으로 만들기
 
-| 용어 | 설명 |
-|:-----|:-----|
-| Aspect | 구현하고자 하는 보조 기능 |
-| Advice | Aspect의 실제 구현체(클래스) |
-| JoinPoint | Advice를 적용하는 지점 (스프링은 메서드 결합점만 제공) |
-| Pointcut | Advice가 적용되는 대상을 패키지·클래스·메서드 패턴으로 지정 |
-| Target | Advice가 적용되는 클래스 |
-| Weaving | Advice를 주기능에 적용하는 과정 |
+자바는 실행 중에 인터페이스를 구현한 객체를 만들 수 있다. 그 객체를 통해 인터페이스의 메서드를 부르면, 어느 것이든 `InvocationHandler`의 `invoke`로 모인다.
 
+```java
+class TimeHandler
+    implements InvocationHandler {
+  static final System.Logger LOG =
+    System.getLogger("time");
+  private final Object target;
+
+  TimeHandler(Object target) {
+    this.target = target;
+  }
+
+  public Object invoke(Object proxy,
+      Method method, Object[] args)
+      throws Throwable {
+    long start = System.nanoTime();
+    try {
+      return method.invoke(
+        target, args);
+    } catch (
+        InvocationTargetException e) {
+      throw e.getCause();
+    } finally {
+      LOG.log(System.Logger.Level.INFO,
+        System.nanoTime() - start);
+    }
+  }
+}
 ```
-  AOP 용어 관계도
 
-  ┌───────────────────┐
-  │ Aspect (보조 기능) │
-  │ ┌───────────────┐ │
-  │ │ Advice (구현)  │ │
-  │ └──────┬────────┘ │
-  └────────┼──────────┘
-           │ weaving
-           ▼
-  ┌───────────────────┐
-  │ Target (주기능)    │
-  │                   │
-  │ method()←JoinPoint│
-  │ ↑                 │
-  │ Pointcut으로 지정  │
-  └───────────────────┘
+`target`은 감싼 객체이고, `method`는 불린 메서드다. `method.invoke`가 원래의 일을 시킨다. 원래의 메서드가 던진 예외는 다른 예외에 싸여 오므로 꺼내서 다시 던진다. 그래야 부르는 쪽이 프록시가 없을 때와 같은 예외를 받는다.
+
+```java
+class Main {
+  public static void main(
+      String[] args) {
+    Orders orders = (Orders)
+      Proxy.newProxyInstance(
+        Orders.class.getClassLoader(),
+        new Class<?>[] {Orders.class},
+        new TimeHandler(
+          new BasicOrders()));
+
+    orders.place("pen", 2);
+    orders.size();
+  }
+}
 ```
+
+첫째 원리다. `orders`는 `BasicOrders`가 아니지만 `Orders`다. 부르는 코드는 그대로인데 두 번의 호출이 모두 기록된다. `TimeHandler`에는 `Orders`라는 이름이 없어서, 다른 인터페이스에도 쓸 수 있다.
+
+남은 일이 둘 있다. 감쌀 객체마다 프록시를 만드는 코드를 적어야 하고, `size`는 빼고 `place`만 기록하려면 `invoke` 안에서 메서드의 이름을 견줘야 한다. 이 둘을 스프링이 맡는다.
 
 ---
 
-## 3. 스프링 API를 이용한 AOP 구현
+## 3. 어디에와 무엇을 따로 적기
 
-스프링에서 AOP를 구현하는 방법은 **스프링 API**를 이용하는 방법과 **애너테이션**을 이용하는 방법이 있다. 먼저 스프링 API 방식의 구현 과정을 살펴본다.
-
-```
-  ① Target 클래스 지정
-        │
-        ▼
-  ② Advice 클래스 작성
-        │
-        ▼
-  ③ XML에 Pointcut 설정
-        │
-        ▼
-  ④ Advisor 설정
-  (Advice + Pointcut 결합)
-        │
-        ▼
-  ⑤ ProxyFactoryBean으로
-  Target에 Advice 적용
-        │
-        ▼
-  ⑥ getBean()으로 사용
-```
-
----
-
-## 4. Advice 인터페이스
-
-스프링 API에서 제공하는 Advice 인터페이스는 메서드 실행 시점에 따라 네 가지로 나뉜다.
-
-| 인터페이스 | 실행 시점 | 설명 |
-|:-----|:-----|:-----|
-| `MethodBeforeAdvice` | 메서드 실행 **전** | 사전 검증, 로깅 등 |
-| `AfterReturningAdvice` | 메서드 실행 **후** | 결과 로깅, 후처리 등 |
-| `ThrowsAdvice` | 예외 발생 시 | 예외 로깅, 알림 등 |
-| `MethodInterceptor` | 전/후 + 예외 **모두** | 가장 범용적 |
-
-### MethodBeforeAdvice
+같은 일을 스프링의 AOP로 적는다.
 
 ```java
-public class LoggingAdvice
-        implements MethodBeforeAdvice {
+@Aspect
+class TimeAspect {
+  static final System.Logger LOG =
+    System.getLogger("time");
 
-    @Override
-    public void before(
-            Method method,    // 실행된 메서드
-            Object[] args,    // 메서드 인자
-            Object target     // 대상 객체
-    ) throws Throwable {
-        System.out.println(
-            "[LOG] " + method.getName() + " 호출"
-        );
+  @Pointcut("execution("
+    + "* com.example.Orders.*(..))")
+  void orders() {}
+
+  @Around("orders()")
+  public Object measure(
+      ProceedingJoinPoint point)
+      throws Throwable {
+    long start = System.nanoTime();
+    try {
+      return point.proceed();
+    } finally {
+      LOG.log(System.Logger.Level.INFO,
+        System.nanoTime() - start);
     }
+  }
 }
 ```
 
-### AfterReturningAdvice
+둘째 원리가 이 클래스에 그대로 드러난다. `orders`에는 어디에 끼울지만 있고, `measure`에는 무엇을 할지만 있다. 이름은 이렇게 부른다.
 
-```java
-public class AfterLogAdvice
-        implements AfterReturningAdvice {
+| 이름 | 뜻 | 이 예에서 | 왜 |
+|:----|:----|:----|:---|
+| 조인 포인트 | 끼울 수 있는 지점 | 프록시를 거쳐 실행되는 빈의 메서드 | 스프링은 프록시로 끼우므로 메서드의 실행만 지점이 된다 |
+| 포인트컷 | 조인 포인트 가운데 고르는 조건 | `orders`에 적은 식 | 고르는 일을 떼어 놓으면 여러 곳에서 다시 쓴다 |
+| 어드바이스 | 고른 지점에서 할 일 | `measure` | 어디에 끼워지는지 몰라도 된다 |
+| 애스펙트 | 포인트컷과 어드바이스를 묶은 것 | `TimeAspect` | 한 관심사의 두 조각을 함께 둔다 |
+| 대상 | 프록시가 감싼 객체 | `BasicOrders` 객체 | 원래의 일은 이쪽이 한다 |
+| 위빙 | 어드바이스를 대상에 끼우는 일 | 프록시로 감싸기 | 끼우는 때와 방법은 도구마다 다르다 |
 
-    @Override
-    public void afterReturning(
-            Object returnValue, // 반환값
-            Method method,      // 실행된 메서드
-            Object[] args,      // 메서드 인자
-            Object target       // 대상 객체
-    ) throws Throwable {
-        System.out.println(
-            "[LOG] " + method.getName() + " 완료"
-        );
-    }
-}
-```
+`execution`의 식은 메서드를 선언하는 모양을 닮았다.
 
-### ThrowsAdvice
+| 조각 | 뜻 | 왜 |
+|:----|:----|:---|
+| 맨 앞의 `*` | 돌려주는 타입은 무엇이든 | `void`나 `int`로 좁힐 수도 있다 |
+| `com.example.Orders` | 이 타입에 선언된 메서드 | 인터페이스를 적으면 구현한 클래스의 그 메서드도 맞는다 |
+| `.*` | 이름은 무엇이든 | `place*`처럼 앞부분만 적을 수도 있다 |
+| `(..)` | 매개변수는 무엇이든 | `(String, ..)`이면 첫 매개변수가 문자열인 것만 고른다 |
 
-```java
-public class ExceptionAdvice
-        implements ThrowsAdvice {
+고르는 기준이 이름만은 아니다. `&&`, `||`, `!`로 묶을 수도 있다.
 
-    public void afterThrowing(
-            Method method,     // 실행된 메서드
-            Object[] args,     // 메서드 인자
-            Object target,     // 대상 객체
-            Exception ex       // 발생한 예외
-    ) {
-        System.out.println(
-            "[예외] " + ex.getMessage()
-        );
-    }
-}
-```
-
-### MethodInterceptor
-
-`invoke()` 메서드 하나로 **before, after, throws** 기능을 모두 수행할 수 있다.
-
-```java
-public class AroundAdvice
-        implements MethodInterceptor {
-
-    @Override
-    public Object invoke(
-            MethodInvocation invocation)
-            throws Throwable {
-
-        // ── before ──
-        System.out.println("[전처리] 시작");
-
-        Object result;
-        try {
-            // 주기능 실행
-            result = invocation.proceed();
-        } catch (Exception e) {
-            // ── throws ──
-            System.out.println("[예외] " + e);
-            throw e;
-        }
-
-        // ── after ──
-        System.out.println("[후처리] 완료");
-        return result;
-    }
-}
-```
-
-```
-  MethodInterceptor 흐름
-
-  invoke() 호출
-       │
-       ▼
-  [전처리 로직]
-       │
-       ▼
-  proceed()→ 주기능 실행
-       │
-       ├─ 정상 → [후처리 로직]
-       │              │
-       │              ▼
-       │          결과 반환
-       │
-       └─ 예외 → [예외 처리]
-                     │
-                     ▼
-                 예외 전파
-```
-
-{{< callout type="info" >}}
-`MethodInterceptor`는 나머지 세 인터페이스의 기능을 모두 포함한다. 여러 시점에 로직이 필요할 때는 `MethodInterceptor`를 사용하면 하나의 클래스로 처리할 수 있다.
-{{< /callout >}}
-
----
-
-## 5. XML 설정을 이용한 AOP 적용
-
-### Target 클래스 작성
-
-```java
-// 인터페이스
-public interface Calculator {
-    int add(int a, int b);
-    int sub(int a, int b);
-}
-
-// 구현체 (Target)
-public class CalculatorImpl
-        implements Calculator {
-
-    @Override
-    public int add(int a, int b) {
-        return a + b;
-    }
-
-    @Override
-    public int sub(int a, int b) {
-        return a - b;
-    }
-}
-```
-
-### XML 설정
-
-```xml
-<beans ...>
-    <!-- 1. Target 빈 -->
-    <bean id="calcTarget"
-        class="com.aop.CalculatorImpl" />
-
-    <!-- 2. Advice 빈 -->
-    <bean id="loggingAdvice"
-        class="com.aop.LoggingAdvice" />
-
-    <!-- 3. Pointcut 설정 (정규식) -->
-    <bean id="calcPointcut"
-      class="org.springframework.aop.support
-             .JdkRegexpMethodPointcut">
-        <property name="pattern"
-            value=".*add.*" />
-    </bean>
-
-    <!-- 4. Advisor = Advice + Pointcut -->
-    <bean id="calcAdvisor"
-      class="org.springframework.aop.support
-             .DefaultPointcutAdvisor">
-        <property name="pointcut"
-            ref="calcPointcut" />
-        <property name="advice"
-            ref="loggingAdvice" />
-    </bean>
-
-    <!-- 5. ProxyFactoryBean -->
-    <bean id="calculator"
-      class="org.springframework.aop.framework
-             .ProxyFactoryBean">
-        <property name="target"
-            ref="calcTarget" />
-        <property name="interceptorNames">
-            <list>
-                <value>calcAdvisor</value>
-            </list>
-        </property>
-    </bean>
-</beans>
-```
-
-### 실행
-
-```java
-ApplicationContext ctx =
-    new ClassPathXmlApplicationContext(
-        "aop.xml"
-    );
-
-Calculator calc =
-    (Calculator) ctx.getBean("calculator");
-
-// add → Pointcut 매칭 → Advice 실행
-calc.add(10, 20);
-// [LOG] add 호출
-// 30
-
-// sub → Pointcut 미매칭 → Advice 미실행
-calc.sub(20, 5);
-// 15
-```
-
-```
-  AOP 프록시 동작 흐름
-
-  클라이언트
-      │
-      │ getBean("calculator")
-      ▼
-  ┌────────────────┐
-  │ Proxy 객체     │
-  │                │
-  │ Pointcut 확인  │
-  │ 패턴 매칭?     │
-  │  │      │     │
-  │ Yes     No    │
-  │  │      └→Target
-  │  ▼            │
-  │ Advice 실행   │
-  │  │            │
-  │  ▼            │
-  │ Target 실행   │
-  └────────────────┘
-```
+| 식 | 고르는 것 | 왜 |
+|:----|:----|:---|
+| `within(com.example..*)` | 이 패키지와 그 아래의 타입에 있는 메서드 | 자리로 고른다. 그 패키지에 새로 둔 빈도 고를 수 있다 |
+| `@annotation(com.example.Timed)` | `@Timed`를 붙인 메서드 | 실행할 메서드에 붙인 표시로 고른다. 인터페이스의 메서드에 붙인 표시는 그것을 구현한 메서드로 이어지지 않는다 |
+| `bean(orders)` | 이름이 `orders`인 빈의 메서드 | 스프링이 더한 식이다. 같은 클래스의 빈이 둘일 때 가를 수 있다 |
 
 {{< callout type="warning" >}}
-Pointcut의 `pattern`은 **정규식**이다. `.*add.*`는 메서드 이름에 "add"가 포함된 모든 메서드에 Advice를 적용한다. 패턴을 너무 넓게 잡으면 의도하지 않은 메서드에도 적용되므로 주의하자.
+포인트컷은 글자다. 메서드의 이름을 바꾸거나 식을 잘못 적으면, 컨테이너는 시작하는데 그 어드바이스만 빠질 수 있다. 업무는 그대로 돌아서 빠진 것이 눈에 띄지 않는다. 반대로 넓게 적은 식은 생각하지 않은 빈까지 감싼다.
 {{< /callout >}}
 
 ---
 
-## 요약
+## 4. 끼우는 때 다섯
 
-| 개념 | 한 줄 정리 |
-|:-----|:-----|
-| AOP | 주기능과 보조 기능을 분리하여 선택적으로 적용 |
-| Aspect | 구현하고자 하는 보조 기능 |
-| Advice | Aspect의 실제 구현 클래스 |
-| JoinPoint | Advice를 적용할 수 있는 지점 |
-| Pointcut | Advice 적용 대상을 정규식으로 지정 |
-| Weaving | Advice를 Target에 적용하는 과정 |
-| `MethodInterceptor` | before/after/throws 모두 처리 |
-| `ProxyFactoryBean` | Target에 Advice를 적용하는 프록시 생성기 |
+`@Around`는 원래의 호출을 통째로 쥔다. 한쪽에만 할 일이 있으면 더 좁은 어드바이스를 쓴다. 표는 어드바이스가 하나일 때다. `@Around`가 여럿 겹치면 바깥쪽은 안쪽에서 돌아온 값과 예외를 받는다.
 
-### Advice 인터페이스 선택 가이드
+| 어드바이스 | 도는 때 | 할 수 있는 것 | 왜 |
+|:----|:----|:----|:---|
+| `@Before` | 원래의 메서드 앞 | 인자를 보고, 예외를 던져 막는다 | 원래의 메서드는 스프링이 이어서 부른다 |
+| `@AfterReturning` | 정상으로 돌아온 뒤 | 돌려준 값을 본다. 다른 값으로 바꿔 돌려주지는 못한다 | 값을 돌려주는 일은 스프링이 한다 |
+| `@AfterThrowing` | 예외가 나온 뒤 | 예외를 본다. 다른 예외를 던질 수는 있지만 없던 일로 하지는 못한다 | 따로 던지지 않으면 원래의 예외가 이어진다 |
+| `@After` | 어느 쪽으로 끝나든 | 뒷정리를 한다 | `finally`와 같은 자리다 |
+| `@Around` | 앞과 뒤 모두 | 부를지 말지, 인자, 돌려줄 값, 예외를 모두 정한다 | 원래의 메서드를 부르는 일을 넘겨받았다 |
 
-| 상황 | 권장 인터페이스 |
-|:-----|:-----|
-| 메서드 실행 전 로직만 필요 | `MethodBeforeAdvice` |
-| 메서드 실행 후 로직만 필요 | `AfterReturningAdvice` |
-| 예외 처리만 필요 | `ThrowsAdvice` |
-| 전/후/예외 모두 처리 | `MethodInterceptor` |
+`@Around`만 성격이 다르다. 앞의 넷은 스프링이 쥔 흐름에 끼어들고, `@Around`는 흐름을 넘겨받는다. 받는 매개변수도 다르다. 불린 메서드와 인자를 알려 주는 `JoinPoint`는 다섯이 모두 받을 수 있지만, 그것에 `proceed`를 더한 `ProceedingJoinPoint`는 `@Around`만 받는다. 호출을 이어 갈지, 돌아온 값과 예외를 어떻게 넘길지도 직접 정해야 한다. 다음은 그것을 잘못한 어드바이스다.
+
+```java
+@Around("orders()")
+public Object broken(
+    ProceedingJoinPoint point) {
+  try {
+    point.proceed();
+  } catch (Throwable e) {
+    LOG.log(System.Logger.Level.ERROR,
+      "주문 실패");
+  }
+  return null;
+}
+```
+
+| 어긋난 것 | 부르는 쪽에서 보이는 것 | 왜 |
+|:----|:----|:---|
+| `proceed`의 값을 버린다 | `size()`가 예외를 던진다. 객체를 돌려주는 메서드였다면 `null`을 받는다 | 프록시는 어드바이스가 돌려준 것을 건넨다. `null`은 `int`가 될 수 없다 |
+| 예외를 삼킨다 | 실패한 주문이 성공한 것처럼 보인다 | 프록시가 정상으로 돌아왔다 |
+
+`proceed`를 아예 부르지 않으면 원래의 메서드는 돌지 않는다. 가진 값을 바로 돌려주는 캐시나 막아야 할 호출을 돌려보내는 검사는 이것을 일부러 쓴다. 여러 번 부를 수도 있다. 부를 때마다 안쪽이 다시 돈다. 실패한 호출을 다시 해 보는 일은 이것으로 만든다.
+
+---
+
+## 5. 스프링이 프록시를 만드는 때
+
+애스펙트도 빈으로 등록하고, 애스펙트를 읽어 끼우는 부품을 `@EnableAspectJAutoProxy`로 더한다.
+
+```java
+@Configuration
+@EnableAspectJAutoProxy
+class AppConfig {
+  @Bean
+  Orders orders() {
+    return new BasicOrders();
+  }
+
+  @Bean
+  TimeAspect timeAspect() {
+    return new TimeAspect();
+  }
+}
+```
+
+`@Aspect`는 애스펙트라는 표시일 뿐, 빈으로 등록하지는 않는다. `@Aspect`라는 표시, 빈 등록, `@EnableAspectJAutoProxy` 가운데 하나라도 빠지면 이 설정에서는 아무것도 끼워지지 않는다.
+
+```text
+┌──────────────────────────────┐
+│ 원래 객체를 만들고 채운다    │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 초기화 콜백을 부른다         │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 어드바이스를 끼울 수 있는    │
+│ 메서드가 있는지 본다         │
+└──────┬────────────────┬──────┘
+       │ 있다           │ 없다
+       ▼                ▼
+┌──────────────┐ ┌─────────────┐
+│ 프록시를     │ │ 원래 객체를 │
+│ 빈으로 둔다  │ │ 빈으로 둔다 │
+└──────────────┘ └─────────────┘
+```
+
+2절에서 손으로 하던 일을 빈마다 컨테이너가 한다. 다른 빈이 `Orders`를 받으면 프록시를 받는다. 받는 코드도, `BasicOrders`도 이 일을 모른다. 넘긴 인자를 보고 고르는 조건은 이때 다 정할 수 없으므로 부를 때 다시 견준다.
+
+프록시를 만드는 방법은 둘이다. 스프링은 대상이 구현한 업무의 인터페이스가 있으면 앞의 것을, 없으면 뒤의 것을 쓴다. 인터페이스가 있어도 뒤의 것을 쓰도록 정할 수 있다.
+
+| 견줄 것 | 인터페이스를 구현한 프록시 | 상속한 프록시 | 왜 |
+|:----|:----|:----|:---|
+| 만드는 것 | 자바의 `Proxy` | 실행 중에 만든 하위 클래스. CGLIB라는 도구를 쓴다 | 대신 서려면 인터페이스를 구현하거나 상속해야 한다 |
+| 받을 수 있는 타입 | 인터페이스 | 인터페이스와 대상 클래스 | 앞의 것은 `BasicOrders`의 하위 타입이 아니다. `BasicOrders`로 받으려는 빈에는 넣을 수 없다 |
+| 끼울 수 있는 메서드 | 인터페이스의 메서드 | 재정의할 수 있는 메서드 | 프록시가 가진 메서드라야 가로챈다 |
+| 만들지 못하는 것 | 인터페이스가 없는 클래스 | `final` 클래스 | 구현할 것도 상속할 것도 없다 |
+
+애노테이션을 쓰지 않고 어드바이스를 인터페이스로 적는 방법도 있다. 앞에서 할 일은 `MethodBeforeAdvice`, 정상으로 돌아온 뒤의 일은 `AfterReturningAdvice`, 예외가 나온 뒤의 일은 `ThrowsAdvice`로 적는다. 호출을 넘겨받는 것은 `MethodInterceptor`다. `@After`에 바로 맞는 것은 없어, `MethodInterceptor`에서 `finally`로 적는다. 어드바이스와 포인트컷을 묶은 객체를 어드바이저라 한다. 어드바이저를 빈으로 두면 자동으로 끼울 수도 있고, `ProxyFactoryBean`으로 감쌀 빈과 어드바이스를 하나씩 정할 수도 있다. 애스펙트에 적은 어드바이스도 안에서는 어드바이저가 되어 같은 길로 끼워진다.
+
+---
+
+## 6. 끼워지지 않는 호출
+
+셋째 원리는 프록시라는 방법에서 곧바로 나온다. 프록시를 지나지 않으면 끼울 자리가 없다.
+
+```text
+┌──────────────┐
+│ 부르는 쪽    │
+└──────┬───────┘
+       │ placeAll(...)
+       ▼
+┌─ 프록시 ─────────────────────┐
+│ 시간을 재기 시작한다         │
+│ ┌─ BasicOrders ────────────┐ │
+│ │ placeAll                 │ │
+│ │    │ place("pen", 1)     │ │
+│ │    ▼                     │ │
+│ │ place                    │ │
+│ └──────────────────────────┘ │
+│ 걸린 시간을 기록한다         │
+└──────────────────────────────┘
+```
+
+`placeAll` 안의 `place(item, 1)`은 `this.place(item, 1)`이다. `this`는 프록시가 아니라 `BasicOrders`다. 그래서 상품이 셋이어도 기록은 `placeAll`의 하나뿐이다. 포인트컷은 `place`에도 맞지만, 그것을 물어볼 프록시를 지나지 않았다.
+
+| 호출 | 어떻게 되나 | 왜 |
+|:----|:----|:---|
+| 같은 객체 안에서 부른 메서드 | 끼워지지 않는다 | `this`는 원래 객체다 |
+| 직접 만든 객체를 그대로 부른 메서드 | 끼워지지 않는다 | 감싼 것이 없다 |
+| `static` 메서드 | 끼워지지 않는다 | 객체를 거치지 않는다 |
+| `private` 메서드 | 끼워지지 않는다 | 구현할 수도 재정의할 수도 없다 |
+| 생성자 | 끼워지지 않는다 | 있는 객체의 메서드를 실행하는 것이 아니다 |
+| 컨테이너가 부르는 초기화 콜백 | 끼워지지 않는다 | 컨테이너는 원래 객체를 초기화하고, 프록시는 그 뒤에 만든다 |
+
+안쪽의 `place`까지 재려면 그 일을 다른 빈으로 옮기고, 그 빈의 메서드도 포인트컷에 맞게 한다. `placeAll`은 주입받은 그 빈을 부르고, 받은 것이 프록시이므로 끼워진다. 같은 메서드라도 프록시를 거쳐 부르는지에 따라 끼워지는 일이 달라진다. 트랜잭션도 프록시로 끼우면 같은 경계를 갖는다.
+
+{{< callout type="warning" >}}
+상속한 프록시에서 `final` 메서드는 재정의할 수 없다. 그래서 대상에게 넘기지 못하고, 메서드의 몸이 프록시 객체에서 바로 돈다. 이때 `this`는 프록시다. 대상과 프록시는 다른 객체라서, 같은 필드도 값을 따로 가진다. 스프링이 채우는 것은 대상이므로, 대상의 필드에 값이 있어도 프록시의 필드는 `null`이나 0일 수 있다. 어드바이스가 빠지는 데에서 그치지 않고, 잘못된 값을 읽거나 예외를 던질 수 있다.
+{{< /callout >}}
+
+---
+
+## 7. 여럿이 겹칠 때
+
+한 메서드에 애스펙트가 둘 맞으면 프록시를 두 겹 씌우지 않는다. 프록시 하나가 그 메서드에 맞는 어드바이스를 한 줄로 이어 놓고 차례로 부른다. 이 줄을 인터셉터 체인이라 한다. `proceed`가 부르는 것은 다음 차례이고, 마지막 차례가 원래의 메서드다.
+
+```text
+┌─ @Order(1) 시간 ─────────────┐
+│ ┌─ @Order(2) 권한 ─────────┐ │
+│ │ ┌─ 대상 ───────────────┐ │ │
+│ │ │ place                │ │ │
+│ │ └──────────────────────┘ │ │
+│ └──────────────────────────┘ │
+└──────────────────────────────┘
+```
+
+애스펙트 클래스에 붙인 `@Order`의 수가 작을수록 바깥이다. 먼저 들어가고 나중에 나온다. 둘 다 `@Around`로 적었다면, 바깥과 안을 바꿀 때 뜻이 달라진다.
+
+| 차례 | 시간에 들어가는 것 | 권한이 없을 때 | 왜 |
+|:----|:----|:----|:---|
+| 시간이 바깥 | 권한을 살피는 시간까지 | 막힌 호출도 기록된다 | 시간을 재는 안에서 권한을 살핀다 |
+| 권한이 바깥 | 주문하는 시간만 | 기록되지 않는다 | 막히면 안쪽까지 오지 않는다 |
+
+차례를 적지 않은 애스펙트끼리는 어느 쪽이 바깥인지 정해져 있지 않다. 그러면 막힌 호출의 시간을 기록할지도 정해지지 않는다.
+
+---
+
+## 8. 호출 하나를 따라가기
+
+5절의 설정으로 컨테이너를 시작하고, `Orders`를 받은 빈이 `placeAll`에 `pen`과 `cup`을 넘긴다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 빈 만들기 | `BasicOrders`를 만들어 초기화까지 마친다 | 감쌀 객체가 먼저 있어야 한다 |
+| 견주기 | `TimeAspect`의 식을 `BasicOrders`의 메서드와 견준다 | 끼울 수 있는 메서드가 있어야 감싼다 |
+| 감싸기 | `Orders`를 구현한 프록시를 만들어 빈으로 둔다 | 업무의 인터페이스가 있다 |
+| 부르기 | `Orders`를 받은 빈이 프록시의 `placeAll`을 부른다 | 받은 것이 프록시다 |
+| 앞 | `measure`가 시작한 때를 적고 `proceed`를 부른다 | `placeAll`이 식에 맞는다 |
+| 업무 | `BasicOrders`의 `placeAll`이 `place`를 두 번 부른다 | `this`로 불러 프록시를 지나지 않는다 |
+| 뒤 | `measure`가 걸린 시간을 한 번 기록한다 | `finally`라서 예외가 나도 기록한다 |
+| 답하기 | `proceed`가 돌려준 것을 건넨다 | `void`라서 받는 쪽에 갈 값은 없다 |
+
+`place`에 0개를 넘기면 `BasicOrders`가 예외를 던진다. `measure`는 시간을 기록하고 예외를 그대로 내보낸다. 부르는 쪽은 프록시가 없을 때와 같은 예외를 받는다.
+
+부르는 쪽은 프록시를 불렀고(첫째 원리), 무엇을 어디에 끼울지는 `TimeAspect` 하나에 나뉘어 적혀 있으며(둘째 원리), 안쪽의 `place` 두 번은 프록시를 지나지 않아 기록되지 않았다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| AOP | 여러 메서드에 걸치는 일을 따로 적어 끼운다 | 업무 코드에 섞이지 않고, 한곳만 고친다 |
+| 프록시 | 대상을 감싸 대신 서는 객체 | 부르는 쪽도 대상도 고치지 않는다 |
+| 포인트컷 | 어느 메서드에 끼울지 고르는 식 | 식 하나로 여러 메서드를 고르고, 할 일과 따로 바꿀 수 있다 |
+| 어드바이스 | 고른 자리에서 할 일. 끼우는 때가 다섯이다 | 필요한 만큼만 흐름에 끼어든다 |
+| `@Around` | 원래의 호출을 넘겨받는다 | 부르고, 값을 돌려주고, 예외를 내보내는 일이 어드바이스의 몫이 된다 |
+| 자동 프록시 | 식에 맞는 빈을 컨테이너가 감싼다 | 빈마다 프록시를 적지 않는다 |
+| 자기 호출 | 같은 객체 안의 호출에는 끼워지지 않는다 | `this`는 프록시가 아니다 |
+| 차례 | `@Order`의 수가 작은 애스펙트가 바깥이다 | 먼저 들어가고 나중에 나오므로 무엇을 감싸는지가 달라진다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **관심사**: 프로그램이 다루는 일 하나. 주문 적기도, 시간 기록도 관심사다
+- **횡단 관심사**: 여러 클래스와 메서드에 걸치는 관심사. 기록, 트랜잭션, 권한이 그렇다
+- **애스펙트**: 어디에 끼울지와 무엇을 할지를 함께 적은 것
+- **어드바이저**: 어드바이스와 그것을 어디에 끼울지를 담은 스프링의 객체. 이 장에서는 포인트컷 하나와 어드바이스 하나를 묶는다
+- **인터셉터 체인**: 한 메서드에 끼운 어드바이스를 부를 차례대로 이은 것
+- **위빙**: 어드바이스를 대상에 끼우는 일. 스프링은 실행 중에 프록시로 하고, 클래스 파일을 고쳐서 하는 도구도 있다
+- **자기 호출**: 객체가 자기 메서드를 `this`로 부르는 것
+{{< /callout >}}

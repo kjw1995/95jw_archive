@@ -26,7 +26,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [표현 언어와 JSTL](12-expression-language-jstl) | 식이 이름을 찾고 타입을 맞추는 규칙, 조건과 반복 태그, 글자를 놓을 자리에 맞는 출력, 로케일에 맞춘 형식과 글 |
 | [스프링 프레임워크 시작하기](13-spring-framework-intro) | 서블릿에 남은 되풀이를 옮기는 세 자리, 제어의 역전과 주입, 프록시로 끼우는 AOP, 요청을 나누는 DispatcherServlet |
 | [스프링 의존성 주입과 제어 역전](14-spring-di-ioc) | 조립 코드와 스프링 컨테이너, XML 빈 설정, 생성자와 세터로 넣기, value와 ref, 잘못 적은 설정이 드러나는 때 |
-| [스프링 AOP 기능](15-spring-aop) | Aspect, Advice, Pointcut, Weaving |
+| [스프링 AOP 기능](15-spring-aop) | 손으로 만드는 프록시, 포인트컷과 어드바이스, 끼우는 때 다섯, 두 가지 프록시, 끼워지지 않는 자기 호출과 겹치는 차례 |
 | [스프링 MVC 기능](16-spring-mvc) | DispatcherServlet, 요청 처리 흐름 |
 | [스프링 JDBC 기능](18-spring-jdbc) | JdbcTemplate, RowMapper, DataSource |
 | [마이바티스 프레임워크](19-mybatis) | SqlSession, 동적 SQL, 매퍼 XML |
