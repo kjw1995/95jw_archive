@@ -35,5 +35,5 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [메이븐 사용법](21-maven) | pom.xml과 약속된 자리, 단계와 플러그인, 의존성의 범위와 충돌, BOM, 로그 API와 구현 |
 | [스프링 여러 가지 기능](22-spring-features) | 인터셉터와 필터의 자리, MessageSource와 LocaleResolver, MultipartFile과 받는 한도, MailSender가 알려 주는 것 |
 | [스프링 REST API](23-spring-rest-api) | 자원의 주소와 HTTP 메서드, @RestController와 @PathVariable, HttpMessageConverter와 @RequestBody, ResponseEntity와 ProblemDetail |
-| [스프링 부트](24-spring-boot) | 자동 설정, 타임리프, 그레이들, @Mapper |
+| [스프링 부트](24-spring-boot) | 내장 서버와 스타터, 조건을 보고 채우는 자동 설정, 설정값의 차례, @Mapper, 타임리프, 그레이들의 태스크 |
 | [JNDI](jndi) | 네이밍 서비스, DataSource |
