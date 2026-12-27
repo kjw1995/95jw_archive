@@ -33,7 +33,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [스프링 트랜잭션](19-spring-transaction) | 경계를 두는 자리, @Transactional과 프록시, 되돌리는 규칙, 전파, 격리 수준 |
 | [스프링 애너테이션 기능](20-spring-annotations) | 표시를 읽는 부품, @ComponentScan과 스테레오타입, 주입할 빈을 고르는 차례, @RequestParam, @ModelAttribute와 BindingResult |
 | [메이븐 사용법](21-maven) | pom.xml과 약속된 자리, 단계와 플러그인, 의존성의 범위와 충돌, BOM, 로그 API와 구현 |
-| [스프링 여러 가지 기능](22-spring-features) | 파일 업로드, 이메일, 인터셉터, 다국어 |
+| [스프링 여러 가지 기능](22-spring-features) | 인터셉터와 필터의 자리, MessageSource와 LocaleResolver, MultipartFile과 받는 한도, MailSender가 알려 주는 것 |
 | [스프링 REST API](23-spring-rest-api) | @RestController, @PathVariable, ResponseEntity |
 | [스프링 부트](24-spring-boot) | 자동 설정, 타임리프, 그레이들, @Mapper |
 | [JNDI](jndi) | 네이밍 서비스, DataSource |
