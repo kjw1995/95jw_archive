@@ -1,370 +1,416 @@
 ---
 title: "21. 메이븐 사용법"
+description: "무엇을 만들지 적으면 정해진 단계대로 빌드하는 도구. 약속된 자리, 단계에 묶인 플러그인, 딸려 오는 라이브러리와 충돌"
+summary: "손으로 빌드해 보기, pom.xml과 기본값, 생명 주기와 플러그인, 좌표와 저장소, 의존성의 범위와 충돌, 로그 API와 구현 나누기"
 date: 2026-03-22
 weight: 21
 aliases:
   - /education/java/web-programming/22-maven/
 ---
 
-메이븐(Maven)을 이용한 프로젝트 빌드, 의존성 관리, 로깅(log4j) 설정 방법을 다룬다.
+자바 웹 애플리케이션을 만드는 과정에는 소스를 컴파일하고, 테스트를 돌리고, 필요한 라이브러리와 함께 묶는 일이 있다. 이 과정을 빌드라 한다. 손으로 하면 라이브러리를 하나 바꿀 때마다 딸린 것까지 찾아 바꾸고, 사람마다 순서가 달라진다. 메이븐은 이 일을 맡는 빌드 도구다. 이 장은 빌드를 손으로 해 본 다음, 메이븐에 무엇을 적고 무엇을 적지 않아도 되는지 본다. 끝에서는 로그 라이브러리를 예로 들어 의존성을 나누는 까닭을 본다. 자바 예의 클래스는 `com.example` 패키지에 둔다. `package`와 `import`는 줄인다. 원리는 셋이다.
+
+첫째, **무엇을 만들지는 적고, 어떻게 만들지는 약속에 맡긴다.** 약속과 다른 것만 적는다.
+
+둘째, **빌드는 정해진 단계를 차례로 지나고, 일은 단계에 묶인 플러그인이 한다.** 어느 단계까지 갈지만 말한다.
+
+셋째, **라이브러리는 이름으로 가리키고, 딸린 것은 따라온다.** 같은 것이 여러 버전으로 따라오면 하나만 고른다.
 
 ---
 
-## 1. 메이븐이란?
+## 1. 손으로 빌드하기
 
-지금까지는 스프링 라이브러리를 **직접 다운로드**하여 프로젝트에 추가했다. 하지만 스프링 버전이 업데이트될 때마다 관련 라이브러리를 일일이 수정해야 하는 불편함이 있었다.
+소스와 라이브러리를 폴더에 모아 두고, 자바에 들어 있는 도구만으로 묶어 본다.
 
-**메이븐(Maven)**은 이런 문제를 해결하는 **빌드 도구**다. 프로젝트 구조와 의존성을 선언적으로 관리하며, 컴파일·테스트·패키징·배포까지 자동화한다.
+```text
+javac -d out/classes \
+  -cp "lib/*" \
+  src/com/example/*.java
 
-```
-  빌드 도구의 역할
-
-  소스 코드
-       │
-       ▼
-  ┌────────────────┐
-  │  컴파일         │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │  테스트 실행     │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │  패키징 (WAR)   │
-  └───────┬────────┘
-          │
-          ▼
-     배포 / 실행
+jar --create --file shop.jar \
+  -C out/classes .
 ```
 
-| 빌드 도구 | 설정 방식 | 특징 |
-|:-----|:-----|:-----|
-| Ant | XML (build.xml) | 절차적, 자유도 높음 |
-| **Maven** | XML (pom.xml) | 선언적, 표준 구조 |
-| Gradle | Groovy/Kotlin DSL | 유연함, 빌드 속도 빠름 |
+`-cp`에는 컴파일할 때 찾아볼 라이브러리를, `-d`에는 클래스 파일을 둘 자리를 적는다. 이렇게 만든 `shop.jar`에 `lib`의 라이브러리는 들어 있지 않다. 돌릴 때 따로 건네야 한다. 명령은 둘뿐이지만 정해야 할 것은 많다.
 
-{{< callout type="info" >}}
-빌드란 단순히 컴파일만 의미하지 않는다. 컴파일 → 테스트 → 패키징 → 배포까지의 **전체 과정**을 빌드라고 한다. 메이븐은 이 과정을 자동으로 수행해 주는 빌드 도구이다.
-{{< /callout >}}
+| 정할 것 | 손으로 할 때 | 왜 |
+|:----|:----|:---|
+| 소스와 결과를 두는 자리 | 명령마다 적는다 | 도구는 프로젝트의 모양을 모른다 |
+| 일의 순서 | 사람이 지킨다 | 컴파일한 다음에 묶어야 한다는 것을 도구가 모른다 |
+| 라이브러리 | 받아서 `lib`에 넣는다 | 컴파일하거나 돌릴 때 필요한 것을 찾을 수 있어야 한다 |
+| 라이브러리가 쓰는 라이브러리 | 하나씩 찾아 넣는다 | 빠진 것이 실행할 때에야 드러날 수 있다 |
+
+앞의 둘은 첫째와 둘째 원리가, 뒤의 둘은 셋째 원리가 맡는다.
 
 ---
 
-## 2. 메이븐 프로젝트 구조
+## 2. 무엇을 만드는지 적기
 
-메이븐은 **표준 디렉터리 구조**를 사용한다. 모든 메이븐 프로젝트는 동일한 구조를 따르므로 프로젝트 간 이동 시에도 쉽게 파악할 수 있다.
-
-```
-  메이븐 프로젝트 구조
-
-  my-project/
-  ├── pom.xml
-  ├── src/
-  │   ├── main/
-  │   │   ├── java/
-  │   │   ├── resources/
-  │   │   └── webapp/
-  │   └── test/
-  │       ├── java/
-  │       └── resources/
-  └── target/
-```
-
-| 구성 요소 | 설명 |
-|:-----|:-----|
-| `pom.xml` | 프로젝트 정보와 라이브러리 의존성을 설정하는 핵심 파일 |
-| `src/main/java` | 애플리케이션 자바 소스 파일 |
-| `src/main/resources` | 프로퍼티, XML 등 리소스 파일 |
-| `src/main/webapp` | JSP, HTML, WEB-INF 등 웹 리소스 |
-| `src/test/java` | JUnit 등 테스트 코드 |
-| `src/test/resources` | 테스트용 리소스 파일 |
-| `target/` | 빌드 결과물이 생성되는 디렉터리 |
-
----
-
-## 3. pom.xml 구성
-
-`pom.xml`은 **Project Object Model**의 약자로, 메이븐 프로젝트의 모든 설정이 담긴 핵심 파일이다.
-
-### 프로젝트 정보
+메이븐 프로젝트의 뿌리에는 `pom.xml`이 있다. 프로젝트가 무엇인지 적은 글이다. 이름은 프로젝트 객체 모델(Project Object Model)에서 왔다.
 
 ```xml
-<project>
-    <modelVersion>4.0.0</modelVersion>
-    <groupId>com.example</groupId>
-    <artifactId>my-web-app</artifactId>
-    <version>1.0.0</version>
-    <packaging>war</packaging>
+<project xmlns=
+"http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.example</groupId>
+  <artifactId>shop</artifactId>
+  <version>1.0.0</version>
+  <packaging>war</packaging>
+
+  <properties>
+    <maven.compiler.release>
+      21
+    </maven.compiler.release>
+    <project.build.sourceEncoding>
+      UTF-8
+    </project.build.sourceEncoding>
+  </properties>
 </project>
 ```
 
-| 태그 | 설명 |
-|:-----|:-----|
-| `groupId` | 프로젝트 그룹 ID (보통 도메인 역순) |
-| `artifactId` | 프로젝트 이름 (패키지 이름) |
-| `version` | 프로젝트 버전 |
-| `packaging` | 패키징 타입 (`war`, `jar` 등) |
+컴파일하라는 말도, 소스가 어디에 있다는 말도 없다. 첫째 원리다. 소스와 결과를 두는 자리는 모든 프로젝트가 물려받는 최상위 POM에 정해져 있다. 어떤 일을 할지는 `packaging`에 적은 결과물의 종류가 정하고, 일을 하는 플러그인에도 저마다 기본값이 있다. `packaging`도 적지 않으면 `jar`다. 다음이 약속된 자리다.
 
-### 의존성(dependency) 설정
+```text
+shop/
+├── pom.xml
+├── src/
+│   ├── main/
+│   │   ├── java/
+│   │   ├── resources/
+│   │   └── webapp/
+│   └── test/
+│       ├── java/
+│       └── resources/
+└── target/
+```
+
+| 자리 | 두는 것 | 왜 |
+|:----|:----|:---|
+| `src/main/java` | 애플리케이션의 자바 소스 | 애플리케이션을 컴파일할 때 여기에서 소스를 찾는다 |
+| `src/main/resources` | 설정 파일처럼 그대로 복사할 것 | 클래스 파일과 같은 자리에 놓여, 실행할 때 클래스패스에서 찾는다 |
+| `src/main/webapp` | JSP와 `WEB-INF` | `war`로 묶을 때 그 뿌리에 놓인다 |
+| `src/test` | 테스트의 소스와 자원 | 돌려 보기만 하고 묶지 않는다 |
+| `target` | 만들어진 것 | 지워도 다시 만들 수 있으므로 소스와 나눈다 |
+
+`pom.xml`에 적은 것과 물려받은 것을 합친 결과가 실제로 쓰이는 설정이다. 약속과 다르게 하고 싶으면 그 값만 적는다. 다만 약속을 따르면 처음 보는 프로젝트에서도 무엇이 어디에 있는지 안다.
+
+적어 두어야 하는 것도 있다. `maven.compiler.release`는 어느 자바 버전의 문법과 표준 API를 쓰고, 어느 버전에서 도는 클래스 파일을 만들지 정한다. 적지 않으면 문법과 클래스 파일의 버전은 설치된 자바가 아니라 컴파일 플러그인의 기본값에 맞춘다. 그보다 높은 버전에서 생긴 문법을 쓴 소스는 컴파일되지 않는다. 그런데 표준 API는 설치된 자바의 것을 그대로 볼 수 있어, 클래스 파일의 버전만 낮고 낮은 자바에는 없는 메서드를 부르는 결과물이 나올 수 있다. 소스의 문자 인코딩도 적지 않으면 빌드하는 환경의 기본값에 기댄다.
+
+{{< callout type="warning" >}}
+약속된 자리를 벗어난 자원은 빌드가 성공해도 결과물에서 빠질 수 있다. 매퍼 XML을 인터페이스 옆이라고 `src/main/java`에 두면, 컴파일러는 자바 소스만 읽고 자원을 복사하는 일은 `src/main/resources`만 본다. 빌드는 성공하는데 묶은 파일에 그 XML이 없다. 같은 패키지 경로로 `src/main/resources` 아래에 두면 클래스 파일 옆에 놓인다.
+{{< /callout >}}
+
+---
+
+## 3. 단계와 플러그인
+
+`mvn package`라고 치면 메이븐은 묶는 일만 하지 않는다. 그 앞의 단계를 처음부터 차례로 지난다. 이 단계의 줄을 생명 주기라 한다.
+
+```text
+┌──────────────────────────────┐
+│ compile   소스를 컴파일한다  │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ test      테스트를 돌린다    │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ package   war로 묶는다       │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ install   내 저장소에 둔다   │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ deploy    함께 쓰는 저장소로 │
+└──────────────────────────────┘
+```
+
+그림에는 눈에 띄는 것만 적었다. `compile`의 앞에는 자원을 복사하는 단계가, `test`의 앞에는 테스트를 컴파일하는 단계가 있다. `package`와 `install` 사이에는 묶은 것을 검사하는 일을 둘 `verify`가 있다.
+
+단계는 이름과 순서일 뿐이다. 일은 그 단계에 묶인 플러그인의 골이 한다. 골은 플러그인이 할 줄 아는 일 하나다. 묶인 골이 없는 단계는 그대로 지나간다. 따로 묶지 않으면 `verify`가 그렇다.
+
+| 단계 | `war`일 때 묶인 골 | `jar`일 때 | 왜 |
+|:----|:----|:----|:---|
+| `process-resources` | `resources:resources` | 같다 | 설정 파일은 어느 쪽에나 있다 |
+| `compile` | `compiler:compile` | 같다 | 자바 소스를 다루는 일은 같다 |
+| `test` | `surefire:test` | 같다 | 테스트를 돌리는 일도 같다 |
+| `package` | `war:war` | `jar:jar` | 묶는 모양만 다르다 |
+| `install` | `install:install` | 같다 | 묶은 파일과 `pom.xml`을 내 저장소에 복사한다 |
+
+둘째 원리다. `packaging`에 `war`라고 적은 것 하나가 어떤 골이 묶일지를 정했다. 단계에 다른 일을 더하려면 플러그인을 적고 그 골을 원하는 단계에 묶는다. 순서를 새로 짜는 것이 아니라 정해진 줄에 끼우는 것이다.
+
+| 명령 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `mvn test` | 컴파일하고 테스트까지 돌린다 | 말한 단계에서 멈춘다 |
+| `mvn package` | 테스트가 통과하면 묶는다 | 앞 단계가 실패하면 뒤로 가지 않는다 |
+| `mvn clean` | `target`을 지운다 | 다른 생명 주기다. 앞의 줄에 들어 있지 않다 |
+| `mvn clean package` | 지우고 처음부터 묶는다 | 두 줄을 차례로 지난다 |
+| `mvn dependency:tree` | 의존성을 나무 모양으로 보인다 | 단계가 아니라 골을 바로 불렀다. 앞의 단계를 지나지 않는다 |
+
+테스트가 하나라도 실패하면 `war`가 만들어지지 않는다. 순서가 정해져 있어 얻는 안전이다. 반대로 테스트가 있는지 알아보지 못한 클래스는 조용히 지나간다. 따로 정하지 않으면 이름이 `Test`로 시작하거나 `Test`, `Tests`, `TestCase`로 끝나는 클래스에서만 테스트를 찾는다. `OrderCheck`라고 지으면 그 안의 테스트는 돌지 않고, 빌드는 성공한다.
+
+---
+
+## 4. 이름으로 가리키는 라이브러리
+
+셋째 원리의 앞부분이다. 라이브러리는 파일이 아니라 이름으로 가리킨다. 2절에서 프로젝트에 붙인 이름 셋이 그것이고, 좌표라 한다. 무엇으로 빌드했든, 좌표와 `pom.xml`을 갖춰 저장소에 올린 라이브러리라면 이렇게 가리킬 수 있다.
+
+| 적는 것 | 뜻 | 왜 |
+|:----|:----|:---|
+| `groupId` | 만든 쪽. 도메인을 뒤집어 짓는 관례가 있다 | 다른 조직과 겹치는 일을 줄인다 |
+| `artifactId` | 그 안의 결과물 이름 | 한 조직이 여럿을 만든다 |
+| `version` | 버전 | 같은 이름의 여러 판을 가린다 |
+
+쓸 라이브러리의 좌표를 `<dependencies>`에 적는다. 버전의 숫자는 예다.
 
 ```xml
 <dependencies>
-    <!-- 스프링 프레임워크 -->
-    <dependency>
-        <groupId>org.springframework</groupId>
-        <artifactId>spring-webmvc</artifactId>
-        <version>4.3.30.RELEASE</version>
-    </dependency>
+  <dependency>
+    <groupId>
+      org.springframework
+    </groupId>
+    <artifactId>
+      spring-webmvc
+    </artifactId>
+    <version>6.2.1</version>
+  </dependency>
 
-    <!-- log4j 로깅 -->
-    <dependency>
-        <groupId>log4j</groupId>
-        <artifactId>log4j</artifactId>
-        <version>1.2.17</version>
-    </dependency>
+  <dependency>
+    <groupId>
+      jakarta.servlet
+    </groupId>
+    <artifactId>
+      jakarta.servlet-api
+    </artifactId>
+    <version>6.0.0</version>
+    <scope>provided</scope>
+  </dependency>
 </dependencies>
 ```
 
-| 태그 | 설명 |
-|:-----|:-----|
-| `dependency` | 의존하는 라이브러리 정보를 기술 |
-| `groupId` | 라이브러리의 그룹 ID |
-| `artifactId` | 라이브러리의 아티팩트 ID |
-| `version` | 라이브러리 버전 |
+좌표만으로 파일을 찾으려면 모아 둔 곳이 있어야 한다. 그것이 저장소다.
 
-```
-  의존성 관리 흐름
-
-  pom.xml 작성
-       │
-       ▼
-  ┌────────────────┐
-  │ 메이븐 실행      │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │ 중앙 저장소에서   │
-  │ 라이브러리 다운   │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │ 로컬 저장소      │
-  │ (~/.m2)에 캐시  │
-  └───────┬────────┘
-          │
-          ▼
-  프로젝트 빌드에 사용
+```text
+┌──────────────────────────────┐
+│ 내 컴퓨터의 저장소           │
+│ 있으면 그대로 쓴다           │
+└──────────────┬───────────────┘
+               │ 없으면
+               ▼
+┌──────────────────────────────┐
+│ 원격 저장소                  │
+│ 받아서 내 저장소에 둔다      │
+└──────────────────────────────┘
 ```
 
-{{< callout type="info" >}}
-메이븐은 의존 라이브러리가 또 다른 라이브러리에 의존하는 **전이적 의존성(transitive dependency)**까지 자동으로 해결한다. `spring-webmvc`를 추가하면 `spring-core`, `spring-beans` 등 관련 라이브러리가 함께 다운로드된다.
-{{< /callout >}}
+내 컴퓨터의 저장소는 따로 정하지 않으면 사용자 홈의 `.m2/repository`에 있고, 여러 프로젝트가 함께 쓴다. 원격 저장소는 따로 적지 않으면 메이븐 중앙 저장소다. 3절의 `install`은 내가 만든 것을 내 컴퓨터의 저장소에 두어 다른 프로젝트가 좌표로 쓸 수 있게 한다. `deploy`는 올릴 곳으로 정해 둔 원격 저장소에 올려 다른 사람도 쓰게 한다. 받을 저장소와 올릴 저장소는 따로 적는다. 서버에서 애플리케이션을 띄우는 배포와는 다른 말이다.
+
+버전에는 약속이 하나 더 있다. `1.0.0`처럼 내놓은 버전은 바뀌지 않는 것으로 보고, 받아 둔 파일을 다시 쓴다. `1.1.0-SNAPSHOT`처럼 끝에 `-SNAPSHOT`이 붙은 것은 만드는 중이라 같은 이름으로 내용이 바뀔 수 있다. 그래서 메이븐은 그것이 필요한 빌드에서, 저장소에 정해 둔 갱신 규칙에 따라 새것이 있는지 묻는다. 같은 좌표로 다른 파일을 받을 수 있으므로, 만드는 중인 것에 기대면 소스와 `pom.xml`이 같아도 빌드의 결과가 달라질 수 있다.
 
 ---
 
-## 4. log4j — 로깅 프레임워크
+## 5. 언제 필요한 라이브러리인가
 
-실제 애플리케이션에서는 사용자 접속 정보, 메서드 호출 시각 등 다양한 정보를 로그로 남겨야 한다. **log4j**는 이런 로그 기능을 제공하는 라이브러리다.
+앞의 예에서 서블릿 API에는 `<scope>`가 붙어 있다. 라이브러리마다 필요한 때가 다르기 때문이다.
 
-### log4j 구성 요소
+| 범위 | 애플리케이션을 컴파일할 때 | 테스트를 컴파일하고 돌릴 때 | `war`에 담기 | 왜 |
+|:----|:----|:----|:----|:---|
+| `compile` | 있다 | 있다 | 담는다 | 적지 않으면 이것이다. 컴파일할 때부터 돌 때까지 필요하다 |
+| `provided` | 있다 | 있다 | 담지 않는다 | 실행할 자리에 이미 있다. 서블릿 API는 서블릿 컨테이너가 가지고 있다 |
+| `runtime` | 없다 | 있다 | 담는다 | 컴파일할 때는 없어도 되고 돌 때 필요하다. JDBC 드라이버가 그렇다 |
+| `test` | 없다 | 있다 | 담지 않는다 | 테스트 도구는 사용자에게 갈 까닭이 없다 |
 
-```
-  log4j 동작 흐름
+범위는 파일의 크기를 줄이는 것 이상이다. `runtime`으로 적으면 애플리케이션의 소스에서 구현 클래스를 바로 쓴 실수가 컴파일되지 않는다. 바꿔 끼울 수 있게 두려던 것이 코드에 스며드는 일을 빌드가 막는다.
 
-  애플리케이션 코드
-  (logger.info(...))
-         │
-         ▼
-  ┌────────────────┐
-  │  Logger        │
-  │  (레벨 판단)    │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │  Appender      │
-  │  (출력 위치)    │
-  └───────┬────────┘
-          │
-          ▼
-  ┌────────────────┐
-  │  Layout        │
-  │  (출력 형식)    │
-  └────────────────┘
-```
+`war`와 `jar`는 담는 모양이 다르다. `war`에는 `compile`과 `runtime`의 라이브러리가 `WEB-INF/lib`에 함께 들어간다. `jar`에는 따로 정하지 않으면 내 클래스와 자원만 들어가고 라이브러리는 담기지 않는다. 다른 프로젝트가 이 `jar`를 의존성으로 적으면, 메이븐이 저장소에 함께 있는 `pom.xml`을 읽어 필요한 라이브러리를 따로 받는다.
 
-| 태그 | 역할 | 설명 |
-|:-----|:-----|:-----|
-| `<Logger>` | 로그 전달 | 로그 레벨을 기준으로 출력 여부 결정 |
-| `<Appender>` | 출력 위치 | 콘솔, 파일, DB 등 어디에 출력할지 결정 |
-| `<Layout>` | 출력 형식 | 날짜, 레벨, 메시지 등 출력 포맷 결정 |
+---
 
-### Appender 종류
+## 6. 딸려 오는 것과 충돌
 
-| Appender 클래스 | 출력 대상 |
-|:-----|:-----|
-| `ConsoleAppender` | 콘솔(터미널) |
-| `FileAppender` | 지정한 파일 |
-| `RollingFileAppender` | 파일 크기 초과 시 새 파일로 교체 |
-| `DailyRollingFileAppender` | 날짜 단위로 새 파일 생성 |
+앞에서 적은 스프링 라이브러리는 `spring-webmvc` 하나다. 그런데 `war`에는 `spring-core`도 `spring-beans`도 들어 있다. 저장소에는 라이브러리의 `pom.xml`이 함께 있고, 메이븐은 거기에 적힌 의존성을 따라가며 모은다. 이것을 전이 의존성이라 한다. 상대가 `test`로 적은 것은 상대를 시험할 때만 필요하므로 따라오지 않는다. `provided`로 적은 것도 따라오지 않는다. 실행할 자리나 쓰는 쪽이 갖추고 있을 것으로 보기 때문이다. 만든 쪽이 `<optional>`로 표시한 것도, 그 기능을 쓸 프로젝트가 직접 적게 두고 따라오지 않는다.
 
-### log4j.xml 설정 예시
+셋째 원리의 뒷부분이 여기에서 나온다. 같은 라이브러리가 여러 길로 따라오면 길마다 바라는 버전이 다를 수 있다. 같은 클래스가 여러 버전으로 들어 있으면 어느 것이 읽히는지에 따라 동작이 달라질 수 있다. 그래서 메이븐은 같은 라이브러리의 버전을 하나만 고른다. 버전을 따로 정해 두지 않았을 때 고르는 규칙은 이렇다.
+
+| 차례 | 규칙 | 왜 |
+|:----|:----|:---|
+| 1 | 내 `pom.xml`에서 가까운 쪽 | 직접 적은 것이 가장 가깝다. 내가 말한 것을 따른다 |
+| 2 | 거리가 같으면 먼저 적은 쪽 | 하나로 정해져야 빌드할 때마다 같다 |
+
+높은 버전을 고르는 것이 아니다. 그래서 의존성을 적은 순서만 바꿔도 딸려 오는 버전이 바뀔 수 있다. 라이브러리가 바라던 것보다 낮은 버전이 골라지면, 컴파일은 되는데 실행하다가 메서드가 없다는 오류를 만날 수 있다. 메이븐은 고른 것을 실패로 알리지 않는다. `mvn dependency:tree`로 무엇이 골라졌는지 볼 수 있다.
+
+버전을 한곳에서 정하는 방법이 `<dependencyManagement>`다.
 
 ```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE log4j:configuration SYSTEM
-    "log4j.dtd">
-<log4j:configuration>
-
-    <!-- 콘솔 출력 설정 -->
-    <appender name="console"
-        class="org.apache.log4j.ConsoleAppender">
-        <layout
-            class="org.apache.log4j.PatternLayout">
-            <param name="ConversionPattern"
-                value="%d{yyyy-MM-dd HH:mm:ss}
-                       [%-5p] %c - %m%n" />
-        </layout>
-    </appender>
-
-    <!-- 루트 로거 설정 -->
-    <root>
-        <priority value="info" />
-        <appender-ref ref="console" />
-    </root>
-
-</log4j:configuration>
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>
+        org.springframework
+      </groupId>
+      <artifactId>
+        spring-framework-bom
+      </artifactId>
+      <version>6.2.1</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
 ```
 
-### PatternLayout 출력 속성
+여기에 적은 것은 라이브러리를 더하지 않는다. 쓰게 되면 이 버전으로 하라는 뜻이다. 여기에 적힌 라이브러리라면 전이 의존성으로 따라올 때도 이 버전을 쓴다. 서로 맞는 버전을 한 목록에 모아 다른 프로젝트가 들여오게 만든 `pom.xml`을 BOM이라 한다. 예에서 들여온 것은 스프링 프레임워크의 라이브러리들을 같은 버전으로 적어 둔 BOM이다. 목록에 없는 라이브러리의 버전은 정하지 않는다. 이것이 있으면 앞의 `spring-webmvc`에서 `<version>`을 지울 수 있다. 지우지 않고 다른 버전을 적으면 직접 적은 쪽이 이겨, 그 하나만 버전이 어긋난다.
 
-| 속성 | 설명 | 출력 예시 |
-|:-----|:-----|:-----|
-| `%p` | 로그 레벨 | `INFO`, `ERROR` |
-| `%m` | 로그 메시지 | 개발자가 작성한 내용 |
-| `%d` | 발생 시각 | `2026-03-22 10:30:00` |
-| `%c` | 클래스 전체 경로 | `com.example.MyClass` |
-| `%F` | 파일 이름 | `MyClass.java` |
-| `%L` | 라인 번호 | `42` |
-| `%M` | 메서드 이름 | `doProcess` |
-| `%n` | 줄바꿈 | - |
+| 하려는 일 | 적는 것 | 왜 |
+|:----|:----|:---|
+| 딸려 온 것의 버전을 바꾼다 | `<dependencyManagement>` | 의존성을 늘리지 않고 버전만 정한다 |
+| 딸려 온 것을 뺀다 | 그것을 데려온 의존성의 `<exclusions>` | 그 길로 오는 것만 뺀다. 다른 의존성도 데려오면 그쪽에는 남는다 |
+| 딸려 온 것을 코드에서 직접 쓴다 | `<dependencies>`에 따로 적는다 | 데려온 쪽이 그것을 더 쓰지 않게 되면 함께 사라진다 |
 
 ---
 
-## 5. log4j 로그 레벨
+## 7. 로그로 보는 API와 구현
 
-log4j는 **6단계 로그 레벨**을 제공한다. 설정한 레벨 이상의 메시지만 출력된다.
+서버에서 도는 애플리케이션은 무슨 일이 있었는지를 기록으로 남긴다. `System.out.println`은 표준 출력에 글을 쓸 뿐이다. 클래스마다 얼마나 자세히 남기고 어디로 보낼지를 가르는 기능은 없다. 로그 라이브러리는 셋을 나눈다.
 
-| 레벨 | 용도 | 설명 |
-|:-----|:-----|:-----|
-| `FATAL` | 치명적 오류 | 시스템이 동작 불가능한 상태 |
-| `ERROR` | 오류 | 실행 중 문제 발생 |
-| `WARN` | 경고 | 잠재적 문제 가능성 |
-| `INFO` | 정보 | 운영 관련 상태 변경 |
-| `DEBUG` | 디버그 | 개발 시 디버깅 정보 |
-| `TRACE` | 추적 | DEBUG보다 상세한 정보 |
+| 조각 | 맡는 일 | 왜 |
+|:----|:----|:---|
+| 로거 | 코드가 부르는 자리. 이름과 레벨로 남길지 정한다 | 클래스마다 자세한 정도를 다르게 할 수 있다 |
+| 어펜더 | 어디에 쓸지. 콘솔이나 파일 | 코드를 고치지 않고 자리를 바꾼다 |
+| 레이아웃 | 어떤 모양으로 쓸지. 시각과 레벨과 글 | 읽는 사람이나 도구에 맞춘다 |
 
+부르는 쪽인 API와 일하는 쪽인 구현을 라이브러리부터 나눈 것이 있다. 코드는 SLF4J라는 API만 알고, 구현은 로그백이 맡는다. `<dependencies>`에 둘을 더한다.
+
+```xml
+<dependency>
+  <groupId>org.slf4j</groupId>
+  <artifactId>slf4j-api</artifactId>
+  <version>2.0.16</version>
+</dependency>
+
+<dependency>
+  <groupId>ch.qos.logback</groupId>
+  <artifactId>
+    logback-classic
+  </artifactId>
+  <version>1.5.16</version>
+  <scope>runtime</scope>
+</dependency>
 ```
-  로그 레벨 계층 (위로 갈수록 심각)
 
-  FATAL  ← 가장 심각
-  ERROR
-  WARN
-  INFO   ← 운영 환경 기본
-  DEBUG  ← 개발 환경 기본
-  TRACE  ← 가장 상세
-```
-
-{{< callout type="warning" >}}
-로그 레벨을 `DEBUG`로 설정하면 `DEBUG` 이상(`DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`)의 메시지가 모두 출력된다. **운영 환경에서는 `INFO` 이상**으로 설정하여 불필요한 로그 출력을 방지하자.
-{{< /callout >}}
-
-### 사용 예시
+SLF4J는 돌 때 자바의 `ServiceLoader`로 구현을 찾는다. `logback-classic`이 클래스패스에 있으면 그것이 맡는다. 그래서 컴파일할 때는 로그백이 없어도 된다. 구현을 `runtime`으로 적었으므로 애플리케이션의 소스에서 로그백의 클래스를 쓰면 컴파일되지 않는다. 구현을 바꿀 때는 이 의존성과 설정 파일만 바꾼다.
 
 ```java
-import org.apache.log4j.Logger;
+public class OrderService {
+  private static final Logger LOG =
+    LoggerFactory.getLogger(
+      OrderService.class);
+  private final List<String> orders =
+    new CopyOnWriteArrayList<>();
 
-public class MemberController {
-
-    private static final Logger logger =
-        Logger.getLogger(
-            MemberController.class);
-
-    public void login(String userId) {
-        logger.debug("로그인 시도: " + userId);
-        logger.info("로그인 성공: " + userId);
-        logger.warn("비밀번호 3회 오류: "
-            + userId);
-        logger.error("DB 연결 실패");
+  public void place(
+      String item, int count) {
+    if (count < 1) {
+      LOG.warn("맞지 않는 수량 {}",
+        count);
+      throw new
+        IllegalArgumentException();
     }
+    orders.add(item + " " + count);
+    LOG.info("주문 {} {}개",
+      item, count);
+    LOG.debug("모든 주문 {}", orders);
+  }
 }
 ```
 
----
+레벨은 기록이 얼마나 중요한지를 나타낸다. 로거는 정한 레벨과 그보다 중요한 것만 받는다. 어떤 일에 어느 레벨을 쓸지는 개발자가 정한다. 다음은 그 예다.
 
-## 6. 메이븐 기반 스프링 프로젝트
+| 레벨 | 뜻 | 왜 |
+|:----|:----|:---|
+| `ERROR` | 데이터베이스에 연결하지 못한 것처럼 처리에 실패한 일 | 실패한 일을 다른 기록과 가른다 |
+| `WARN` | 맞지 않는 수량이 온 것처럼 주의할 일 | 잘못 들어온 값을 정상인 주문의 기록과 가른다 |
+| `INFO` | 주문이 된 것처럼 업무에서 일어난 일 | 일의 흐름을 따라갈 수 있다 |
+| `DEBUG` | 처리하는 도중의 값 | 양이 많아 따로 켜고 끌 수 있어야 한다 |
+| `TRACE` | 그보다 더 자세한 흐름 | `DEBUG`까지만 남길 때 이 기록은 뺄 수 있다 |
 
-### 기존 방식 vs 메이븐 방식 비교
+`{}`는 값이 들어갈 자리다. `"모든 주문 " + orders`처럼 이어 적으면 `DEBUG`를 끈 때에도 긴 문자열을 만들고 버린다. `{}`로 건네면 `DEBUG`가 꺼져 있을 때 `orders`를 문자열로 바꾸지 않는다. 미뤄지는 것은 문자열로 만드는 일이다. 건넬 값을 메서드로 구한다면 그 메서드는 레벨과 상관없이 먼저 불린다.
 
-| 항목 | 기존 방식 | 메이븐 방식 |
-|:-----|:-----|:-----|
-| 라이브러리 | 수동 다운로드·추가 | pom.xml에 선언 |
-| 버전 관리 | 수동 교체 | 버전 번호만 변경 |
-| 의존성 | 직접 파악·추가 | 자동 해결 |
-| 프로젝트 구조 | 자유 형식 | 표준 구조 |
-| 빌드 | 수동 | `mvn` 명령으로 자동화 |
-
-### 스프링 MVC 메이븐 pom.xml 예시
+어디에 무엇을 남길지는 `src/main/resources`의 `logback.xml`에 적는다.
 
 ```xml
-<dependencies>
-    <!-- Spring Web MVC -->
-    <dependency>
-        <groupId>org.springframework</groupId>
-        <artifactId>spring-webmvc</artifactId>
-        <version>4.3.30.RELEASE</version>
-    </dependency>
+<configuration>
+  <appender name="console" class=
+  "ch.qos.logback.core.ConsoleAppender"
+  >
+    <encoder>
+      <pattern>
+%d %-5level %logger - %msg%n
+      </pattern>
+    </encoder>
+  </appender>
 
-    <!-- MyBatis-Spring -->
-    <dependency>
-        <groupId>org.mybatis</groupId>
-        <artifactId>mybatis-spring</artifactId>
-        <version>1.3.2</version>
-    </dependency>
+  <logger name="com.example"
+    level="DEBUG"/>
 
-    <!-- Oracle JDBC -->
-    <dependency>
-        <groupId>com.oracle</groupId>
-        <artifactId>ojdbc6</artifactId>
-        <version>11.2.0</version>
-    </dependency>
-
-    <!-- log4j -->
-    <dependency>
-        <groupId>log4j</groupId>
-        <artifactId>log4j</artifactId>
-        <version>1.2.17</version>
-    </dependency>
-</dependencies>
+  <root level="INFO">
+    <appender-ref ref="console"/>
+  </root>
+</configuration>
 ```
 
-{{< callout type="info" >}}
-메이븐 중앙 저장소(https://mvnrepository.com)에서 필요한 라이브러리의 `groupId`, `artifactId`, `version`을 검색하여 `pom.xml`에 추가하면 된다. 한 번 다운로드된 라이브러리는 **로컬 저장소(~/.m2/repository)**에 캐시되어 재사용된다.
+`<encoder>`가 레이아웃을 품고 있다. `<pattern>`대로 만든 글을 바이트로 바꿔 내보낸다.
+
+로거의 이름은 점으로 이어진 계층이다. 정한 레벨이 없으면 위로 올라가며 처음 만나는 레벨을 따른다. `com.example.OrderService`는 `com.example`의 `DEBUG`를 따르고, 위쪽 어디에도 정한 것이 없는 로거는 뿌리의 `INFO`를 따른다. 그래서 내 코드는 `DEBUG`까지 남기고, 라이브러리는 `INFO`부터 남기는 일이 두 줄로 된다. 받은 기록은 자기 로거의 어펜더와 위쪽 로거의 어펜더로 모두 간다. 이때 위쪽 로거의 레벨로 다시 거르지는 않는다. 뿌리가 `INFO`인데도 뿌리의 콘솔 어펜더에 `com.example`의 `DEBUG` 기록이 나오는 까닭이다. `com.example`에도 콘솔 어펜더를 붙이면 같은 줄이 두 번 나온다. 위로 보내지 않으려면 그 로거에 `additivity="false"`를 적는다.
+
+{{< callout type="warning" >}}
+6절의 충돌이 로그에서 일어나면 알아채기 어렵다. 예를 들어 `slf4j-api`의 버전을 구현을 찾는 방법이 다른 `1.7.36`으로 직접 적으면, 가까운 쪽이 이겨 그것이 골라진다. API가 로그백을 찾지 못하면 표준 오류에 경고를 쓰고, 아무것도 남기지 않는 로거를 건넨다. 코드가 쓴 메서드는 그 버전에도 있으므로 컴파일은 되고, 로그를 살피지 않는 테스트도 통과할 수 있다. 애플리케이션의 로그만 남지 않는다.
 {{< /callout >}}
 
 ---
 
-## 요약
+## 8. 빌드 하나를 따라가기
 
-| 개념 | 한 줄 정리 |
-|:-----|:-----|
-| 메이븐 | 프로젝트 빌드와 의존성을 자동 관리하는 빌드 도구 |
-| `pom.xml` | 프로젝트 정보와 라이브러리 의존성을 선언하는 설정 파일 |
-| 표준 구조 | `src/main/java`, `resources`, `webapp` 등 일관된 디렉터리 |
-| 의존성 관리 | `dependency` 선언만으로 라이브러리 자동 다운로드 |
-| log4j | Logger, Appender, Layout으로 구성된 로깅 프레임워크 |
-| 로그 레벨 | TRACE → DEBUG → INFO → WARN → ERROR → FATAL 순 |
+앞의 `pom.xml`과 `OrderService`가 있고 내 저장소는 비어 있을 때, `mvn package`가 하는 일이다.
+
+| 때 | 하는 일 | 왜 |
+|:--|:-------|:---|
+| 읽기 | `pom.xml`에 물려받은 값을 합친다 | 소스와 결과를 두는 자리는 적지 않았다 |
+| 정하기 | `war`에 맞는 골을 단계에 묶는다 | `packaging`이 그렇게 말했다 |
+| 받기 | 돌릴 골에 필요한 플러그인과 의존성을 모아 버전을 고르고, 없는 것을 받는다 | `package`까지 가므로 `runtime`의 것도 필요하다. `compile`까지였다면 로그백의 `jar`는 받지 않는다 |
+| 자원 | `logback.xml`을 `target/classes`로 복사한다 | 클래스패스에서 찾을 파일이다 |
+| 컴파일 | `src/main/java`를 `target/classes`로 | 로그백은 이때 클래스패스에 없다 |
+| 테스트 | 돌릴 테스트를 찾는다. 이 예에는 없어 그대로 지나간다 | 단계는 지나도 할 일이 없을 수 있다. 있는데 실패하면 여기에서 멈춘다 |
+| 묶기 | `webapp`과 `target/classes`와 라이브러리를 `target/shop-1.0.0.war`로 묶는다 | 서블릿 API는 `provided`라 빠진다 |
+
+이어서 또 빌드하면 받아 둔 것을 쓴다. 모두 내놓은 버전이고 내 저장소에 있기 때문이다. `mvn install`이었다면 이 `war`가 내 저장소에도 놓인다.
+
+`pom.xml`에는 이름과 의존성과 약속에 없는 값 몇 개만 있고(첫째 원리), `package`라는 말 하나에 앞의 단계가 모두 따라오며(둘째 원리), 적지 않은 `spring-core`도 딸려 와 `war`에 담긴다(셋째 원리).
+
+## 핵심 정리
+
+| 개념 | 핵심 | 왜 |
+|:-----|:-----|:---|
+| `pom.xml` | 프로젝트의 이름과 의존성, 약속과 다른 것을 적는다 | 자리와 할 일과 플러그인의 설정에는 기본값이 있다 |
+| 표준 구조 | 소스와 자원과 테스트의 자리가 정해져 있다 | 자리를 벗어난 파일은 오류 없이 빠질 수 있다 |
+| 생명 주기 | 정해진 단계를 말한 데까지 차례로 지난다 | 앞 단계가 실패하면 뒤로 가지 않는다 |
+| 플러그인과 골 | 단계에 묶여 실제로 일한다 | 단계는 이름과 순서일 뿐이다 |
+| 좌표 | `groupId`, `artifactId`, `version`으로 결과물을 가리킨다 | 저장소에서 파일을 찾는 이름이다 |
+| 범위 | 라이브러리가 필요한 때를 정한다 | 묶을지와 컴파일할 때 보일지가 달라진다 |
+| 전이 의존성 | 의존성의 의존성이 따라온다. 버전을 따로 정하지 않으면 가까운 쪽을 고른다 | 높은 버전을 고르는 것이 아니다 |
+| 로그 API와 구현 | 코드는 API만 알고 구현은 `runtime`으로 둔다 | 구현을 바꿔도 코드는 그대로다 |
+
+{{< callout type="info" >}}
+**용어 정리**
+- **빌드**: 소스를 컴파일하고 테스트하고 묶어 쓸 수 있는 결과물로 만드는 과정
+- **아티팩트**: 빌드로 만들어져 저장소에 두는 결과물. `jar`나 `war` 파일이 그렇다
+- **골**: 플러그인이 할 수 있는 일 하나. `compiler:compile`처럼 적는다
+- **저장소**: 아티팩트를 좌표에 맞춰 모아 둔 곳
+- **전이 의존성**: 내가 적은 라이브러리가 필요로 해서 함께 따라오는 라이브러리
+- **BOM**: 함께 쓸 라이브러리들의 맞는 버전을 적어 둔 목록
+- **로그 레벨**: 기록 하나가 얼마나 중요한지를 나타내는 단계
+{{< /callout >}}

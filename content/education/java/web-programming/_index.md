@@ -32,7 +32,7 @@ JSP와 Servlet 기반 웹 프로그래밍을 다룹니다.
 | [마이바티스 프레임워크](18-mybatis) | 매퍼 인터페이스와 XML, 값을 건네는 두 방법, 결과 매핑, 동적 SQL, 세션 |
 | [스프링 트랜잭션](19-spring-transaction) | 경계를 두는 자리, @Transactional과 프록시, 되돌리는 규칙, 전파, 격리 수준 |
 | [스프링 애너테이션 기능](20-spring-annotations) | 표시를 읽는 부품, @ComponentScan과 스테레오타입, 주입할 빈을 고르는 차례, @RequestParam, @ModelAttribute와 BindingResult |
-| [메이븐 사용법](21-maven) | pom.xml, 의존성 관리, log4j |
+| [메이븐 사용법](21-maven) | pom.xml과 약속된 자리, 단계와 플러그인, 의존성의 범위와 충돌, BOM, 로그 API와 구현 |
 | [스프링 여러 가지 기능](22-spring-features) | 파일 업로드, 이메일, 인터셉터, 다국어 |
 | [스프링 REST API](23-spring-rest-api) | @RestController, @PathVariable, ResponseEntity |
 | [스프링 부트](24-spring-boot) | 자동 설정, 타임리프, 그레이들, @Mapper |
