@@ -12,7 +12,7 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [자바 시작하기](01-java-intro) | 바이트코드, JVM, JDK와 JRE, main 메서드, 실행 과정 |
+| [자바 시작하기](01-java-intro) | 가상의 컴퓨터와 바이트코드, JVM이 맡는 일, JDK와 JRE, main의 모양, 클래스를 이름으로 찾는 규칙, 실행의 차례 |
 | [변수 (Variable)](02-java-variable) | 기본형과 참조형, 리터럴, printf, 진법, 오버플로우, 실수 |
 | [연산자 (Operator)](03-java-operator) | 우선순위, 산술 변환, 산술·비교·논리·비트 연산자, 형변환 |
 | [조건문과 반복문](04-control-statements) | if, switch, for, while, 반복문 패턴 |
