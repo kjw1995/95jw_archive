@@ -1,997 +1,1083 @@
 ---
 title: "Chapter 10. 날짜와 시간 & 형식화"
+description: "시점과 달력과 시계로 적은 날짜와 시각이 다른 것이라는 것, java.time의 날짜와 시간 값은 바꿀 수 없고 무엇을 담는지는 타입이 정한다는 것, 값과 그 값을 적은 글이 다른 것이라는 것을 바탕으로 LocalDate와 LocalDateTime, Instant와 시간대, Period와 Duration, DateTimeFormatter, DecimalFormat과 MessageFormat, Date와 Calendar를 살펴본다"
+summary: "두 도시의 회의 약속, 날짜와 시각을 담는 타입, 바꿀 수 없는 값, 시점과 시간대, Period와 Duration, DateTimeFormatter, DecimalFormat과 MessageFormat, Date와 Calendar"
 date: 2026-01-06
 weight: 10
 ---
 
-자바는 문자열을 처음부터 불변 값으로 만들었지만, 날짜와 시간은 그 반대의 역사를 밟았다. 자바 1.0은 시각을 `Date`라는 **가변 객체**로 만들었고, 그 설계는 20년 가까이 버그의 단골 원인이었다. Java 8의 `java.time`은 시각을 `String`처럼 불변 값으로 다시 정의한 결과물이다. 그래서 이 장은 두 API를 나란히 놓고 무엇이 왜 잘못됐고 어떻게 고쳐졌는지를 본다. 원리는 셋이다. 첫째, **시간축 위의 한 점과 달력의 표기는 다른 것이다.** "2024년 1월 15일 14시 30분"은 서울과 뉴욕에서 서로 다른 순간이고, `java.time`의 클래스가 여럿인 이유와 `Period`와 `Duration`이 나뉜 이유가 여기 있다. 둘째, **값은 불변으로 두고, 값과 그 표현을 분리한다.** 1234567.89라는 값은 하나지만 문자열 표현은 나라마다 다르며, 그 변환을 맡는 것이 형식화 클래스다. `SimpleDateFormat`은 왜 공유하면 안 되고 `DateTimeFormatter`는 왜 공유해도 되는지가 이 원리에서 갈린다. 셋째, **잘못된 값은 만들어지는 순간 거부하고, 무엇에 답할 수 있는지는 타입이 정한다.** `Calendar`는 1월 32일을 조용히 2월 1일로 넘기지만 `LocalDate.of(2024, 1, 32)`는 예외를 던지고, `LocalDate`에는 `getHour()`가 아예 없다. 이 세 원리를 잡으면 `plusDays(1)`과 `plusHours(24)`가 왜 다른지, 2월 30일을 파싱하면 왜 29일이 나오는지가 규칙이 아니라 결과가 된다.
+날짜와 시간을 다루는 코드에서는 이상해 보이는 일을 몇 가지 만난다. `date.plusDays(1);`을 실행해도 `date`가 담은 날짜는 그대로다. 1월 31일에 한 달을 두 번 더한 날짜와 두 달을 한 번 더한 날짜가 다르다. 2024년 1월 15일 14시 30분에 서울의 시간대와 뉴욕의 시간대를 붙이면 14시간 떨어진 두 시점이 된다. 하루를 더한 결과와 24시간을 더한 결과가 다른 날이 있다. 1234.5를 소수 자리 없이 적은 글이 `1,235`가 아니라 `1,234`가 되기도 하고, 연도 2024를 문장에 채운 글이 `2,024`가 되기도 한다. 이 장은 이 일들을 세 원리로 설명한다.
+
+첫째, **시점과, 달력과 시계로 적은 날짜와 시각은 다른 것이다.** 시점은 시간의 흐름 위의 한 점이고 어느 곳에서나 같다. 날짜와 시각은 그 시점을 한 지역의 달력과 시계로 읽은 것이어서 지역마다 다르다. 둘 사이를 잇는 규칙이 시간대다. 날짜와 시각만으로는 시점이 정해지지 않는다. 간격도 둘로 나뉜다. 하루와 한 달은 달력으로 센 간격이고, 24시간은 흐른 시간의 길이다.
+
+둘째, **`java.time`의 날짜와 시간 값은 바꿀 수 없고, 무엇을 담는지는 타입이 정한다.** `java.time` 패키지에는 날짜만 담는 타입, 시각만 담는 타입, 둘을 다 담는 타입, 시간대까지 담는 타입, 시점을 담는 타입이 따로 있다. 타입마다 답할 수 있는 물음과 할 수 있는 계산이 다르고, 달력에 없는 날짜로는 객체가 만들어지지 않는다. 만든 객체는 내용을 바꿀 수 없어서, 더하고 고치는 메서드는 원래 객체를 그대로 두고 결과를 담은 객체를 돌려준다.
+
+셋째, **값과 그 값을 적은 글은 다른 것이다.** 한 날짜를 적는 글은 여럿이고, 한 수를 적는 글도 여럿이다. 값을 글로 적는 일과 글을 읽어 값을 만드는 일은 포매터라는 객체가 맡는다. 포매터는 값과 글 사이를 오가는 규칙을 담는다. 글의 모양은 패턴으로 정하고, 요일의 이름이나 소수점의 기호는 로케일에 따라 달라진다. 글에서 값을 읽으려면 그 글을 적은 형식을 알아야 한다.
 
 ---
 
-## 1. Date와 Calendar: 무엇이 잘못됐나
+## 1. 두 도시의 회의 약속
 
-레거시 API로 새 코드를 쓸 일은 없다. 그래도 읽을 줄은 알아야 한다. 오래된 코드와 라이브러리가 아직 `Date`를 주고받고, 무엇이 잘못됐는지를 알아야 `java.time`이 왜 그런 모양인지 이해되기 때문이다. 이 장의 출력 예는 기본 시간대가 `Asia/Seoul`, 기본 로케일이 한국어(`ko_KR`)인 JVM을 기준으로 하고, 현재 시각을 찍는 예는 2024년 1월 15일 14시 30분 무렵에 실행했다고 본다.
+서울 사무실과 뉴욕 사무실이 전화로 회의를 한다. 두 사무실의 벽에 걸린 달력은 2024년의 달력이다. 회의가 시작되는 때는 하나다. 두 사무실의 전화가 같이 울린다. 그런데 그때 두 사무실의 벽에 걸린 달력과 시계가 가리키는 것은 다르다.
 
-### 1.1 Date: 이름은 날짜, 실체는 밀리초
-
-`java.util.Date`는 JDK 1.0부터 있었다. 이름은 날짜지만 안에 든 것은 **1970년 1월 1일 0시(UTC)부터 흐른 밀리초** 하나다. 즉 `Date`는 달력의 날짜가 아니라 시간축 위의 한 점이고, 그 점을 어느 시간대의 몇 년 몇 월 며칠로 읽을지는 별개의 문제다. 1.0 시절에는 이 둘을 `Date` 하나가 다 맡았다.
-
-```java
-Date d = new Date(124, 0, 15);
-// 2024년 1월 15일
-d.getYear();    // 124
-d.getMonth();   // 0
+```text
+┌─ 서울 사무실의 달력과 시계 ──┐
+│ 1월 15일 14시 30분           │
+└──────────────────────────────┘
 ```
 
-연도는 1900을 뺀 값이고 월은 0부터 센다. 자바가 일부러 어렵게 만든 것이 아니라 C의 `struct tm`과 같은 관례다. C에서 `tm_year`는 1900년 이후의 햇수이고 `tm_mon`은 0부터 11까지다. 1990년대 중반의 언어가 시스템 프로그래머에게 익숙한 관례를 따른 셈인데, 그 관례가 자바 코드 전체로 퍼지면서 "1월이 0"이라는 함정이 30년째 남아 있다.
-
-JDK 1.1이 국제화를 위해 `Calendar`와 `java.text`의 형식화 클래스를 들여오면서 `Date`의 날짜 관련 생성자와 메서드는 거의 전부 폐기 대상(deprecated)이 됐다. 그 뒤로 `Date`에 남은 쓸모는 밀리초를 담아 나르는 것뿐이다.
-
-```java
-Date now = new Date();
-long ms = now.getTime();
-// 1970-01-01 UTC부터의 밀리초
-System.out.println(now);
-// Mon Jan 15 14:30:45 KST 2024
-// 기본 시간대로 읽어서 출력
+```text
+┌─ 뉴욕 사무실의 달력과 시계 ──┐
+│ 1월 15일 0시 30분            │
+└──────────────────────────────┘
 ```
 
-`toString()`이 시스템의 기본 시간대로 읽어 찍기 때문에 같은 `Date`가 서버마다 다르게 보인다. 시각은 하나인데 표기는 여럿이라는, 이 장의 첫째 원리가 벌써 등장한다.
+회의가 시작되는 때처럼 시간의 흐름 위에 있는 한 점을 시점이라 하자. 시점은 하나인데, 그것을 달력과 시계로 읽은 날짜와 시각은 곳에 따라 다르다.
 
-### 1.2 Calendar: 달력 계산을 맡았지만
+서울 사무실이 뉴욕 사무실에 쪽지를 보낸다. 쪽지에는 "1월 15일 14시 30분에 회의"라고만 적혀 있다. 이 쪽지로는 회의가 시작되는 시점이 정해지지 않는다. 서울의 14시 30분이라면 뉴욕 사무실은 0시 30분에 전화를 받아야 한다. 뉴욕의 14시 30분이라면 서울 사무실은 이튿날 4시 30분에 전화를 걸어야 한다. 두 시점은 14시간 떨어져 있다. "서울의 시각으로"라는 말이 같이 적혀야 시점이 하나로 정해진다.
 
-`Calendar`는 밀리초 시각을 연·월·일 필드로 바꾸고 되돌리는 계산을 맡는다. 추상 클래스라 직접 만들 수 없고, `getInstance()`가 로케일을 보고 구현을 골라 준다. OpenJDK에서 한국을 포함한 대부분은 `GregorianCalendar`, 태국(`th-TH`)은 불기를 쓰는 `BuddhistCalendar`, 일본 달력을 지정한 로케일(`ja-JP-u-ca-japanese`)은 `JapaneseImperialCalendar`다. 아래 예는 모두 그레고리력이다.
+어느 곳의 것인지를 적지 않아도 되는 값도 있다. 직원이 태어난 날인 2000년 5월 15일은 날짜일 뿐이고 시각이 없다. 출근 시각 9시는 시각일 뿐이고 날짜가 없다. 날짜에 몇 시인지를 묻거나 시각에 몇 월인지를 묻는 것은 뜻이 없는 물음이다.
 
-```java
-Calendar cal = Calendar.getInstance();
-Calendar g =
-    new GregorianCalendar(2024, 0, 15);
-// 월은 0부터. 2024년 1월 15일
+두 도시의 시계가 몇 시간 차이 나는지도 정해진 수 하나가 아니다. 뉴욕은 봄에 시계를 한 시간 앞으로 돌리고 가을에 한 시간 뒤로 돌린다. 그래서 서울과 뉴욕의 차이는 1월에는 14시간이고 7월에는 13시간이다. 이 해에 뉴욕이 시계를 앞으로 돌리는 날은 3월 10일이다. 그날의 뉴욕은 이렇다.
 
-int year = cal.get(Calendar.YEAR);
-int month = cal.get(Calendar.MONTH);
-int day = cal.get(Calendar.DATE);
-int dow = cal.get(Calendar.DAY_OF_WEEK);
-int h = cal.get(Calendar.HOUR_OF_DAY);
-// month 0~11, day 1~31
-// dow 1=일요일, h 0~23
-int last =
-    cal.getActualMaximum(Calendar.DATE);
-// 이 달의 말일
-
-cal.set(Calendar.YEAR, 2024);
-cal.set(2024, 5, 15);   // 6월 15일
-cal.set(2024, 5, 15, 14, 30, 0);
+```text
+┌──────── 뉴욕의 3월 10일 ─────────┐
+│ 1시 59분 다음이 3시 0분이다      │
+│ 2시 30분이라는 시각은 없다       │
+│ 하루의 길이는 23시간이다         │
+└──────────────────────────────────┘
 ```
 
-필드가 전부 `int` 상수와 `int` 값이다. `get(Calendar.MONTH)`의 결과가 0부터 11까지라는 것도, `DAY_OF_WEEK`의 1이 일요일이라는 것도 타입이 말해 주지 않아서 문서를 봐야 안다. 컴파일러는 `cal.set(Calendar.MONTH, 13)`을 막지 못한다. 막지 못하는 정도가 아니라 실행 시에도 **조용히 넘어간다.**
+3월 9일 12시에 뉴욕 사무실이 "하루 뒤에 다시 회의"라고 하면 다음 회의는 3월 10일 12시다. "24시간 뒤에 다시 회의"라고 하면 3월 10일 13시다. 하루는 달력의 날짜를 한 칸 넘기는 간격이고, 24시간은 흐른 시간의 길이다. 한 달은 더 그렇다. 한 달 뒤는 달력을 한 장 넘겨 같은 날을 찾은 것이고, 그 사이의 날수는 달마다 다르다. 넘긴 달에 그 날이 없으면 어느 날로 할지도 정해야 한다.
 
-```java
-Calendar cal = Calendar.getInstance();
-cal.set(2024, 0, 32);   // 1월 32일
-cal.getTime();
-// 2024-02-01. 예외 없이 넘어간다
+서울 사무실의 게시판에는 약속을 적은 쪽지가 한 장 붙어 있고, 여러 사람이 그 쪽지를 보고 움직인다. 한 사람이 제 일정을 하루 미루려고 쪽지의 날짜를 고쳐 적으면, 쪽지를 보던 모든 사람의 약속이 바뀐다. 그래서 이 사무실은 쪽지를 고쳐 적지 않는다. 하루 뒤의 날짜가 필요한 사람은 새 쪽지에 그 날짜를 적어 가진다. 게시판의 쪽지는 그대로다.
 
-cal.setLenient(false);
-cal.set(2024, 0, 32);
-cal.getTime();
-// IllegalArgumentException:
-//   DAY_OF_MONTH
+날짜 하나를 종이에 적는 방법은 여럿이다.
+
+```text
+┌────── 같은 날짜를 적은 글 ───────┐
+│ 2024-01-15                       │
+│ 2024년 1월 15일 월요일           │
+│ Jan 15, 2024                     │
+│ 01/15/2024                       │
+└──────────────────────────────────┘
 ```
 
-`Calendar`는 기본이 관대(lenient) 모드라 범위를 벗어난 값을 다음 달로 넘겨 버린다. 편리해 보이지만 잘못된 입력이 어디서 들어왔는지 추적할 길이 없어진다. 셋째 원리의 정반대다. 또 하나, `set(년, 월, 일)`은 시·분·초를 건드리지 않는다. `getInstance()`로 만든 순간의 시각이 그대로 남아 있어서, "2024년 1월 1일"이라고 만든 객체가 실제로는 그날의 자정이 아니라 객체를 만든 순간의 시·분·초·밀리초를 가리킨다. 날짜만 필요하면 `clear()`를 먼저 불러야 한다.
+날짜는 하나이고 글이 넷이다. 글에서 날짜를 알아내려면 그 글을 어떤 방법으로 적었는지를 알아야 한다. `01/02/2024`는 월을 먼저 적는 곳에서는 1월 2일이고, 일을 먼저 적는 곳에서는 2월 1일이다. 수도 같다. 1234567.89를 `1,234,567.89`로 적는 곳이 있고 `1.234.567,89`로 적는 곳이 있다. 그래서 두 사무실은 적는 방법을 정해 두고, 그 방법으로 적고 그 방법으로 읽는다.
 
-날짜를 옮기는 메서드는 둘이다.
+이 종이에서 세 가지를 알 수 있다. 시점은 하나이고 날짜와 시각은 곳마다 다르며, 하루와 24시간은 다른 간격이다. 날짜와 시각에는 저마다 담긴 것과 담기지 않은 것이 있고, 적어 둔 값은 고치지 않고 새로 적는다. 그리고 값과 그것을 적은 글은 다른 것이어서, 둘 사이를 오가려면 적는 방법이 정해져 있어야 한다.
 
-```java
-Calendar cal = Calendar.getInstance();
-cal.set(2024, 0, 31);
-cal.add(Calendar.DATE, 1);
-// 2024-02-01. 월이 넘어간다
-cal.add(Calendar.MONTH, -2);
-// 2023-12-01. 년이 넘어간다
+종이의 것들은 자바의 다음 것들에 해당한다.
 
-cal.set(2024, 0, 31);
-cal.roll(Calendar.DATE, 1);
-// 2024-01-01. 월은 그대로
-```
-
-| 메서드 | 다른 필드 | 1월 31일 + 1일 | 왜 |
-|:-------|:----------|:---------------|:---|
-| `add()` | 넘친 만큼 큰 필드가 바뀐다 | 2월 1일 | 달력을 실제로 옮긴다. 날짜 계산은 거의 이쪽이다 |
-| `roll()` | 큰 필드는 건드리지 않는다 | 1월 1일 | 필드 하나만 돌린다. 날짜 선택 화면에서 "일"만 바꾸는 용도 |
-
-`roll()`도 작은 필드는 고칠 수 있다. 1월 31일에서 월을 한 칸 돌리면 2월 31일이 없으므로 일이 2월의 말일로 바뀐다.
-
-`Date`와는 서로 오간다. `getTime()`이 밀리초를 `Date`에 담아 주고, `setTime()`이 `Date`의 밀리초를 받아 필드를 다시 계산한다. `Date`를 거치지 않고 밀리초를 바로 주고받는 `getTimeInMillis()`와 `setTimeInMillis()`도 있다. 두 날짜의 차이는 이 밀리초를 빼서 구하는 수밖에 없었다.
-
-```java
-Calendar c1 = Calendar.getInstance();
-c1.clear();
-c1.set(2024, 0, 1);
-Calendar c2 = Calendar.getInstance();
-c2.clear();
-c2.set(2024, 11, 31);
-
-long diff = c2.getTimeInMillis()
-          - c1.getTimeInMillis();
-long dayMs = 24L * 60 * 60 * 1000;
-long days = diff / dayMs;   // 365
-c1.before(c2);              // true
-```
-
-`clear()`를 빼먹으면 시·분·초 차이가 섞여 하루가 어긋나고, 서머타임이 있는 시간대에서는 구간에 서머타임이 시작되는 날(23시간)만 끼어 있으면 나머지를 버리는 정수 나눗셈의 몫이 하루 모자라게 나온다. "두 날짜 사이의 일수"라는 흔한 계산에 API가 없어서 밀리초 산수를 손으로 해야 했다는 것 자체가 문제였다.
-
-{{< callout type="warning" >}}
-**레거시 API의 문제를 정리하면 다섯 가지다.**
-- **가변 객체**다. `set()`과 `add()`가 자신을 바꾸므로 공유하면 누가 언제 바꿨는지 알 수 없다. `SimpleDateFormat`이 스레드 안전하지 않은 것도 같은 뿌리다(4.3절)
-- **월이 0부터** 시작한다(`Date`와 `Calendar` 모두). `Date`의 연도는 1900 기준이다. C와 같은 관례다
-- **관대 모드**가 기본이라 잘못된 날짜가 예외 없이 다음 달로 넘어간다
-- **타입이 하나**다. 날짜만, 시간만, 시간대 포함을 전부 `Date`와 `Calendar`로 표현하고 필드는 전부 `int`다
-- 일수 차이 같은 흔한 계산에 **API가 없다**
-
-새 코드에서는 `java.time`만 쓴다. 레거시 API를 요구하는 라이브러리와는 경계에서만 변환한다(2.4절).
-{{< /callout >}}
+| 종이의 것 | 자바의 것 | 왜 |
+|:----|:----|:---|
+| 회의가 시작되는 시점 | `Instant` | 시간의 흐름 위의 한 점이고 어느 곳에서나 같다 |
+| 태어난 날 같은 날짜 | `LocalDate` | 연, 월, 일만 담는다 |
+| 출근 시각 같은 시각 | `LocalTime` | 날짜 없이 시각만 담는다 |
+| 쪽지에 적힌 날짜와 시각 | `LocalDateTime` | 어느 곳의 것인지는 담지 않는다 |
+| 서울과 뉴욕의 시계가 따르는 규칙 | `ZoneId` | 시점을 그 지역의 날짜와 시각으로 읽는 방법을 정한다 |
+| 어느 곳의 것인지까지 적은 날짜와 시각 | `ZonedDateTime` | 그 지역의 날짜와 시각을 시점에 잇는다 |
+| 하루 뒤, 한 달 뒤 | `Period` | 달력으로 센 간격이다 |
+| 24시간 뒤 | `Duration` | 흐른 시간의 길이다 |
+| 새 쪽지에 적은 날짜 | `plusDays` 같은 메서드가 돌려주는 객체 | 원래 객체의 내용은 바꿀 수 없어서 결과를 따로 돌려준다 |
+| 적는 방법 | `DateTimeFormatter`, `DecimalFormat` 같은 포매터 | 값과 글 사이를 오가는 규칙을 담는다 |
 
 ---
 
-## 2. java.time: 시각을 값으로 다시 정의하다
+## 2. 날짜와 시각을 담는 타입
 
-### 2.1 왜 새 API인가
+### 이 장에서 쓰는 패키지
 
-`Calendar`의 문제는 처음부터 알려져 있었고, 그 불편을 견디다 못해 나온 외부 라이브러리가 Joda-Time이다. 자바 진영이 오랫동안 `Calendar` 대신 Joda-Time을 썼고, 그 저자 스티븐 콜번(Stephen Colebourne)이 마이클 나시멘투 산투스(Michael Nascimento Santos)와 함께 이끈 JSR 310이 Java 8(2014년)에 `java.time` 패키지로 들어왔다. 실패한 API를 고치는 대신 **처음부터 다시 설계**한 것이고, 설계 결정은 네 가지로 요약된다.
+날짜와 시간의 타입은 `java.time` 패키지에 있고, 포매터와 단위는 그 아래의 패키지에 나뉘어 있다.
 
-첫째, **날짜와 시간을 담는 클래스는 모두 불변이다.** `String`을 불변으로 만든 이유가 그대로 적용된다. 공유해도 안전하고, `Map`의 키로 쓸 수 있고, 스레드 사이에서 동기화가 필요 없다. `plusDays(1)`은 자신을 바꾸지 않고 새 객체를 돌려주므로 결과를 받지 않으면 아무 일도 일어나지 않는다. `String.trim()`에서 하던 실수를 여기서도 하게 되니 기억해 둘 것. 이 장의 둘째 원리가 여기서 시작한다.
+| 패키지 | 이 장에서 쓰는 주요 타입 | 왜 |
+|:----|:----|:---|
+| `java.time` | `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `ZoneId`, `ZoneOffset`, `ZonedDateTime`, `Period`, `Duration`, `DayOfWeek` | 날짜와 시간의 값을 담는다 |
+| `java.time.format` | `DateTimeFormatter`, `ResolverStyle` | 날짜와 시간의 값과 글 사이를 오간다 |
+| `java.time.temporal` | `ChronoUnit`, `TemporalAdjusters` | 단위와 조정 방법을 나타낸다 |
+| `java.text` | `DecimalFormat`, `DecimalFormatSymbols`, `MessageFormat`, `ChoiceFormat`, `SimpleDateFormat` | 수와 문장, `Date`의 값과 글 사이를 오간다 |
+| `java.util` | `Locale`, `Date`, `Calendar`, `GregorianCalendar`, `TimeZone` | 로케일과, 8절에서 견줄 날짜 클래스가 있다 |
 
-둘째, **의미가 다르면 타입도 다르다.** 날짜만(`LocalDate`), 시간만(`LocalTime`), 둘 다(`LocalDateTime`), 시간대까지(`ZonedDateTime`), 시간축 위의 점(`Instant`)이 별도 클래스다. `LocalDate`에는 `getHour()`가 아예 없어서 날짜에서 시각을 읽으려는 실수는 컴파일 단계에서 잡힌다. **어떤 질문에 답할 수 있는가**를 클래스가 정하는 것이다.
-
-셋째, **사람의 직관을 따른다.** 월은 1부터 12까지이고 `Month.JANUARY`, `DayOfWeek.MONDAY` 같은 열거형이 있다. 요일은 ISO 8601을 따라 월요일이 1이다. 메서드 이름은 `plusDays`, `isBefore`, `withDayOfMonth`처럼 읽는 그대로 동작한다.
-
-넷째, **잘못된 값은 만들어지는 순간 거부한다.** `Calendar`의 관대 모드와 정반대이고, 둘째 결정과 합쳐 이 장의 셋째 원리가 된다.
-
-```java
-LocalDate.of(2024, 1, 32);
-// DateTimeException:
-//   Invalid value for DayOfMonth
-//   (valid values 1 - 28/31): 32
-LocalDate.of(2023, 2, 29);
-// DateTimeException:
-//   Invalid date 'February 29'
-//   as '2023' is not a leap year
-```
-
-공개 생성자가 없고 `of()`, `now()`, `parse()` 같은 정적 팩토리 메서드만 있는 것도 이 결정의 일부다. 생성자는 호출될 때마다 새 객체를 만들어야 하지만, 팩토리는 검증을 거친 뒤 캐시된 객체를 돌려줄 수도 있고 이름으로 의도를 말할 수도 있다. 실제로 OpenJDK의 `LocalTime.of(14, 0)`은 분이 0인 정시라 미리 만들어 둔 객체를 돌려준다. `Integer.valueOf()`의 캐시와 같은 발상이다. 그 결과도 같아서, `LocalTime.of(14, 0) == LocalTime.of(14, 0)`은 `true`지만 14시 1분끼리는 `false`다. 문서는 이 클래스들을 **값 기반(value-based) 클래스**라고 부르며 참조가 같은지에 기대지 말라고 적어 둔다. 같은 값인지는 `equals()`로, 같은 순간인지는 `isEqual()`로 묻는다.
-
-### 2.2 시간축 위의 점과 달력의 표기
-
-이 장의 첫째 원리를 `java.time`은 클래스 구조로 표현한다.
-
-```text
- 시간축 위의 한 점      달력의 표기
- (UTC 기준 나노초)      (연월일 시분초)
-     Instant           LocalDateTime
-        │                    ▲
-        └────── ZoneId ──────┘
-              시간대 규칙
-```
-
-`Instant`는 시간축 위의 한 점이다. 1970년 1월 1일 0시 UTC부터의 초와 나노초로 표현하며 시간대 개념이 없다. `Instant`가 쓰는 시간 척도는 하루를 언제나 86,400개의 초로 나누고, 윤초를 별도의 초로 세지 않는다. 지구 어디서든 같은 순간은 같은 `Instant`다. `LocalDateTime`은 "2024년 1월 15일 14시 30분"이라는 달력 표기다. 이것만으로는 시간축 위의 어느 점인지 정해지지 않는다. 1월이라면 서울의 14시 30분과 뉴욕의 14시 30분은 14시간 떨어진 다른 순간이기 때문이다. 둘을 잇는 것이 시간대 규칙 `ZoneId`이고, 표기와 규칙을 함께 들고 있는 것이 `ZonedDateTime`이다.
-
-```text
- LocalDate  +  LocalTime
-   (날짜)        (시간)
-     └──────┬──────┘
-            ▼
-      LocalDateTime
-      (날짜 + 시간)
-            │ + ZoneId
-            ▼
-      ZonedDateTime
-  (날짜 + 시간 + 시간대)
-            │ 규칙으로 변환
-            ▼
-         Instant
-   (시간축 위의 한 점)
-```
-
-`Local`이라는 접두어는 "어느 시간대인지 모른다"는 뜻이다. 결함이 아니라 의도다. 생일, 기념일, 마감일, "매일 아침 9시"는 시간대와 무관한 개념이라 `LocalDate`와 `LocalTime`으로 표현하는 것이 정확하다. 반대로 "이 주문이 들어온 순간"은 시간축 위의 점이므로 `Instant`가 맞다.
-
-| 클래스 | 무엇을 표현하나 | 예 | 왜 따로 있나 |
-|:-------|:----------------|:---|:-------------|
-| `LocalDate` | 날짜 | `2024-01-15` | 생일, 마감처럼 시각이 없는 개념이 있다 |
-| `LocalTime` | 시간 | `14:30:45.123` | "매일 9시"처럼 날짜가 없는 개념이 있다 |
-| `LocalDateTime` | 날짜 + 시간 | `2024-01-15T14:30:45` | 시간대를 모르는 달력 표기. 어느 점인지는 아직 미정 |
-| `ZonedDateTime` | + 시간대 규칙 | `...+09:00[Asia/Seoul]` | 서머타임 같은 규칙까지 알아야 현지 시각 계산이 된다 |
-| `OffsetDateTime` | + 고정 오프셋 | `...+09:00` | 규칙 없이 오프셋만. 해석이 하나라 저장과 전송에 맞다 |
-| `Instant` | 시간축 위의 점 | `2024-01-15T05:30:45Z` | 어디서 읽어도 같은 순간. 시간대가 없어야 어긋나지 않는다 |
-| `Period` | 달력 단위 간격 | 1년 2개월 14일 | 1개월의 길이는 달마다 다르다 |
-| `Duration` | 시간축 단위 간격 | 8시간 30분 | 초 단위는 달력을 모른다 |
-| `Year`, `YearMonth`, `MonthDay` | 부분 날짜 | `2024-02`, `--12-25` | "2월", "12월 25일"처럼 일부만 뜻하는 값이 있다 |
-
-패키지는 다섯이다. 핵심 클래스와 `ZoneId`는 `java.time`에, 형식화는 `java.time.format`에, `ChronoUnit`과 `TemporalAdjusters` 같은 단위·조정 도구는 `java.time.temporal`에, 시간대 규칙 데이터(`ZoneRules`)는 `java.time.zone`에, ISO 외의 달력은 `java.time.chrono`에 있다.
-
-### 2.3 LocalDate, LocalTime, LocalDateTime
-
-만드는 방법은 셋이다. `now()`는 시스템 시계와 기본 시간대로 현재를, `of()`는 값으로, `parse()`는 ISO 문자열로 만든다.
+이 장의 조각 코드는 소스 파일의 맨 위에 다음 다섯 줄이 적혀 있다고 본다.
 
 ```java
-LocalDate today = LocalDate.now();
-LocalDate d = LocalDate.of(2024, 1, 15);
-LocalDate same = LocalDate
-    .of(2024, Month.JANUARY, 15);
-LocalDate p =
-    LocalDate.parse("2024-01-15");
-
-d.getYear();          // 2024
-d.getMonthValue();    // 1 (1~12)
-d.getMonth();         // JANUARY
-d.getDayOfWeek();     // MONDAY
-d.lengthOfMonth();    // 31
-d.isLeapYear();       // true
+import java.time.*;
+import java.time.format.*;
+import java.time.temporal.*;
+import java.text.*;
+import java.util.*;
 ```
 
-`now()`가 기본 시간대에 의존한다는 점은 기억해 둘 만하다. 서버의 시간대 설정이 바뀌면 `LocalDate.now()`의 결과도 바뀐다. 시간대를 명시하려면 `LocalDate.now(ZoneId.of("Asia/Seoul"))`처럼 쓴다.
-
-연산은 전부 새 객체를 돌려준다. `plus`와 `minus`는 더하고 빼고, `with`는 특정 필드만 바꾼 복사본을 만든다.
+### 날짜, 시각, 날짜와 시각
 
 ```java
-LocalDate d = LocalDate.of(2024, 1, 15);
-LocalDate tomorrow = d.plusDays(1);
-LocalDate nextMonth = d.plusMonths(1);
-LocalDate jun1 =
-    d.withMonth(6).withDayOfMonth(1);
-
-LocalDate jan31 =
-    LocalDate.of(2024, 1, 31);
-jan31.plusMonths(1);       // 2024-02-29
-jan31.plusMonths(1)
-     .plusMonths(1);       // 2024-03-29
-jan31.plusMonths(2);       // 2024-03-31
-```
-
-1월 31일에 한 달을 더하면 2월 31일이 없으므로 그 달의 말일로 맞춘다. 그래서 한 달씩 두 번 더한 결과와 두 달을 한 번에 더한 결과가 다르다. 달력 단위 연산에는 결합법칙이 성립하지 않는다는 뜻이고, `java.time`의 결함이 아니라 달력 자체의 성질이다. "매월 31일 결제" 같은 요구사항을 구현할 때 어느 쪽 의미인지 먼저 정해야 한다.
-
-`LocalTime`은 하루 안의 시각이다. 날짜가 없으니 자정을 넘으면 그냥 감긴다.
-
-```java
-LocalTime t1 = LocalTime.of(14, 30);
-LocalTime t2 = LocalTime
-    .of(14, 30, 45, 123_456_789);
-LocalTime t3 =
-    LocalTime.parse("14:30:45");
-
-t1.getHour();   t2.getNano();
-LocalTime.of(23, 0).plusHours(2);
-// 01:00. 자정을 넘으면 감긴다
-t2.truncatedTo(ChronoUnit.MINUTES);
-// 14:30
-```
-
-`LocalDateTime`은 둘을 합친 것이고, 합치고 나누는 메서드가 양쪽에 다 있다.
-
-```java
-LocalDateTime dt1 = LocalDateTime
-    .of(2024, 1, 15, 14, 30);
-LocalDateTime dt2 = LocalDateTime
-    .parse("2024-01-15T14:30:45");
-
 LocalDate date =
     LocalDate.of(2024, 1, 15);
+// date는 2024-01-15
+int year = date.getYear();
+// year는 2024
+int month = date.getMonthValue();
+// month는 1
+int day = date.getDayOfMonth();
+// day는 15
+DayOfWeek dow = date.getDayOfWeek();
+// dow는 MONDAY
+int length = date.lengthOfMonth();
+// length는 31
+boolean leap = date.isLeapYear();
+// leap은 true
+```
+
+`LocalDate`는 연, 월, 일을 담는다. 객체는 `new`가 아니라 클래스 메서드 `of`로 얻는다. `LocalDate`에는 밖에서 부를 수 있는 생성자가 없어서 `new LocalDate(2024, 1, 15)`는 컴파일되지 않는다. 월은 1부터 12까지의 수로 적는다. 주석의 `2024-01-15`는 그 객체의 `toString()`이 돌려주는 글이다. 이 장의 주석은 날짜와 시간의 객체를 이 글로 적는다.
+
+`getDayOfWeek()`가 돌려주는 `DayOfWeek`는 요일 일곱 개만을 값으로 가지는 타입이고, 값은 `DayOfWeek.MONDAY`처럼 적는다. 요일을 수로 나타내면 1이 월요일인지 일요일인지를 따로 알아야 하는데, 이 타입의 값은 이름이 뜻을 말한다.
+
+```java
 LocalTime time = LocalTime.of(14, 30);
-LocalDateTime dt3 =
+// time은 14:30
+int hour = time.getHour();
+// hour는 14
+int minute = time.getMinute();
+// minute는 30
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+LocalDateTime both =
     LocalDateTime.of(date, time);
-LocalDateTime dt4 = date.atTime(time);
-LocalDateTime dt5 = date.atStartOfDay();
-// 00:00
-LocalDateTime dt6 = time.atDate(date);
-
-LocalDate onlyDate = dt1.toLocalDate();
-LocalTime onlyTime = dt1.toLocalTime();
-LocalDateTime later =
-    dt1.plusDays(7).plusHours(3);
+// both는 2024-01-15T14:30
+LocalDate d = both.toLocalDate();
+// d는 2024-01-15
+LocalTime t = both.toLocalTime();
+// t는 14:30
 ```
 
-### 2.4 Instant: 시간축 위의 점
+`LocalTime`은 시, 분, 초와, 초보다 작은 나노초를 담는다. 1초는 10억 나노초다. 시는 0부터 23까지다. 초와 나노초가 0이면 `toString()`은 그 부분을 적지 않는다. `LocalDateTime`은 날짜와 시각을 같이 담고, 글로 적으면 날짜와 시각 사이에 `T`가 들어간다. `LocalDate`와 `LocalTime`을 합쳐 만들 수 있고, 다시 둘로 나눌 수 있다.
+
+세 타입의 이름에 붙은 `Local`은 한 지역의 달력과 시계에 적힌 그대로라는 뜻이다. 어느 지역인지는 객체에 들어 있지 않다. 1절의 쪽지에 적힌 날짜와 시각이다.
+
+### 타입이 답할 수 있는 것
+
+| 타입 | 담는 것 | 글로 적은 모습 | 왜 |
+|:----|:----|:----|:---|
+| `LocalDate` | 연, 월, 일 | `2024-01-15` | 태어난 날처럼 시각이 없는 값이 있다 |
+| `LocalTime` | 시, 분, 초, 나노초 | `14:30` | 출근 시각처럼 날짜가 없는 값이 있다 |
+| `LocalDateTime` | 날짜와 시각 | `2024-01-15T14:30` | 달력과 시계에 적힌 그대로다. 어느 지역의 것인지는 담지 않는다 |
+| `ZonedDateTime` | 날짜와 시각, 시간대, 그리고 4절에서 볼 오프셋 | `2024-01-15T14:30+09:00[Asia/Seoul]` | 그 지역의 날짜와 시각을 시점에 잇는다 |
+| `Instant` | 시점 | `2024-01-15T05:30:00Z` | 어느 곳에서나 같은 한 점이다(4절) |
 
 ```java
-Instant now = Instant.now();
-// 2024-01-15T05:30:45.123Z
-Instant epoch = Instant.EPOCH;
-// 1970-01-01T00:00:00Z
-Instant i = Instant
-    .ofEpochSecond(1_000_000_000);
-// 2001-09-09T01:46:40Z
-long sec = now.getEpochSecond();
-long ms = now.toEpochMilli();
-// Date, DB, 로그와 호환
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+int hour = date.getHour();
+// 오류
 ```
 
-`Instant`의 문자열 끝에 붙는 `Z`는 UTC라는 뜻이다. 시간대가 없으니 서버 사이에서 주고받거나 저장하기에 가장 안전한 형태다. 어느 서버가 읽어도 같은 순간이고, 시간대 설정이 달라도 값이 어긋나지 않는다. 반대로 `LocalDateTime`에는 어느 시간대의 표기인지가 들어 있지 않아서, 저장한 쪽과 읽는 쪽의 시간대 가정이 다르면 같은 값이 다른 순간으로 읽힌다. 주문 시각처럼 "언제 일어났는가"를 저장할 때 `Instant`나 `OffsetDateTime`을 쓰는 이유다.
-
-레거시 API와의 경계가 바로 여기다. Java 8부터 `Date`에 `toInstant()`와 `from(Instant)`가 생겼다. `Date`는 밀리초 하나이므로 `Instant`로 옮길 때는 잃는 것이 없지만, 반대 방향은 `Instant`의 나노초 중 밀리초 아래를 버리고 `Date`가 담을 수 없을 만큼 먼 시각이면 `IllegalArgumentException`을 던진다. `Instant`를 사람이 읽는 표기로 바꾸려면 시간대가 필요하고, 반대 방향도 마찬가지다.
+`LocalDate`에는 `getHour`가 없다. 날짜에 몇 시인지를 묻는 이 코드는 컴파일되지 않는다. 변수의 타입을 보면 그 값에 무엇이 담겨 있는지를 알 수 있고, 타입에 없는 메서드를 부르거나 인자의 타입이 맞지 않는 실수는 컴파일할 때 드러난다. 인자의 타입이 맞아도 넘긴 값으로 하려는 계산을 그 타입이 하지 못하면 실행할 때 예외가 난다. 5절과 6절에서 그런 예를 본다. 둘째 원리다.
 
 ```java
-Instant now = Instant.now();
-Date legacy = Date.from(now);
-Instant back = legacy.toInstant();
-// 밀리초 아래는 0이 된다
-
-ZoneId seoul = ZoneId.of("Asia/Seoul");
-LocalDateTime ldt =
-    LocalDateTime.ofInstant(now, seoul);
-Instant again =
-    ldt.atZone(seoul).toInstant();
+LocalDate none =
+    LocalDate.of(2023, 2, 29);
+// 실행하면 DateTimeException이 난다
 ```
 
-되돌릴 때 `ldt.toInstant(ZoneOffset.ofHours(9))`처럼 오프셋을 직접 박아 넣으면, 그 시각의 실제 오프셋이 `+09:00`이 아닐 때 다른 순간이 나온다. 다음 절에서 볼 서머타임이 그런 경우다. 시간대 규칙(`ZoneId`)을 거쳐 되돌려야 그 날짜에 맞는 오프셋이 쓰인다. 다만 시계가 뒤로 돌아 같은 현지 시각이 두 번 있는 구간에서는 `atZone()`이 앞쪽 오프셋을 고르므로, 원래 순간을 그대로 지켜야 하면 처음부터 `Instant`나 오프셋을 가진 값을 들고 다닌다.
+2023년은 윤년이 아니어서 2월 29일이 없다. `of`는 받은 수가 달력에 있는 날짜인지를 확인하고, 없는 날짜이면 객체를 만들지 않고 `DateTimeException`을 던진다. 월에 13을 넘기거나 일에 32를 넘겨도 같다. 그래서 `LocalDate` 객체가 담은 날짜는 달력에 있는 날짜다. `DateTimeException`은 `RuntimeException`의 자손이다.
 
-### 2.5 시간대: ZoneId와 ZoneOffset
+---
 
-같은 순간을 세 도시에서 읽으면 이렇게 된다.
+## 3. 바꿀 수 없는 값
 
-```text
-Instant  2024-01-15T05:30:00Z
-   │
-   ├─ Asia/Seoul        14:30 +09:00
-   ├─ America/New_York  00:30 -05:00
-   └─ UTC               05:30 Z
-```
+### 계산은 결과를 돌려준다
 
 ```java
-LocalDateTime ldt = LocalDateTime
-    .of(2024, 1, 15, 14, 30);
-ZonedDateTime seoul =
-    ldt.atZone(ZoneId.of("Asia/Seoul"));
-// 2024-01-15T14:30+09:00[Asia/Seoul]
-
-ZoneId ny =
-    ZoneId.of("America/New_York");
-ZonedDateTime inNy =
-    seoul.withZoneSameInstant(ny);
-// 2024-01-15T00:30-05:00
-//   [America/New_York]. 같은 순간
-
-ZonedDateTime wrong =
-    seoul.withZoneSameLocal(ny);
-// 2024-01-15T14:30-05:00
-//   [America/New_York]. 다른 순간
-
-seoul.toInstant();
-// 2024-01-15T05:30:00Z
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+date.plusDays(1);
+// date는 2024-01-15
+LocalDate next = date.plusDays(1);
+// next는 2024-01-16
+// date는 2024-01-15
 ```
 
-`withZoneSameInstant()`는 시간축 위의 점을 고정한 채 표기를 바꾸고, `withZoneSameLocal()`은 표기를 (그 시간대에 그 시각이 있는 한) 고정한 채 점을 옮긴다. 시간대 변환은 거의 언제나 전자다.
+`plusDays(1)`은 `date`가 가리키는 객체를 고치지 않는다. 하루 뒤의 날짜를 담은 객체의 참조를 돌려준다. `date.plusDays(1);`처럼 호출만 하고 문장을 끝내면 돌려받은 결과는 버려진다. `java.time`의 날짜와 시간 클래스에는 객체의 내용을 바꾸는 메서드가 없다. 1절의 게시판 쪽지이고, 둘째 원리다.
 
-`ZoneId`와 `ZoneOffset`은 다른 것이다. `ZoneOffset`은 `+09:00` 같은 **UTC와의 고정 차이**이고, `ZoneId`는 `Asia/Seoul` 같은 **지역의 규칙**이다. 규칙에는 서머타임처럼 오프셋이 때에 따라 바뀌는 역사가 들어 있다. 한국은 지금 서머타임이 없지만 1987년과 1988년에는 있었고, `Asia/Seoul` 규칙은 그것을 기억한다.
+정해져 있는 것은 원래 객체가 바뀌지 않는다는 것이다. 돌려받은 참조가 새로 만든 객체를 가리키는지는 정해져 있지 않다.
+
+다음 표에서 더하고 빼는 양 `n`은 양수라고 하자. 더하고 빼는 메서드에 음수를 넘기면 방향이 반대가 된다. `with`로 시작하는 메서드의 `n`은 그 자리에 넣을 값이다.
+
+| 메서드 | 돌려주는 것 | 왜 |
+|:----|:----|:---|
+| `plusDays(n)`, `plusWeeks(n)`, `plusMonths(n)`, `plusYears(n)` | 그만큼 뒤의 날짜를 담은 객체 | 객체의 내용을 바꿀 수 없으므로 결과를 따로 돌려준다 |
+| `minusDays(n)`, `minusMonths(n)` | 그만큼 앞의 날짜를 담은 객체 | 더할 때와 같다 |
+| `withYear(n)`, `withMonth(n)` | 연도나 월을 `n`으로 바꾼 날짜를 담은 객체. 바꾼 달에 그 일이 없으면 그 달의 마지막 날로 맞춘다 | 1월 31일의 월을 2로 바꾼 2월 31일은 달력에 없다 |
+| `withDayOfMonth(n)` | 일을 `n`으로 바꾼 날짜를 담은 객체. 그 달에 없는 일이면 `DateTimeException`을 던진다 | 일을 직접 적었으므로 다른 날로 맞추지 않는다 |
+| `LocalTime`의 `plusHours(n)`, `plusMinutes(n)`, `withHour(n)` | 같은 방법으로 구한 시각을 담은 객체 | 시각을 담은 객체도 내용을 바꿀 수 없다 |
 
 ```java
-ZoneId seoul = ZoneId.of("Asia/Seoul");
-
-// 05-08 02:00이 03:00으로 뛴 날
-LocalDateTime gap = LocalDateTime
-    .of(1988, 5, 8, 2, 30);
-ZonedDateTime.of(gap, seoul);
-// 1988-05-08T03:30+10:00[Asia/Seoul]
-// 없는 시각은 뒤로 민다
-
-// 10-09 03:00이 02:00으로 돌아간 날
-LocalDateTime twice = LocalDateTime
-    .of(1988, 10, 9, 2, 30);
-ZonedDateTime.of(twice, seoul);
-// 1988-10-09T02:30+10:00[Asia/Seoul]
-// 두 번 있는 시각은 앞쪽을 고른다
-
-LocalDateTime sat = LocalDateTime
-    .of(1988, 5, 7, 12, 0);
-ZonedDateTime noon =
-    ZonedDateTime.of(sat, seoul);
-noon.plusDays(1);    // 1988-05-08T12:00
-noon.plusHours(24);  // 1988-05-08T13:00
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+LocalDate first =
+    date.withDayOfMonth(1);
+// first는 2024-01-01
+LocalDate next = date
+    .withDayOfMonth(1).plusMonths(1);
+// next는 2024-02-01
 ```
 
-한 시간을 당기는 이 서머타임에서는 시작하는 날이 23시간이고 끝나는 날이 25시간이다. 그래서 `plusDays(1)`과 `plusHours(24)`가 다른 결과를 낸다. 전자는 달력을 하루 넘기고 후자는 시간축을 24시간 옮긴다. 1.2절에서 밀리초를 하루 길이로 나누던 계산이 틀리는 이유가 정확히 이것이다.
+메서드가 객체의 참조를 돌려주므로 호출을 이어 적을 수 있다. 이어 적은 호출마다 결과를 담은 객체가 나오고, `date`가 가리키는 객체는 그대로다.
 
-{{< callout type="info" >}}
-**`ZonedDateTime`과 `OffsetDateTime` 고르기**
-- `OffsetDateTime`은 고정 오프셋(`+09:00`)만 안다. 규칙이 없으니 해석이 하나뿐이라 저장과 전송에 적합하다
-- `ZonedDateTime`은 지역 규칙(`Asia/Seoul`)을 안다. 서머타임을 자동으로 처리하므로 사용자에게 보여 주거나 "현지 시각으로 매일 9시" 같은 계산에 적합하다
-- `equals()`는 표기와 오프셋, `ZonedDateTime`이면 지역 ID까지 같아야 참이고, 같은 순간인지만 물으려면 `isEqual()`을 쓴다. 서울 14:30과 UTC 05:30은 `equals()`가 `false`, `isEqual()`이 `true`다
-{{< /callout >}}
-
-### 2.6 Period와 Duration: 왜 둘인가
-
-"1개월은 몇 초인가"에 답이 없다는 것이 두 클래스가 나뉜 이유다. 달력 단위(년·월·일)는 길이가 일정하지 않고, 시간축 단위(초·나노초)는 달력을 모른다. 그래서 `Period`는 달력 위의 간격을, `Duration`은 시간축 위의 간격을 표현한다.
+### 한 객체를 두 변수가 가리킬 때
 
 ```java
-Period p = Period.between(
-    LocalDate.of(2024, 1, 1),
-    LocalDate.of(2025, 3, 15));
-// P1Y2M14D. 1년 2개월 14일
-p.getYears();    // 1
-p.getMonths();   // 2
-p.getDays();     // 14
-LocalDate.now()
-    .plus(Period.ofMonths(6));
-
-Duration d = Duration.between(
-    LocalTime.of(9, 0),
-    LocalTime.of(17, 30));
-// PT8H30M
-d.toHours();         // 8
-d.toMinutesPart();   // 30 (Java 9+)
-d.toMinutes();       // 510
-
-Duration.between(
-    LocalDate.of(2024, 1, 1),
-    LocalDate.of(2024, 1, 2));
-// UnsupportedTemporalTypeException:
-//   Unsupported unit: Seconds
+LocalDate due =
+    LocalDate.of(2024, 1, 31);
+LocalDate mine = due;
+mine = mine.plusDays(1);
+// mine은 2024-02-01
+// due는 2024-01-31
 ```
 
-`LocalDate`에는 초가 없으므로 `Duration.between()`에 넣으면 예외다. 반대로 `Period.ofDays(30)`과 `Period.ofMonths(1)`은 다른 값이고, `Duration.ofDays(1)`은 달력의 하루가 아니라 정확히 24시간(`PT24H`)이다. 이 구분을 이름이나 문서가 아니라 서로 다른 타입으로 표현해, 맞지 않는 조합은 쓰는 순간 예외로 드러나게 한 것이 두 클래스를 나눈 이유이고, 셋째 원리가 첫째 원리를 지키는 모양이다.
+`due`와 `mine`은 처음에 한 객체를 가리킨다. `mine.plusDays(1)`은 그 객체를 고치지 않고 2월 1일을 담은 다른 객체의 참조를 돌려주고, 대입은 변수 `mine`에 든 참조만 바꾼다. `due`가 가리키는 객체의 날짜는 그대로다. 내용을 바꿀 수 없는 객체는 여러 곳에서 같이 가리켜도 한쪽에서 한 일이 다른 쪽에 보이지 않는다. 8절에서 내용을 바꿀 수 있는 `Calendar`와 견준다.
 
-| | `Period` | `Duration` | 왜 |
-|:--|:---------|:-----------|:---|
-| 단위 | 년, 월, 일 | 초, 나노초 | 1개월이 몇 초인지는 정해져 있지 않다 |
-| `between()` 입력 | `LocalDate` 두 개 | `LocalTime`, `LocalDateTime`, `Instant`, `ZonedDateTime` 등 | 초가 없는 타입에 초 단위 간격은 뜻이 없다 |
-| 더할 때 | 대상이 년·월·일 단위를 지원해야 한다 | 대상이 초 단위를 지원해야 한다 | 실행할 때 확인한다. `LocalDate`에 `Duration`을 더하면 예외다 |
-| 서머타임 | 달력을 따른다 | 시간축을 따른다 | 하루가 23시간인 날 "하루 뒤"와 "24시간 뒤"는 다르다 |
-| 예 | `P1Y2M14D` | `PT8H30M` | ISO 8601 기간 표기. `P` 뒤가 달력, `T` 뒤가 시간 |
-
-두 날짜 사이의 일수처럼 단위 하나만 필요하면 `ChronoUnit`이 간단하다.
+### 달력에 없는 날짜가 될 때
 
 ```java
-ChronoUnit.DAYS.between(
-    LocalDate.of(2024, 1, 1),
-    LocalDate.of(2024, 12, 31));  // 365
-ChronoUnit.HOURS.between(
-    LocalTime.of(9, 0),
-    LocalTime.of(17, 30));         // 8
+LocalDate end =
+    LocalDate.of(2024, 1, 31);
+LocalDate a = end.plusMonths(1);
+// a는 2024-02-29
+LocalDate b = a.plusMonths(1);
+// b는 2024-03-29
+LocalDate c = end.plusMonths(2);
+// c는 2024-03-31
 ```
 
-### 2.7 비교
+1월 31일의 한 달 뒤는 월을 2월로 바꾼 2월 31일인데, 2024년 2월은 29일까지다. `plusMonths`는 이럴 때 그 달의 마지막 날을 담은 객체를 돌려준다. 달력에 없는 날짜를 담은 객체는 계산에서도 만들어지지 않는다. 그 결과로 한 달을 두 번 더한 날짜와 두 달을 한 번 더한 날짜가 다르다. 한 달의 길이가 달마다 달라서 생기는 일이다.
+
+```java
+LocalTime late = LocalTime.of(23, 0);
+LocalTime next = late.plusHours(2);
+// next는 01:00
+```
+
+`LocalTime`에는 날짜가 없다. 23시에 두 시간을 더하면 자정을 지나 1시가 되고, 날짜가 하루 넘어갔다는 것은 어디에도 담기지 않는다. 날짜가 넘어가는 것까지 담는 타입은 `LocalDateTime`이다. 무엇을 담는지를 타입이 정한다는 둘째 원리다.
+
+### 견주기
 
 ```java
 LocalDate a = LocalDate.of(2024, 1, 15);
-LocalDate b = LocalDate.of(2024, 6, 20);
-
-a.isBefore(b);    // true
-a.isAfter(b);     // false
-a.isEqual(b);     // false
-a.compareTo(b);   // 음수
-a.equals(LocalDate.parse("2024-01-15"));
-// true
+LocalDate b = LocalDate.of(2024, 1, 15);
+LocalDate c = LocalDate.of(2024, 6, 20);
+boolean same = a.equals(b);
+// same은 true
+boolean before = a.isBefore(c);
+// before는 true
+boolean after = a.isAfter(c);
+// after는 false
+boolean first = a.compareTo(c) < 0;
+// first는 true
 ```
 
-`LocalDate`, `Instant`, `Duration` 같은 `java.time`의 값 클래스는 `equals()`와 `hashCode()`를 값 기준으로 재정의했다. 값처럼 다루려는 클래스는 그래야 하고, 그 덕분에 `Map<LocalDate, ...>`의 키로 쓸 수 있다. 다만 `ZonedDateTime`과 `OffsetDateTime`의 `equals()`는 시간대와 오프셋까지 비교하므로, 같은 순간인지만 물을 때는 2.5절처럼 `isEqual()`을 쓴다.
+| 식 | 묻는 것 | 왜 |
+|:----|:----|:---|
+| `a.equals(b)` | 같은 날짜를 담았는가 | `LocalDate`는 담은 날짜가 같으면 같다고 답하도록 `equals`를 오버라이딩했다 |
+| `a.isBefore(c)`, `a.isAfter(c)` | 달력에서 앞인가, 뒤인가 | `<`와 `>`는 수에 쓰는 연산자라서 `a < c`는 컴파일되지 않는다 |
+| `a.compareTo(c)` | 앞이면 음수, 같으면 0, 뒤이면 양수 | 순서를 수 하나로 답한다 |
+| `a == b` | 두 변수가 같은 객체를 가리키는가 | 같은 날짜를 담은 두 참조가 같은 객체를 가리키는지는 정해져 있지 않다. 날짜가 같은지는 `equals`로 묻는다 |
+
+### 이름이 붙은 조정
+
+```java
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+LocalDate last = date.with(
+    TemporalAdjusters.lastDayOfMonth());
+// last는 2024-01-31
+LocalDate friday = date.with(
+    TemporalAdjusters.next(
+        DayOfWeek.FRIDAY));
+// friday는 2024-01-19
+```
+
+`with`는 날짜를 조정하는 방법을 담은 객체를 받아, 조정한 날짜를 담은 객체를 돌려준다. `TemporalAdjusters` 클래스의 클래스 메서드들이 그 객체를 만들어 준다.
+
+| 메서드 | 조정한 날짜 | 왜 |
+|:----|:----|:---|
+| `lastDayOfMonth()` | 그 달의 마지막 날 | 마지막 날은 달마다 다르고 2월은 해마다 다르다 |
+| `firstDayOfNextMonth()` | 다음 달의 1일 | 12월이면 해가 넘어간다 |
+| `next(요일)` | 그 날짜 뒤에 처음 오는 그 요일 | 그 날짜가 그 요일이어도 다음 주의 날짜를 고른다 |
+| `nextOrSame(요일)` | 그 날짜가 그 요일이면 그 날짜, 아니면 뒤에 처음 오는 그 요일 | 그 날짜를 넣을지 뺄지를 메서드의 이름으로 가른다 |
 
 ---
 
-## 3. TemporalAdjusters: 날짜 계산에 이름을 붙이다
+## 4. 시점과 시간대
 
-"이번 달 마지막 날", "다음 금요일", "이달의 셋째 금요일" 같은 계산은 어디서나 필요한데 매번 손으로 짜면 틀리기 쉽다. `TemporalAdjusters`는 그 계산에 이름을 붙여 둔 정적 메서드 모음이다. `with()`에 넘기면 조정된 새 날짜를 돌려준다. 아래 코드는 `TemporalAdjusters`와 `DayOfWeek`의 멤버를 `import static`으로 들여온 상태다.
-
-```java
-LocalDate d = LocalDate.of(2024, 1, 15);
-// 월요일
-
-d.with(firstDayOfMonth());      // 01-01
-d.with(lastDayOfMonth());       // 01-31
-d.with(firstDayOfNextMonth());  // 02-01
-d.with(next(MONDAY));           // 01-22
-d.with(nextOrSame(MONDAY));     // 01-15
-d.with(previous(FRIDAY));       // 01-12
-d.with(dayOfWeekInMonth(3, FRIDAY));
-// 01-19. 셋째 금요일
-```
-
-| 메서드 | 결과 | 왜 이름을 붙였나 |
-|:-------|:-----|:-----------------|
-| `firstDayOfMonth()`, `lastDayOfMonth()` | 이번 달 첫 날, 마지막 날 | 말일은 달마다 달라 `lengthOfMonth()` 계산을 매번 하게 된다 |
-| `firstDayOfNextMonth()`, `firstDayOfNextYear()` | 다음 달, 다음 해 첫 날 | 월과 해의 경계를 넘기는 계산은 넘침 처리를 틀리기 쉽다 |
-| `firstDayOfYear()`, `lastDayOfYear()` | 올해 첫 날, 마지막 날 | 윤년이면 마지막 날이 366번째 날이다 |
-| `next(요일)`, `previous(요일)` | 다음, 지난 그 요일. 당일 제외 | 요일 산수는 7로 나눈 나머지라 부호와 경계를 틀리기 쉽다 |
-| `nextOrSame(요일)`, `previousOrSame(요일)` | 당일 포함 | "오늘이 그 요일이면 오늘"은 요구사항마다 달라 이름으로 구분한다 |
-| `firstInMonth(요일)`, `lastInMonth(요일)` | 이번 달 첫, 마지막 그 요일 | 1일이 무슨 요일인지에 따라 결과가 달라진다 |
-| `dayOfWeekInMonth(n, 요일)` | 이번 달 n번째 그 요일 | "셋째 금요일" 같은 규칙적인 일정이 흔하다 |
-
-`with()`가 받는 것은 `TemporalAdjuster`라는 인터페이스다. 추상 메서드가 하나뿐인 함수형 인터페이스라 람다로 직접 만들 수도 있다. 다만 이 람다가 받는 값은 `LocalDate`일 수도 `LocalDateTime`일 수도 있는 `Temporal`이고, 받은 것과 같은 타입을 돌려줘야 한다. `LocalDate.from(t)`로 날짜를 꺼내 `LocalDate`를 돌려주는 람다는 `LocalDateTime`에 쓰는 순간 `ClassCastException`이 난다. 날짜만 옮기는 조정은 `ofDateAdjuster()`로 만드는 것이 안전하다. `LocalDate`를 받아 `LocalDate`를 돌려주는 함수(`UnaryOperator<LocalDate>`)만 주면 들어온 값의 날짜 부분에 적용하고 시각은 그대로 둔다. 미리 정의된 것에 없는 "다음 근무일"(월요일부터 금요일까지를 근무일로 본다)은 이렇게 쓴다.
+### Instant: 시간의 흐름 위의 한 점
 
 ```java
-UnaryOperator<LocalDate> step = x -> {
-    int n = switch (x.getDayOfWeek()) {
-        case FRIDAY -> 3;
-        case SATURDAY -> 2;
-        default -> 1;
-    };
-    return x.plusDays(n);
-};
-TemporalAdjuster nextWorkday =
-    ofDateAdjuster(step);
-
-LocalDate.of(2024, 1, 15)
-    .with(nextWorkday);         // 01-16
-LocalDate.of(2024, 1, 19)
-    .with(nextWorkday);         // 01-22
-LocalDateTime.of(2024, 1, 19, 9, 0)
-    .with(nextWorkday);
-// 2024-01-22T09:00. 시각은 그대로
+Instant start = Instant
+    .parse("2024-01-15T05:30:00Z");
+// start는 2024-01-15T05:30:00Z
+long seconds = start.getEpochSecond();
+// seconds는 1705296600
+Instant later = start.plusSeconds(3600);
+// later는 2024-01-15T06:30:00Z
 ```
 
----
+`Instant`는 시점을 담는다. 객체 안에 든 것은 기준으로 삼은 시점에서 흐른 초와 나노초다. 기준은 UTC의 1970년 1월 1일 0시이고, 이 시점을 에포크라 한다. UTC는 세계의 여러 지역이 시각을 정할 때 기준으로 삼는 시간이다. `Instant`를 글로 적으면 그 시점을 UTC의 날짜와 시각으로 읽은 것이 나오고, 끝의 `Z`가 UTC라는 표시다.
 
-## 4. 형식화: 값과 표현을 나누다
+`Instant`에는 `getYear`도 `getHour`도 없다. 그 시점이 몇 년 몇 시인지는 어느 지역의 달력과 시계로 읽을지를 정해야 나오기 때문이다. 첫째 원리다.
 
-### 4.1 왜 형식화 클래스가 따로 있나
-
-1234567.89라는 값은 하나다. 그런데 미국은 `1,234,567.89`, 독일은 `1.234.567,89`, 프랑스는 `1 234 567,89`로 쓴다. 날짜도 마찬가지라 2024년 1월 15일을 미국은 `Jan 15, 2024`, 한국은 `2024. 1. 15.`로 읽는다. 값과 표현이 일대다이므로, 표현을 만드는 일을 값 클래스의 `toString()`에 맡길 수 없다. `toString()`은 표현 하나만 돌려줄 수 있고, 로케일과 패턴이라는 **설정**을 받을 자리가 없기 때문이다. 둘째 원리의 자리다.
-
-그래서 JDK 1.1은 형식화를 별도의 객체로 떼어 냈다. `java.text.Format`을 조상으로 두는 이 클래스들은 패턴과 로케일을 상태로 갖고, `format()`으로 값을 문자열로, `parse()`로 문자열을 값으로 바꾼다. 형식화와 파싱이 한 객체에 있는 이유는 둘이 같은 패턴을 공유해야 하기 때문이다. 어떤 패턴과 로케일로 찍었으면 같은 규칙으로 읽어야 찍힌 값이 다시 나온다. 다만 찍을 때 반올림하거나 생략한 정보는 어떤 규칙으로도 되살릴 수 없다.
-
-| 클래스 | 값 | 표현 | 왜 따로 있나 |
-|:-------|:---|:-----|:-------------|
-| `DecimalFormat` | 숫자 | `1,234.5`, `75.6%`, `1.23E3` | 구분 기호, 자릿수, 백분율은 로케일과 용도마다 다르다 |
-| `SimpleDateFormat` | `Date` | `2024-01-15`, `오후 2:30` | `Date.toString()`은 표기가 하나뿐이다 |
-| `MessageFormat` | 인자 여러 개 | `{0}년 {1}월` 틀에 채운 문장 | 문장의 어순이 언어마다 달라 틀을 통째로 바꿔야 한다 |
-| `ChoiceFormat` | 숫자 범위 | `A`, `B`, `없음`, `1개` | 단수와 복수처럼 개수에 따라 단어가 바뀐다 |
-
-`java.time`은 자기 포맷터를 `java.time.format.DateTimeFormatter`로 따로 가져왔다(5절). 왜 기존 것을 쓰지 않았는지는 4.3절에서 드러난다.
-
-### 4.2 DecimalFormat: 숫자 패턴
+### 시점을 시간대로 읽기
 
 ```java
-double num = 1234567.89;
-new DecimalFormat("#,###.##")
-    .format(num);   // 1,234,567.89
-new DecimalFormat("0000000000.0000")
-    .format(num);   // 0001234567.8900
-new DecimalFormat("#.###E0")
-    .format(num);   // 1.235E6
-new DecimalFormat("##.#%")
-    .format(0.756); // 75.6%
+ZoneId seoul = ZoneId.of("Asia/Seoul");
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+Instant start = Instant
+    .parse("2024-01-15T05:30:00Z");
+ZonedDateTime here =
+    start.atZone(seoul);
+LocalDateTime a =
+    here.toLocalDateTime();
+// a는 2024-01-15T14:30
+ZoneOffset plus = here.getOffset();
+// plus는 +09:00
+ZonedDateTime there =
+    start.atZone(newYork);
+LocalDateTime b =
+    there.toLocalDateTime();
+// b는 2024-01-15T00:30
+ZoneOffset minus = there.getOffset();
+// minus는 -05:00
 ```
-
-패턴 문자는 몇 개 안 된다. `0`은 자리가 비어도 0을 찍고, `#`은 비면 생략한다. 그래서 `0000000000.0000`은 앞뒤를 0으로 채우고 `#,###.##`은 있는 만큼만 찍는다.
-
-| 기호 | 의미 | 패턴 | `1234.5` | 왜 |
-|:-----|:-----|:-----|:---------|:---|
-| `0` | 자릿수. 비면 0 | `00000.00` | `01234.50` | 고정 폭 출력에는 빈 자리를 채워야 한다 |
-| `#` | 자릿수. 비면 생략 | `#####.##` | `1234.5` | 있는 만큼만 찍어야 자연스럽다 |
-| `.` | 소수점 | `#.#` | `1234.5` | 패턴은 항상 `.`이고 로케일에 따라 `,`로 찍힌다 |
-| `,` | 그룹 구분 | `#,###` | `1,234` | 자리가 많으면 읽기 어렵다. 기호는 로케일이 정한다 |
-| `%` | 100을 곱해 백분율 | `#%` | `123450%` | 값은 비율(`0.756`)로 두고 표현만 백분율로 바꾼다 |
-| `E` | 지수 표기 | `#.##E0` | `1.23E3` | 아주 크거나 작은 수는 유효 자릿수로 읽는다 |
-
-`#,###`으로 `1234.5`를 찍으면 `1,235`가 아니라 **`1,234`**다. `DecimalFormat`의 기본 반올림이 `HALF_EVEN`, 즉 정확히 절반일 때 짝수 쪽으로 가는 은행가 반올림이기 때문이다. 절반을 늘 올리면 많은 수를 더할 때 합이 위로 치우치는데, 짝수로 보내면 올리는 경우와 버리는 경우가 섞여 그 편향이 줄어든다. IEEE 754 부동소수점의 기본 반올림도 이것이다. 반면 `Math.round(1234.5)`는 `1235`다. 학교에서 배운 반올림을 원하면 `setRoundingMode(RoundingMode.HALF_UP)`으로 바꾼다.
-
-그래도 `0.0` 패턴에 `HALF_UP`으로 `0.15`를 찍으면 `0.2`가 아니라 `0.1`이다. `DecimalFormat`은 `double`에 실제로 담긴 이진 값을 기준으로 반올림하는데, `0.15`는 이진수로 정확히 담기지 않아 `0.1499…`로 저장되기 때문이다. 정확히 절반이 아니니 절반을 어느 쪽으로 보낼지 정하는 `HALF_UP` 규칙이 끼어들 자리가 없고, 더 가까운 `0.1`이 된다. 금액처럼 십진수 그대로 반올림해야 하는 값은 처음부터 `BigDecimal`로 다룬다.
-
-파싱은 문자열을 `Number`로 돌려준다.
-
-```java
-DecimalFormat df =
-    new DecimalFormat("#,###.##");
-Number n = df.parse("1,234,567.89");
-// 1234567.89 (Double)
-df.parse("1,234abc");
-// 1234 (Long). 뒤의 abc는 무시한다
-df.parse("abc");   // ParseException
-```
-
-돌려주는 `Number`의 실제 타입은 값에 따라 다르다. 기본 설정에서는 `long`에 담기는 정수면 `Long`, 아니면 `Double`이다. 여기서 두 가지가 눈에 띈다. 읽을 수 있는 데까지만 읽고 나머지는 조용히 무시하므로, 문자열 전체가 숫자인지 확인하려면 `ParsePosition`으로 어디까지 읽었는지 봐야 한다. 그리고 `ParseException`은 checked 예외라 `try-catch`나 `throws`가 강제된다. `java.time`은 이 두 결정을 모두 뒤집는데, 5.5절에서 그 이유를 본다.
-
-### 4.3 SimpleDateFormat: 왜 스레드 안전하지 않나
-
-`parse()`가 던지는 `ParseException` 처리는 생략했다.
-
-```java
-Date now = new Date();
-SimpleDateFormat f =
-    new SimpleDateFormat("yyyy-MM-dd");
-f.format(now);           // 2024-01-15
-f.parse("2024-01-15");   // Date
-
-String p = "yyyy년 MM월 dd일 E요일";
-new SimpleDateFormat(p).format(now);
-// 2024년 01월 15일 월요일
-String p2 = "yyyy-MM-dd HH:mm:ss";
-new SimpleDateFormat(p2).format(now);
-// 2024-01-15 14:30:45
-```
-
-패턴 문자는 5.3절의 표에 `DateTimeFormatter`와 함께 정리했다. 대부분 같다. 여기서 볼 것은 이 클래스를 왜 공유하면 안 되는지다.
 
 ```text
-공유된 SimpleDateFormat 하나
-  ┌───────────────────┐
-  │ Calendar calendar │ ← 가변 필드
-  └───────────────────┘
- 스레드 A  calendar.setTime(dateA)
- 스레드 B  calendar.setTime(dateB)
- 스레드 A  calendar.get(YEAR) …
-           → dateB의 값을 읽는다
+            Instant
+     2024-01-15T05:30:00Z
+               │
+      ┌────────┴────────┐
+ Asia/Seoul     America/New_York
+      ▼                 ▼
+ 1월 15일 14:30    1월 15일 00:30
 ```
 
-`SimpleDateFormat`은 안에 `Calendar` 필드 하나를 두고 모든 작업을 그 위에서 한다. `format(date)`는 먼저 `calendar.setTime(date)`로 필드를 채운 뒤 하나씩 읽어 문자열을 만들고, `parse()`는 읽은 값을 그 `Calendar`에 써 넣은 뒤 `getTime()`으로 꺼낸다. 1.2절에서 본 `Calendar`의 가변성이 그대로 포맷터의 가변성이 된 것이다. 숫자 부분을 찍고 읽는 `NumberFormat` 필드도 같은 식으로 모든 호출이 함께 쓴다. 두 스레드가 같은 인스턴스를 쓰면 한쪽이 채운 필드를 다른 쪽이 덮어쓰고, 결과는 엉뚱한 날짜이거나 예외다. 스레드 몇 개가 각자 다른 날짜를 같은 인스턴스로 파싱해 다시 찍어 보면 남의 날짜가 돌아오거나 `NumberFormatException`이 나는 것을 바로 볼 수 있다. 문서에도 "Date formats are not synchronized"라고 적혀 있다.
+`ZoneId`는 시간대를 가리킨다. `Asia/Seoul`처럼 지역의 이름으로 얻을 수 있고, 없는 이름을 넘기면 예외가 난다. 시간대는 시점을 날짜와 시각으로 읽는 규칙이다. `atZone`은 시점을 그 규칙으로 읽어 `ZonedDateTime`을 돌려준다.
 
-해결은 셋이다. 호출할 때마다 새로 만들거나, 스레드마다 하나씩 갖거나(`ThreadLocal`), 처음부터 불변인 `DateTimeFormatter`를 쓰거나. 새 코드라면 세 번째다.
+한 시점이 서울에서는 1월 15일 14시 30분이고 뉴욕에서는 1월 15일 0시 30분이다. `getOffset()`이 돌려주는 `ZoneOffset`은 그 날짜와 시각이 UTC보다 얼마나 앞서거나 뒤서는지를 담는다. 이 차이를 오프셋이라 한다. 날짜와 시각에 오프셋이 정해지면 시점이 하나로 정해진다. `ZonedDateTime`은 날짜와 시각, 그때의 오프셋, 시간대를 함께 담는다.
 
-관대함도 `Calendar`에서 물려받았다. `parse("2024-02-30")`은 예외 없이 3월 1일을 돌려주고, `parse("2024-01-15abc")`는 뒤의 쓰레기를 무시한다. `setLenient(false)`를 부르면 2월 30일은 거부하지만 뒤에 남은 글자는 여전히 무시하므로, 입력 전체가 날짜인지는 `ParsePosition`을 받는 `parse()`로 읽은 뒤, 결과가 `null`이 아니고 읽은 위치가 입력의 끝인지를 따로 확인해야 한다.
-
-### 4.4 MessageFormat: 문장 틀에 값을 채우기
+### 날짜와 시각에 시간대를 붙이기
 
 ```java
-String p = "{0}님, {1}세, {2} 거주";
-MessageFormat
-    .format(p, "홍길동", 25, "서울");
-// 홍길동님, 25세, 서울 거주
-
-String p2 = "{0}년 {1}월 {2}일";
-MessageFormat.format(p2, 2024, 1, 15);
-// 2,024년 1월 15일
+ZoneId seoul = ZoneId.of("Asia/Seoul");
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+LocalDateTime note = LocalDate
+    .of(2024, 1, 15).atTime(14, 30);
+Instant a =
+    note.atZone(seoul).toInstant();
+// a는 2024-01-15T05:30:00Z
+Instant b =
+    note.atZone(newYork).toInstant();
+// b는 2024-01-15T19:30:00Z
 ```
 
-두 번째 결과의 `2,024`는 오타가 아니다. `{0}`처럼 형식을 지정하지 않으면 `MessageFormat`은 인자의 **타입만 보고** 포맷터를 고르는데, `Integer`는 숫자이니 로케일의 기본 숫자 포맷터를 쓰고, 그 포맷터는 세 자리마다 구분 기호를 넣는다. 연도를 금액처럼 본 셈이다. 구분 기호가 없어야 하는 숫자는 형식을 지정하거나 문자열로 넘긴다.
+`note`는 날짜와 시각만 담은 값이다. 서울의 시간대를 붙이면 UTC로 5시 30분인 시점이 되고, 뉴욕의 시간대를 붙이면 UTC로 19시 30분인 시점이 된다. 두 시점은 14시간 떨어져 있다. 1절에서 "서울의 시각으로"라는 말이 빠진 쪽지가 이 `LocalDateTime`이다. `LocalDateTime`에는 시간대나 오프셋을 받지 않고 시점을 돌려주는 메서드가 없다.
+
+### 시간대를 바꾸기
 
 ```java
-MessageFormat
-    .format("{0,number,#}년", 2024);
-// 2024년
-
-String p3 = "{0,number,#,###}원";
-MessageFormat.format(p3, 1000000);
-// 1,000,000원
-String p4 = "{0,date,yyyy-MM-dd}";
-MessageFormat.format(p4, new Date());
-// 2024-01-15
-
-MessageFormat.format("It's {0}", "x");
-// Its {0}
-MessageFormat.format("It''s {0}", "x");
-// It's x
+ZoneId seoul = ZoneId.of("Asia/Seoul");
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+ZonedDateTime here = LocalDate
+    .of(2024, 1, 15).atTime(14, 30)
+    .atZone(seoul);
+ZonedDateTime same =
+    here.withZoneSameInstant(newYork);
+LocalDateTime a =
+    same.toLocalDateTime();
+// a는 2024-01-15T00:30
+ZonedDateTime copy =
+    here.withZoneSameLocal(newYork);
+LocalDateTime b =
+    copy.toLocalDateTime();
+// b는 2024-01-15T14:30
+boolean one = here.isEqual(same);
+// one은 true
+boolean two = here.isEqual(copy);
+// two는 false
+boolean eq = here.equals(same);
+// eq는 false
 ```
 
-`{0,date,...}`는 인자를 `DateFormat`에 넘기므로 `java.util.Date`(또는 밀리초 숫자)만 받는다. `LocalDate`를 넣으면 `IllegalArgumentException: Cannot format given Object as a Date`가 난다. `MessageFormat`이 `java.time`보다 먼저 만들어졌기 때문이고, 이 경계에서는 `DateTimeFormatter`로 먼저 문자열을 만들어 넘기는 것이 간단하다. 꼭 `Date`로 넘겨야 하면 `Date.from(d.atStartOfDay(ZoneId.systemDefault()).toInstant())`처럼 순간으로 바꾸는데, 이때 쓰는 시간대가 `MessageFormat`이 날짜를 찍을 때 쓰는 기본 시간대와 같아야 날짜가 하루 밀리지 않는다. JDK 23부터는 `{0,dtf_date,full}`처럼 `DateTimeFormatter`를 쓰는 형식 유형이 생겨 `LocalDate`를 그대로 넣을 수 있다. 작은따옴표가 특수 문자라는 것도 자주 걸리는 함정이다. `'`는 그 안의 내용을 그대로 두라는 뜻이라 `It's {0}`에서는 `{0}`이 치환되지 않고, 따옴표 자체를 쓰려면 두 번 쓴다.
+| 메서드 | 그대로 두는 것 | 달라질 수 있는 것 | 왜 |
+|:----|:----|:----|:---|
+| `withZoneSameInstant(zone)` | 시점 | 날짜와 시각 | 같은 시점을 다른 지역의 달력과 시계로 읽는다 |
+| `withZoneSameLocal(zone)` | 날짜와 시각. 그 지역에 그 시각이 있을 때다 | 시점 | 같은 날짜와 시각을 다른 지역의 것으로 본다 |
 
-### 4.5 ChoiceFormat: 숫자 범위를 문자열로
+`ZonedDateTime`에는 같은지를 묻는 메서드가 둘 있다. `isEqual`은 두 값이 같은 시점인지를 묻는다. `equals`는 날짜와 시각, 오프셋, 시간대가 모두 같은지를 묻는다. `here`와 `same`은 같은 시점이지만 날짜와 시각과 시간대가 달라서 `equals`는 거짓이다. 무엇을 같다고 볼지에 물음이 둘 있어서 메서드도 둘이다.
+
+### 오프셋이 달라지는 시간대
 
 ```java
-double[] lim = {0, 60, 70, 80, 90};
-String[] g = {"F", "D", "C", "B", "A"};
-ChoiceFormat cf =
-    new ChoiceFormat(lim, g);
-
-cf.format(95);   // A
-cf.format(82);   // B
-cf.format(63);   // D
-cf.format(45);   // F
-cf.format(60);   // D. 경계는 포함
-
-new ChoiceFormat("0#F|60#D|70#C")
-    .format(60);   // D. 60 포함
-new ChoiceFormat("0#F|60<D|70#C")
-    .format(60);   // F. 60 제외
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+LocalDateTime jan = LocalDate
+    .of(2024, 1, 15).atTime(12, 0);
+LocalDateTime jul = jan.withMonth(7);
+ZoneOffset a =
+    jan.atZone(newYork).getOffset();
+// a는 -05:00
+ZoneOffset b =
+    jul.atZone(newYork).getOffset();
+// b는 -04:00
 ```
 
-`lim`은 오름차순이어야 하고, 값은 자기보다 작거나 같은 경계 중 가장 큰 것의 문자열을 받는다. 패턴 문자열에서 `#`는 경계를 포함하고 `<`는 제외한다는 뜻이라, `60<D`로 쓰면 60은 아직 `F`다. 첫 경계보다 작으면 첫 문자열, 마지막 경계보다 크면 마지막 문자열이다. 단수와 복수처럼 개수에 따라 문장이 달라질 때 `MessageFormat` 안에 넣어 쓰는 것이 본래 용도다.
+2024년의 뉴욕은 3월 10일에 시계를 한 시간 앞으로 돌리고 11월 3일에 한 시간 뒤로 돌린다. 그 사이에는 오프셋이 `-04:00`이고 그 앞과 뒤에는 `-05:00`이다. 뉴욕의 시간대는 오프셋 하나가 아니라, 어느 시점에 어느 오프셋을 쓰는지를 적은 규칙이다. 오프셋이 달라지지 않는 시간대도 있다. `ZoneId`는 시간대를 가리키고, `ZoneOffset`은 UTC와의 차이 하나를 담는다.
+
+시계를 앞으로 돌리는 날에는 그 지역의 시계에 없는 시각이 생기고, 뒤로 돌리는 날에는 두 번 있는 시각이 생긴다.
 
 ```java
-String p =
-    "{0,choice,0#없음|1#1개|1<{0}개}";
-MessageFormat.format(p, 0);   // 없음
-MessageFormat.format(p, 1);   // 1개
-MessageFormat.format(p, 3);   // 3개
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+LocalDateTime none = LocalDate
+    .of(2024, 3, 10).atTime(2, 30);
+ZonedDateTime moved =
+    none.atZone(newYork);
+LocalDateTime t =
+    moved.toLocalDateTime();
+// t는 2024-03-10T03:30
 ```
+
+| 날짜와 시각 | 뉴욕의 시계에서 | `atZone`이 돌려주는 값 | 왜 |
+|:----|:----|:----|:---|
+| 3월 10일 2시 30분 | 없는 시각이다 | 3월 10일 3시 30분 | 2시가 되면 시계를 3시로 돌려 한 시간을 건너뛴다. 건너뛴 길이만큼 뒤의 시각으로 맞춘다 |
+| 11월 3일 1시 30분 | 두 번 있는 시각이다 | 먼저 오는 1시 30분. 오프셋은 `-04:00`이다 | 2시가 되면 시계를 1시로 돌려 한 시간이 되풀이된다. 둘 가운데 앞의 것을 고른다 |
+
+`atZone`은 여기에서도 그 지역의 달력과 시계에 없는 값을 담은 객체를 만들지 않는다. 두 번 있는 1시 30분은 날짜와 시각과 시간대가 같고 오프셋만 다르다. `ZonedDateTime`이 오프셋을 같이 담으므로 두 시점이 서로 다른 값으로 갈린다.
+
+### 현재 시점
+
+```java
+Instant now = Instant.now();
+LocalDate today = LocalDate.now();
+ZoneId base = ZoneId.systemDefault();
+ZoneId seoul = ZoneId.of("Asia/Seoul");
+LocalDate there = LocalDate.now(seoul);
+```
+
+`Instant.now()`는 부를 때의 시점을 컴퓨터의 시계에서 읽는다. `LocalDate.now()`도 부를 때 시계를 읽고, 그 시점을 JVM의 기본 시간대로 읽은 날짜를 돌려준다. 기본 시간대는 `ZoneId.systemDefault()`가 알려 주고, 프로그램이 따로 정하지 않으면 JVM이 실행되는 환경의 설정에서 온다. 같은 시점에 실행해도 기본 시간대가 서울인 JVM과 뉴욕인 JVM은 다른 날짜를 얻을 수 있다. `LocalDate.now(seoul)`처럼 시간대를 넘기면 그 시간대로 읽는다.
+
+시점에서 날짜를 얻는 데에는 시간대가 든다. 인자가 없는 `LocalDate.now()`에서는 그 시간대가 코드에 보이지 않을 뿐이다.
 
 ---
 
-## 5. DateTimeFormatter: 불변 포맷터
+## 5. 간격: Period와 Duration
 
-### 5.1 왜 공유해도 되나
-
-`DateTimeFormatter`는 패턴, 로케일, 해석 규칙 같은 **설정**만 갖고 작업 중인 값을 필드에 두지 않는다. `format(temporal)`은 인자로 받은 값만 읽어 문자열을 만들고, `parse()`는 새 결과 객체를 만들어 돌려준다. 설정을 바꾸는 `withLocale()` 같은 메서드는 자신을 고치지 않고 새 포맷터를 돌려준다. 즉 `java.time`의 다른 클래스처럼 불변이다. 그래서 `static final` 상수로 하나 만들어 두고 모든 스레드가 공유하는 것이 권장되는 사용법이고, JDK가 제공하는 `ISO_LOCAL_DATE` 같은 상수 자체가 그렇게 쓰인다. `SimpleDateFormat`의 문제를 동기화로 막은 것이 아니라 **문제가 생길 상태를 없앤** 것이다. 둘째 원리가 포맷터에도 적용된 결과다.
-
-### 5.2 미리 정의된 포맷터
-
-`DateTimeFormatter`의 상수들을 `import static`으로 들여온 코드다.
+### Period: 달력으로 센 간격
 
 ```java
-LocalDateTime t = LocalDateTime.parse(
-    "2024-01-15T14:30:45.123");
-ZonedDateTime z =
-    t.atZone(ZoneId.of("Asia/Seoul"));
-
-t.format(ISO_LOCAL_DATE);
-// 2024-01-15
-t.format(ISO_LOCAL_TIME);
-// 14:30:45.123
-t.format(ISO_LOCAL_DATE_TIME);
-// 2024-01-15T14:30:45.123
-t.format(BASIC_ISO_DATE);
-// 20240115
-z.format(ISO_OFFSET_DATE_TIME);
-// 2024-01-15T14:30:45.123+09:00
-z.format(ISO_INSTANT);
-// 2024-01-15T05:30:45.123Z
+LocalDate from =
+    LocalDate.of(2024, 1, 1);
+LocalDate to =
+    LocalDate.of(2025, 3, 15);
+Period gap = Period.between(from, to);
+// gap은 P1Y2M14D
+int years = gap.getYears();
+// years는 1
+int months = gap.getMonths();
+// months는 2
+int days = gap.getDays();
+// days는 14
+long total =
+    ChronoUnit.DAYS.between(from, to);
+// total은 439
 ```
 
-`LocalDate`, `LocalDateTime`, `Instant` 같은 `java.time` 값 클래스의 `toString()`이 이 ISO 8601 형식이다(`ZonedDateTime`은 뒤에 `[Asia/Seoul]` 같은 지역 ID를 덧붙인다). 그래서 로그나 JSON에 `toString()` 결과를 그대로 써도 같은 타입의 `parse()`로 되돌릴 수 있다. 연, 월, 일 순서로 큰 단위가 앞에 오므로, 자릿수와 오프셋을 맞춘 문자열은 사전순 정렬이 시간 순서와 같다. 그런데 `toString()`은 0인 소수부를 생략한다. 그래서 `05:30:00Z`가 0.5초 뒤인 `05:30:00.500Z`보다 사전순으로 뒤에 온다(`.`이 `Z`보다 앞선 문자다). 순서는 문자열이 아니라 `Instant` 값으로 비교하고, 문자열로 정렬해야 하면 UTC로 통일한 뒤 소수부까지 자릿수를 고정한 패턴으로 찍는다.
+`Period`는 년의 수, 월의 수, 일의 수를 담는다. `Period.between(from, to)`는 `from`에서 `to`까지 온전히 지난 달을 먼저 세고, 남은 날을 센다. 센 달은 열두 달을 1년으로 묶어 년과 월로 나눈다. 글로 적은 `P1Y2M14D`는 1년 2개월 14일이라는 뜻이다. `getDays()`는 `Period`에 담긴 일의 수 14를 돌려주고, 두 날짜 사이의 날수를 돌려주지 않는다.
 
-### 5.3 패턴 포맷터
+`ChronoUnit`은 날짜와 시간을 세는 단위를 값으로 가지는 타입이고, `ChronoUnit.DAYS`는 일이라는 단위다. 이 값의 `between`을 부르면 두 날짜 사이의 날수를 `long` 값으로 돌려준다. 1년 2개월 14일과 439일은 같은 두 날짜 사이를 다른 단위로 센 것이다.
 
 ```java
-LocalDateTime t = LocalDateTime
-    .of(2024, 1, 15, 14, 30, 45);
-DateTimeFormatter f1 = DateTimeFormatter
-    .ofPattern("yyyy년 MM월 dd일");
-DateTimeFormatter f2 = DateTimeFormatter
-    .ofPattern("yyyy-MM-dd HH:mm:ss");
-DateTimeFormatter f3 = DateTimeFormatter
-    .ofPattern("yy/M/d a h:mm");
-
-t.format(f1);   // 2024년 01월 15일
-t.format(f2);   // 2024-01-15 14:30:45
-t.format(f3);   // 24/1/15 오후 2:30
+Period month = Period.ofMonths(1);
+LocalDate end =
+    LocalDate.of(2024, 1, 31);
+LocalDate a = end.plus(month);
+// a는 2024-02-29
+LocalDate start =
+    LocalDate.of(2024, 3, 1);
+LocalDate b = start.plus(month);
+// b는 2024-04-01
 ```
 
-패턴 문자는 `SimpleDateFormat`과 거의 같아서 `DateTimeFormatter`를 기준으로 한 표에 정리하고, 다른 점은 비고에 적었다. 글자 수가 자릿수나 길이를 정한다. `M`은 `1`, `MM`은 `01`, `MMM`은 `1월`(영어는 `Jan`), `MMMM`은 `1월`(`January`)이다.
+한 달이라는 간격은 어느 날짜에 더하느냐에 따라 길이가 다르다. 1월 31일에 더하면 29일 뒤이고 3월 1일에 더하면 31일 뒤다. `Period`가 담는 것은 날수가 아니라 달력을 몇 년, 몇 달, 며칠 넘기는지다. 더할 때와 셀 때의 규칙도 다르다. `Period.between`으로 1월 31일에서 2월 29일까지를 세면 한 달이 아니라 29일이다. 2월에는 31일이 없어서 한 달이 온전히 지나지 않았다고 센다.
 
-| 기호 | 의미 | 예 | 왜 / 비고 |
-|:-----|:-----|:---|:----------|
-| `y` | 연도(연호 기준) | `2024`, `24` | 연호가 있는 달력에서는 연호 안의 연도. `STRICT` 함정은 5.5절 |
-| `u` | 연도 | `2024` | 연호와 무관한 연도. `DateTimeFormatter`만. `SimpleDateFormat`의 `u`는 요일 번호 |
-| `M` | 월 | `1`, `01`, `1월`, `Jan` | 글자 수가 숫자, 두 자리, 짧은 이름, 긴 이름을 고른다 |
-| `d` | 일 | `5`, `05` | `dd`가 두 자리 고정. `D`는 1년 중 며칠째 |
-| `E` | 요일 | `월`, `월요일`, `Mon` | 텍스트라 로케일을 따른다 |
-| `a` | 오전/오후 | `오후`, `PM` | `h`와 짝. 텍스트라 로케일을 따른다 |
-| `H` | 시(0~23) | `14` | 24시간제. 오전/오후 없이 하나로 정해진다 |
-| `h` | 시(1~12) | `2` | 12시간제. `a`가 없으면 모호하다 |
-| `m` | 분 | `30` | 소문자. 대문자 `M`은 월 |
-| `s` | 초 | `45` | 소문자. 대문자 `S`는 소수부 |
-| `S` | 초의 소수부 | `SSS` → `123` | 글자 수만큼 자른다. `SimpleDateFormat`에서는 밀리초 |
-| `n` | 나노초 | `123000000` | `DateTimeFormatter`만. `java.time`은 나노초 정밀도 |
-| `VV` | 시간대 ID | `Asia/Seoul` | `DateTimeFormatter`만. 반드시 두 글자. 읽는 쪽이 지역 규칙을 다시 찾을 수 있는 유일한 표기 |
-| `z` | 시간대 이름 | `KST` | 약어는 겹치는 것이 있어(`CST` 등) 파싱에는 부적합 |
-| `Z` | 오프셋 | `+0900` | `DateTimeFormatter`의 `ZZZZZ`는 `+09:00` |
-| `X` | 오프셋. UTC는 `Z` | `+09`, `XXX` → `+09:00` | ISO 8601 표기. 로그와 전송용 |
-| `O` | 지역화 오프셋 | `GMT+9` | `DateTimeFormatter`만. 사람이 읽는 표기 |
-| `G` | 연호 | `AD`, `서기` | `y`를 `STRICT`로 쓰려면 함께 필요하다 |
-
-`DateTimeFormatter`는 값에 없는 필드를 찍으라고 하면 예외를 던진다. `LocalDate`를 `HH:mm`이 든 패턴으로 찍으면 `UnsupportedTemporalTypeException`, `LocalDateTime`을 `VV`로 찍으면 시간대를 꺼낼 수 없다는 `DateTimeException`이다. 무엇에 답할 수 있는지는 타입이 정한다는 셋째 원리가 포맷터까지 이어진다.
-
-`Y`는 함정이다. 소문자 `y`가 연도인데 대문자 `Y`는 **주 기준 연도**라서, 2024년 12월 29일을 `YYYY-MM-dd`로 찍으면 한국 로케일에서 `2025-12-29`가 나온다. 그 날이 속한 주가 2025년의 첫째 주로 계산되기 때문이다. 연말마다 반복되는 버그이고, 연도는 항상 소문자 `y` 아니면 `u`다.
-
-### 5.4 로케일 포맷터
+### Duration: 초로 잰 시간의 길이
 
 ```java
+LocalTime open = LocalTime.of(9, 0);
+LocalTime close = LocalTime.of(17, 30);
+Duration work =
+    Duration.between(open, close);
+// work는 PT8H30M
+long hours = work.toHours();
+// hours는 8
+long minutes = work.toMinutes();
+// minutes는 510
+```
+
+`Duration`은 초와 나노초로 잰 시간의 길이를 담는다. 글로 적은 `PT8H30M`은 8시간 30분이라는 뜻이다. 길이가 양수인 이 예에서 `toHours()`는 그 길이에 온전히 들어 있는 시간의 수를, `toMinutes()`는 온전히 들어 있는 분의 수를 돌려준다.
+
+`LocalTime` 둘을 넘긴 `between`은 둘을 같은 날의 두 시각으로 보고 잰다. `LocalTime`에는 날짜가 없어서 자정을 넘겼는지를 알 수 없다. 23시와 1시를 차례로 넘기면 2시간이 아니라 22시간을 거슬러 간 음수의 길이가 나온다. `Instant` 둘이나 `ZonedDateTime` 둘을 넘기면 두 시점 사이에 흐른 시간이 나온다.
+
+### 둘을 가르는 까닭
+
+| 견줄 것 | `Period` | `Duration` | 왜 |
+|:----|:----|:----|:---|
+| 담는 것 | 년, 월, 일의 수 | 초와 나노초 | 달력으로 센 간격과 흐른 시간의 길이는 다른 것이다 |
+| `between`으로 잴 수 있는 값의 예 | `LocalDate` 둘 | `LocalTime` 둘, `LocalDateTime` 둘, `ZonedDateTime` 둘, `Instant` 둘 | 날짜만 담은 값 사이에서는 초를 잴 수 없다 |
+| 길이 | 더하는 날짜에 따라 다르다 | 정해져 있다 | 한 달의 날수는 달마다 다르고, 하루의 길이도 시계를 돌리는 날에는 다르다 |
+| 글로 적은 모습 | `P1Y2M14D` | `PT8H30M` | `P` 뒤에 년, 월, 일을 적고 `T` 뒤에 시, 분, 초를 적는다 |
+
+```java
+ZoneId newYork =
+    ZoneId.of("America/New_York");
+ZonedDateTime noon = LocalDate
+    .of(2024, 3, 9).atTime(12, 0)
+    .atZone(newYork);
+LocalDateTime a = noon
+    .plus(Period.ofDays(1))
+    .toLocalDateTime();
+// a는 2024-03-10T12:00
+LocalDateTime b = noon
+    .plus(Duration.ofHours(24))
+    .toLocalDateTime();
+// b는 2024-03-10T13:00
+```
+
+뉴욕의 3월 9일 12시에서 3월 10일 12시까지는 23시간이다. 그 사이에 시계를 한 시간 앞으로 돌렸기 때문이다. `Period.ofDays(1)`을 더하면 달력의 날짜가 하루 넘어가고 시각은 12시 그대로다. `Duration.ofHours(24)`를 더하면 시점이 24시간 뒤로 가고, 그 시점을 뉴욕의 시계로 읽으면 13시다. `plusDays(1)`과 `plusHours(24)`의 차이도 같다. 1절의 "하루 뒤"와 "24시간 뒤"이고, 첫째 원리다.
+
+`Duration.ofDays(1)`은 24시간의 길이를 담은 `Duration`이고 달력의 하루가 아니다. 시간대가 없는 `LocalDateTime`에서는 하루를 더한 결과와 24시간을 더한 결과가 같다. `LocalDateTime`은 시계를 돌리는 규칙을 모른다.
+
+```java
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+LocalDate wrong =
+    date.plus(Duration.ofHours(1));
+// 실행하면 아래 예외가 난다
+// UnsupportedTemporalTypeException
+```
+
+`LocalDate`에는 시각이 없어서 초로 잰 길이를 더할 수 없다. 이 `plus`의 매개변수 타입은 `TemporalAmount`라는 인터페이스이고, `Period`와 `Duration`이 둘 다 이 인터페이스를 구현한다. 그래서 이 코드는 컴파일되고, 그 간격을 더할 수 있는지는 실행할 때 `LocalDate`가 정한다. `Duration.between`에 `LocalDate` 둘을 넘기는 코드도 같다. 컴파일되고, 날짜만으로는 초를 셀 수 없어서 실행할 때 예외가 난다. 할 수 있는 계산을 타입이 정한다는 둘째 원리가 여기에서는 실행할 때 지켜진다.
+
+---
+
+## 6. DateTimeFormatter: 날짜와 시간을 글로 적기
+
+### 값과 글
+
+```java
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+String text = date.toString();
+// text는 "2024-01-15"
+LocalDate back = LocalDate.parse(text);
+boolean same = back.equals(date);
+// same은 true
+```
+
+`date`가 가리키는 것은 날짜를 담은 객체이고, `text`가 가리키는 것은 글자 열 개를 담은 문자열이다. `date`에는 하루를 더할 수 있고 요일을 물을 수 있다. `text`에는 그럴 수 없다. 값과 글은 다른 것이라는 셋째 원리다.
+
+값을 글로 적는 일을 형식화라 하고, 글을 읽어 값을 만드는 일을 파싱이라 한다. `toString()`이 글을 적는 규칙은 타입마다 정해져 있다. `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`는 날짜와 시간을 적는 국제 표준인 ISO 8601을 따라 적고, 인자가 하나인 `parse`는 그렇게 적은 글을 읽는다. 다른 형식으로 적거나 읽으려면 포매터를 쓴다.
+
+### 패턴으로 만든 포매터
+
+```java
+DateTimeFormatter f = DateTimeFormatter
+    .ofPattern("yyyy년 M월 d일");
+LocalDate date =
+    LocalDate.of(2024, 1, 5);
+String text = date.format(f);
+// text는 "2024년 1월 5일"
+LocalDate back =
+    LocalDate.parse(text, f);
+// back은 2024-01-05
+```
+
+`DateTimeFormatter.ofPattern`은 패턴을 받아 포매터를 만든다. 패턴은 글의 모양을 적은 문자열이다. 패턴의 영문자는 값의 어느 부분을 적을지를 뜻하고, 같은 글자를 몇 번 적느냐에 따라 자릿수나 이름을 적는 방법이 달라진다. `년`이나 `-`나 빈칸 같은 글자는 글에 그대로 적힌다. 영문자를 글에 그대로 적으려면 `'T'`처럼 작은따옴표로 감싼다. `date.format(f)`는 값을 패턴대로 적은 글을 돌려주고, `LocalDate.parse(text, f)`는 글을 패턴대로 읽어 값을 만든다. 적을 때와 읽을 때 같은 포매터를 쓴다.
+
+```java
+DateTimeFormatter f = DateTimeFormatter
+    .ofPattern("yyyy-MM-dd HH:mm");
+LocalDateTime both = LocalDate
+    .of(2024, 1, 5).atTime(9, 5);
+String text = both.format(f);
+// text는 "2024-01-05 09:05"
+```
+
+| 글자 | 적는 것 | 예 | 왜 |
+|:----|:----|:----|:---|
+| `y` | 기원전과 기원후로 나눈 연대 안에서 센 연도 | `yyyy`는 `2024`, `yy`는 `24` | 네 글자이면 네 자리에 못 미칠 때 앞에 0을 채우고, 두 글자이면 끝의 두 자리를 적는다 |
+| `u` | 연대를 나누지 않고 이어 센 연도 | `uuuu`는 `2024` | 연대가 적혀 있지 않은 글을 엄격하게 읽을 때 쓴다 |
+| `M` | 월 | `M`은 `1`, `MM`은 `01` | 대문자다. 소문자 `m`은 분이다 |
+| `d` | 일 | `d`는 `5`, `dd`는 `05` | 두 글자이면 한 자리 수의 앞에 0을 채운다 |
+| `H` | 0부터 23까지의 시 | `HH`는 `09`, `14` | 하루를 24시간으로 센다 |
+| `h` | 1부터 12까지의 시 | `h`는 `2` | 오전과 오후를 적는 `a`와 같이 쓴다 |
+| `m` | 분 | `mm`은 `05` | 소문자다 |
+| `s` | 초 | `ss`는 `45` | 소문자다 |
+| `E` | 요일의 이름 | `월`, `Mon` | 이름은 로케일에 따라 다르다 |
+| `a` | 오전과 오후 | `오후`, `PM` | 이름이라서 로케일에 따라 다르다 |
+
+### 값에 없는 것은 적을 수 없다
+
+```java
+DateTimeFormatter clock =
+    DateTimeFormatter
+        .ofPattern("HH:mm");
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+String text = date.format(clock);
+// 실행하면 아래 예외가 난다
+// UnsupportedTemporalTypeException
+```
+
+`LocalDate`에는 시와 분이 없다. 패턴이 시와 분을 적으라고 하면 `format`은 예외를 던진다. 월을 적으려고 `yyyy-mm-dd`라고 적은 패턴으로 `LocalDate`를 적어도 같은 예외가 난다. 소문자 `m`은 분이기 때문이다. 무엇을 담는지를 타입이 정한다는 둘째 원리가 포매터에서도 지켜진다.
+
+### 이름을 적는 글자와 로케일
+
+```java
+String p = "M월 d일 EEEE";
 DateTimeFormatter ko = DateTimeFormatter
-    .ofLocalizedDate(FormatStyle.FULL)
-    .withLocale(Locale.KOREA);
-DateTimeFormatter us = DateTimeFormatter
-    .ofLocalizedDate(FormatStyle.FULL)
-    .withLocale(Locale.US);
-
-LocalDate d = LocalDate.of(2024, 1, 15);
-d.format(ko);
-// 2024년 1월 15일 월요일
-d.format(us);
-// Monday, January 15, 2024
+    .ofPattern(p, Locale.KOREAN);
+DateTimeFormatter en = DateTimeFormatter
+    .ofPattern(p, Locale.ENGLISH);
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+String a = date.format(ko);
+// a는 "1월 15일 월요일"
+String b = date.format(en);
+// b는 "1월 15일 Monday"
 ```
 
-| `FormatStyle` | 한국 | 미국 | 왜 |
-|:--------------|:-----|:-----|:---|
-| `FULL` | `2024년 1월 15일 월요일` | `Monday, January 15, 2024` | 요일까지. 문서 머리나 화면 제목 |
-| `LONG` | `2024년 1월 15일` | `January 15, 2024` | 요일 없이 완전한 이름 |
-| `MEDIUM` | `2024. 1. 15.` | `Jan 15, 2024` | 목록처럼 자리가 좁을 때 |
-| `SHORT` | `24. 1. 15.` | `1/15/24` | 가장 짧다. 두 자리 연도라 모호할 수 있다 |
+`Locale`은 언어와 지역을 나타내는 객체이고, 이것을 로케일이라 한다. 요일의 이름은 언어마다 다르므로, 이름을 적는 글자가 든 패턴은 로케일에 따라 다른 글을 낸다. `E`를 네 번 적으면 줄이지 않은 이름을 적는다. 로케일을 넘기지 않은 `ofPattern(p)`는 JVM의 기본 로케일을 쓴다. JVM에는 글의 형식을 정할 때 쓰는 기본 로케일이 따로 있고, 이 장에서 기본 로케일이라 하면 그것을 가리킨다.
 
-패턴 포맷터는 필드 순서와 구분 기호를 패턴이 정하고, 이름(`E`, `MMM`, `a`)이나 지역화 오프셋(`O`), 주 기준 필드(`Y`, `w`) 같은 일부만 로케일을 따른다. 반면 로케일 포맷터는 순서와 구분 기호까지 로케일의 규칙을 따른다. 사용자에게 보여 줄 날짜는 후자가 맞고, 기계가 읽을 날짜는 ISO다. 참고로 날짜와 시간을 함께 찍는 `FULL`과 `LONG` 스타일은 시간대 이름을 포함하므로 `LocalDateTime`에는 그대로 쓸 수 없다. `ZonedDateTime`을 넘기거나 포맷터에 `withZone()`으로 시간대를 주어야 한다.
-
-{{< callout type="warning" >}}
-**로케일 포맷터의 출력은 JDK마다 바뀔 수 있다.** 로케일 규칙은 JDK에 실린 유니코드 CLDR 데이터에서 오고, JDK를 올리면 그 데이터도 바뀐다. 예를 들어 JDK 20부터 미국 로케일의 시간은 `2:30 PM`의 공백이 일반 공백이 아니라 좁은 줄바꿈 없는 공백(U+202F)이다. 눈으로는 같아 보여도 일반 공백으로 쓴 문자열과 `equals()`가 다르고, 일반 공백이 든 입력은 기본 설정의 파싱에 실패한다. 로케일 포맷터의 결과는 화면에 보여 주는 데만 쓰고, 저장하거나 비교하거나 다시 읽을 문자열은 ISO나 고정 패턴으로 만든다.
-{{< /callout >}}
-
-### 5.5 파싱과 해석 규칙
-
-```java
-LocalDate.parse("2024-01-15");   // ISO
-LocalDateTime
-    .parse("2024-01-15T14:30:45");
-// T가 필수
-DateTimeFormatter k = DateTimeFormatter
-    .ofPattern("yyyy년 MM월 dd일");
-LocalDate.parse("2024년 01월 15일", k);
-
-LocalDate.parse("2024-13-45");
-// DateTimeParseException:
-//   Invalid value for MonthOfYear
-LocalDate.parse("2024-01-15abc");
-// DateTimeParseException:
-//   unparsed text found at index 10
-DateTimeFormatter f = DateTimeFormatter
-    .ofPattern("yyyy-MM-dd");
-LocalDate.parse("2024-1-5", f);
-// DateTimeParseException:
-//   could not be parsed at index 5
-```
-
-`SimpleDateFormat`과 정반대다. 문자열 끝까지 패턴과 정확히 맞아야 하고, 남는 글자가 있으면 실패하며, `MM`은 정확히 두 자리를 요구한다. 그리고 `DateTimeParseException`은 `RuntimeException`의 자손인 unchecked 예외라 컴파일러가 처리를 강제하지 않는다. 잡을지는 호출하는 쪽이 정한다. 사용자 입력처럼 실패가 예상되는 곳에서는 잡아서 다시 입력받고, 코드에 박아 둔 형식처럼 실패하면 프로그램 오류인 곳에서는 잡지 않는다. `parse(String)`을 부를 때마다 `try-catch`나 `throws`를 강제하던 `ParseException`과 다른 선택이다.
-
-파싱이 얼마나 엄격한지는 `ResolverStyle`이 정하는데, 여기에 함정이 하나 있다.
+### 글을 읽어 값을 만들기
 
 ```java
 DateTimeFormatter f = DateTimeFormatter
     .ofPattern("yyyy-MM-dd");
-LocalDate.parse("2024-02-30", f);
-// 2024-02-29 !
-LocalDate.parse("2024-02-30");
-// DateTimeParseException
+LocalDate a =
+    LocalDate.parse("2024-01-05", f);
+// a는 2024-01-05
+LocalDate b =
+    LocalDate.parse("2024-1-5", f);
+// 실행하면 DateTimeParseException 예외
+```
 
-DateTimeFormatter s = DateTimeFormatter
+`LocalDate.parse(text, f)`는 글이 처음부터 끝까지 패턴과 맞을 때에만 값을 돌려준다. 맞지 않으면 `DateTimeParseException`을 던진다. 이 예외도 `RuntimeException`의 자손이다.
+
+| 읽을 글 | 패턴 `yyyy-MM-dd`로 읽은 결과 | 왜 |
+|:----|:----|:---|
+| `2024-01-05` | 1월 5일 | 글이 패턴과 맞는다 |
+| `2024-1-5` | `DateTimeParseException` | `MM`과 `dd`는 두 자리 수를 읽는다 |
+| `2024-01-05 09:00` | `DateTimeParseException` | 패턴에 없는 글자가 뒤에 남는다 |
+| `2024-13-01` | `DateTimeParseException` | 13월은 없다 |
+| `2024-02-30` | 2월 29일 | 그 달의 날수를 넘는 31까지의 날은 그 달의 마지막 날로 맞춘다 |
+
+`LocalDate.parse(text, f)`는 글에서 연도와 월과 일의 수를 읽고, 읽은 수로 날짜를 정한다. 마지막 줄은 날짜를 정할 때 달력에 없는 날짜를 거절하지 않고 맞춘 것이다. `ofPattern`으로 만든 포매터는 일이 1부터 31까지이면서 그 달의 마지막 날을 넘으면 마지막 날로 맞추도록 정해져 있다. 없는 날짜를 거절하게 하려면 읽는 방식을 엄격하게 정한 포매터를 만든다.
+
+```java
+DateTimeFormatter f = DateTimeFormatter
     .ofPattern("uuuu-MM-dd")
     .withResolverStyle(
         ResolverStyle.STRICT);
-LocalDate.parse("2024-02-30", s);
-// DateTimeParseException
-LocalDate.parse("2024-01-15", s);
-// 2024-01-15
+LocalDate a =
+    LocalDate.parse("2024-02-29", f);
+// a는 2024-02-29
+LocalDate b =
+    LocalDate.parse("2024-02-30", f);
+// 실행하면 DateTimeParseException 예외
 ```
 
-ISO 상수 포맷터는 `STRICT`인데 `ofPattern()`으로 만든 포맷터는 기본이 `SMART`다. `SMART`는 월 13처럼 아예 불가능한 값은 거부하지만, 2월 30일처럼 "그 달에는 없는 날"은 말일로 조용히 맞춘다. 입력 검증이 목적이면 `STRICT`로 바꿔야 하는데, 이때 패턴의 연도를 `yyyy`에서 `uuuu`로 바꿔야 한다. `y`는 연호(`G`) 기준의 연도라서 `STRICT`에서는 연호 없이 해석하기를 거부하고, `u`는 연호와 무관한 연도이기 때문이다. `SMART`에서는 연호가 없으면 서기로 가정해 주므로 이 차이가 드러나지 않는다.
+이 포매터의 패턴은 연도를 `uuuu`로 적었다. `y`는 기원전과 기원후로 나눈 연대 안에서 센 연도다. 엄격하게 읽을 때에는 `y`로 읽은 수에 더해 연대까지 글에 있어야 연도가 정해지는데, 이 글에는 연대가 없다. `u`는 연대를 나누지 않고 이어 센 연도라서 연대가 적혀 있지 않아도 연도가 정해진다. 그 연도와 월과 일로 날짜를 정한다. 인자가 하나인 `LocalDate.parse("2024-02-30")`도 없는 날짜를 거절한다.
+
+### 포매터도 바꿀 수 없는 값이다
+
+```java
+DateTimeFormatter en = DateTimeFormatter
+    .ofPattern("E", Locale.ENGLISH);
+DateTimeFormatter ko =
+    en.withLocale(Locale.KOREAN);
+LocalDate date =
+    LocalDate.of(2024, 1, 15);
+String a = date.format(en);
+// a는 "Mon"
+String b = date.format(ko);
+// b는 "월"
+```
+
+`DateTimeFormatter` 객체도 만든 뒤에 내용을 바꿀 수 없다. `withLocale`은 `en`이 가리키는 포매터를 고치지 않고, 로케일이 한국어인 포매터를 돌려준다. 그래서 포매터 하나를 여러 곳에서 같이 써도 한쪽에서 한 일이 다른 쪽에 보이지 않는다. 둘째 원리가 값을 적는 객체에도 쓰였다.
 
 ---
 
-## 6. 실전 활용
+## 7. 수와 문장을 글로 적기
 
-각 예제는 어느 클래스가 그 질문에 답하는 타입인지를 고르는 연습이다.
+`java.text` 패키지에는 수와 문장을 글로 적는 포매터가 있다. 값과 글을 나눈다는 셋째 원리가 수와 문장에도 그대로 쓰인다.
 
-### 6.1 나이와 D-Day
-
-```java
-int age(LocalDate birth,
-        LocalDate today) {
-    return Period.between(birth, today)
-                 .getYears();
-}
-long dDay(LocalDate target,
-          LocalDate today) {
-    return ChronoUnit.DAYS
-        .between(today, target);
-}
-
-LocalDate today =
-    LocalDate.of(2024, 1, 15);
-age(LocalDate.of(1990, 5, 15), today);
-// 33
-dDay(LocalDate.of(2024, 12, 25), today);
-// 345. 지난 날짜면 음수
-```
-
-나이는 달력 단위이므로 `Period`, 남은 일수는 단위 하나이므로 `ChronoUnit.DAYS`다. 오늘을 메서드 안에서 `LocalDate.now()`로 구하지 않고 인자로 받은 데도 이유가 있다. 안에서 시계를 읽으면 결과가 실행하는 날에 따라 바뀌어 검증할 수 없다. 실제 오늘은 호출하는 쪽에서 `LocalDate.now(clock)`처럼 `Clock`을 거쳐 구하면, 테스트에서는 `Clock.fixed()`로 날짜를 고정할 수 있다. "오늘"도 시간대마다 다르므로 어느 시간대의 오늘인지는 업무 규칙으로 정해 둔다.
-
-### 6.2 근무 시간
+### DecimalFormat: 수를 적는 패턴
 
 ```java
-Duration worked(LocalTime start,
-                LocalTime end,
-                Duration lunch) {
-    return Duration.between(start, end)
-                   .minus(lunch);
-}
-worked(LocalTime.of(9, 0),
-       LocalTime.of(18, 0),
-       Duration.ofHours(1))
-    .toHours();   // 8
+DecimalFormatSymbols us =
+    new DecimalFormatSymbols(Locale.US);
+DecimalFormat f =
+    new DecimalFormat("#,##0.00", us);
+String a = f.format(1234567.891);
+// a는 "1,234,567.89"
+DecimalFormatSymbols de =
+    new DecimalFormatSymbols(
+        Locale.GERMANY);
+DecimalFormat g =
+    new DecimalFormat("#,##0.00", de);
+String b = g.format(1234567.891);
+// b는 "1.234.567,89"
 ```
 
-시각과 시각 사이의 길이는 `Duration`이다. 다만 `LocalTime`에는 날짜가 없어서 22시에 시작해 다음 날 6시에 끝나는 야간 근무는 음수가 나온다. 자정을 넘는 근무는 시작과 끝에 날짜까지 붙여 `LocalDateTime`으로 계산하고, 근무 중에 서머타임이 바뀔 수 있는 지역이면 `ZonedDateTime`으로 계산해야 실제로 흐른 시간이 나온다.
+`DecimalFormat`은 패턴과 기호를 받아 수를 글로 적는다. 패턴의 `,`와 `.`은 글에 적힐 글자가 아니라 자리의 이름이다. `,`는 정수 부분을 묶어 나누는 자리이고 `.`은 소수점의 자리다. 그 자리에 어떤 글자를 적을지는 `DecimalFormatSymbols`가 정하고, 이 객체는 로케일에서 만든다. 값 1234567.891은 하나인데 미국의 기호로 적은 글과 독일의 기호로 적은 글이 다르다. 기호를 넘기지 않은 `new DecimalFormat("#,##0.00")`은 JVM의 기본 로케일의 기호를 쓴다.
 
-### 6.3 다음 특정 요일까지
+미국의 기호로 1234.5를 적으면 패턴에 따라 이렇게 된다.
 
-3절처럼 `TemporalAdjusters`를 정적 import한 상태다.
+| 기호 | 뜻 | 패턴 | 적은 글 | 왜 |
+|:----|:----|:----|:----|:---|
+| `0` | 숫자 하나의 자리. 그 자리에 숫자가 없으면 0을 적는다 | `00000.00` | `01234.50` | 자릿수를 맞추어 적는다 |
+| `#` | 숫자 하나의 자리. 그 자리에 숫자가 없으면 적지 않는다 | `#####.##` | `1234.5` | 있는 숫자만 적는다 |
+| `.` | 소수점의 자리 | `#.#` | `1234.5` | 정수 부분은 패턴의 자리보다 길어도 모두 적는다 |
+| `,` | 정수 부분을 묶어 나누는 자리 | `#,###.#` | `1,234.5` | `,` 뒤에 적은 정수 자리의 수가 몇 자리씩 묶을지를 정한다 |
+| `%` | 수에 100을 곱하고 `%`를 붙인다 | `#.#%` | `123450%` | 값은 비율로 두고 글만 백분율로 적는다 |
+
+앞의 코드에서 쓴 `#,##0.00`은 일의 자리를 `0`으로 적은 패턴이다. 0.5를 `#,###.00`으로 적으면 `.50`이 되고 `#,##0.00`으로 적으면 `0.50`이 된다.
+
+### 반올림
 
 ```java
-long daysUntil(DayOfWeek target) {
-    LocalDate today = LocalDate.now();
-    LocalDate next =
-        today.with(nextOrSame(target));
-    return ChronoUnit.DAYS
-        .between(today, next);
+DecimalFormatSymbols us =
+    new DecimalFormatSymbols(Locale.US);
+DecimalFormat whole =
+    new DecimalFormat("#,###", us);
+String a = whole.format(1234.5);
+// a는 "1,234"
+String b = whole.format(1235.5);
+// b는 "1,236"
+long c = Math.round(1234.5);
+// c는 1235
+```
+
+패턴에 적은 자리보다 아래의 숫자는 반올림해서 적는다. 반올림하는 방식을 따로 정하지 않은 `DecimalFormat`은 버릴 부분이 딱 절반일 때 남는 끝자리가 짝수가 되는 쪽을 고른다. 1234.5는 `1,234`가 되고 1235.5는 `1,236`이 된다. 절반을 올리기만 하면 여러 수를 적어 더했을 때 합이 큰 쪽으로 치우치는데, 이 방법은 올리는 경우와 버리는 경우가 섞인다. `Math.round`는 절반이면 큰 쪽을 고른다. `whole.format(1234.5)`는 문자열 `"1,234"`를 돌려주고 `Math.round(1234.5)`는 `long` 값 1235를 돌려준다. 값 1234.5는 그대로이고, 절반을 어느 쪽으로 보낼지를 정한 규칙이 둘인 것이다.
+
+반올림하는 방식은 `setRoundingMode`로 바꿀 수 있다. 이 메서드는 포매터의 내용을 바꾼다. `DecimalFormat`은 `DateTimeFormatter`와 달리 내용을 바꿀 수 있는 객체다.
+
+### 글에서 수를 읽기
+
+```java
+DecimalFormatSymbols us =
+    new DecimalFormatSymbols(Locale.US);
+DecimalFormat f =
+    new DecimalFormat("#,##0.00", us);
+try {
+  Number a = f.parse("1,234.50");
+  double x = a.doubleValue();
+  // x는 1234.5
+  Number b = f.parse("1,234원");
+  long y = b.longValue();
+  // y는 1234
+} catch (ParseException e) {
+  throw new IllegalStateException(e);
 }
 ```
 
-### 6.4 시간대 변환과 저장
+`parse`는 글을 읽어 `Number` 타입으로 값을 돌려준다. `Number`는 `Long`과 `Double` 같은 수의 래퍼 클래스가 상속하는 추상 클래스이고, `doubleValue()`와 `longValue()`는 그 수를 `double`과 `long`으로 바꾸어 돌려준다. `parse`는 글의 앞에서부터 읽을 수 있는 데까지 읽고, 뒤에 남은 글자가 있어도 읽은 값을 돌려준다. `"1,234원"`에서는 1234를 읽고 `원`을 남긴다. 글의 첫머리부터 읽을 수 없을 때에는 `ParseException`을 던진다. `ParseException`은 `Exception`을 바로 상속한 checked 예외라서, 잡거나 `throws`에 적어야 컴파일된다.
+
+| 견줄 것 | `LocalDate.parse(text, f)` | `DecimalFormat`의 `parse(text)` | 왜 |
+|:----|:----|:----|:---|
+| 글의 뒤에 남는 글자 | 예외를 던진다 | 읽은 데까지의 값을 돌려준다 | 글 전체가 패턴과 맞아야 하는지를 클래스마다 다르게 정했다 |
+| 읽지 못했을 때 | `DateTimeParseException` | `ParseException` | 앞의 것은 `RuntimeException`의 자손이고 뒤의 것은 checked 예외다 |
+| 돌려주는 타입 | `LocalDate` | `Number` | 수를 적은 글은 정수일 수도 실수일 수도 있다 |
+
+### MessageFormat: 문장의 틀에 값을 채우기
 
 ```java
-ZonedDateTime toZone(ZonedDateTime src,
-                     String zone) {
-    ZoneId z = ZoneId.of(zone);
-    return src.withZoneSameInstant(z);
+String p = "{0} 회의는 {1}에서 엽니다";
+String a = MessageFormat.format(
+    p, "월요일", "서울");
+// a는 "월요일 회의는 서울에서 엽니다"
+String q = "{1}에서 {0}에 만납니다";
+String b = MessageFormat.format(
+    q, "월요일", "서울");
+// b는 "서울에서 월요일에 만납니다"
+```
+
+`MessageFormat`은 문장의 틀에 값을 채워 글을 만든다. 틀의 `{0}`과 `{1}`은 채울 값의 번호이고 0부터 센다. 틀을 바꾸면 값이 놓이는 차례와 문장이 같이 바뀌고, 값을 넘기는 코드는 그대로다. 문장의 모양과 거기에 채울 값을 나눈 것이다.
+
+```java
+String p = "{0}년 {1}월";
+MessageFormat mf =
+    new MessageFormat(p, Locale.KOREA);
+Object[] values = {2024, 1};
+String a = mf.format(values);
+// a는 "2,024년 1월"
+String q = "{0,number,#}년 {1}월";
+MessageFormat plain =
+    new MessageFormat(q, Locale.KOREA);
+String b = plain.format(values);
+// b는 "2024년 1월"
+```
+
+`mf.format(values)`에서는 문장에 채울 값들을 `Object` 배열에 담아 넘긴다. `{0}`처럼 번호만 적은 자리에 수를 넘기면 `MessageFormat`은 그 로케일에서 수를 적는 포매터로 글을 만든다. 이 예의 로케일에서는 그 포매터가 정수 부분을 세 자리씩 묶으므로 2024가 `2,024`로 적힌다. `MessageFormat`은 그 수가 금액인지 연도인지를 모른다. `{0,number,#}`처럼 번호 뒤에 `number`와 `DecimalFormat`의 패턴을 적으면 그 패턴으로 적는다. 클래스 메서드 `MessageFormat.format`에는 값을 쉼표로 늘어놓아 넘길 수 있고, 이 메서드는 JVM의 기본 로케일을 쓴다.
+
+### ChoiceFormat: 수가 드는 범위로 글을 고르기
+
+```java
+double[] limits = {0, 60, 70, 80, 90};
+String[] grades =
+    {"F", "D", "C", "B", "A"};
+ChoiceFormat cf =
+    new ChoiceFormat(limits, grades);
+String a = cf.format(95);
+// a는 "A"
+String b = cf.format(60);
+// b는 "D"
+String c = cf.format(59.9);
+// c는 "F"
+```
+
+`ChoiceFormat`은 경계를 적은 배열과 글을 적은 배열을 받는다. 경계는 작은 것부터 적는다. `format`은 받은 수보다 크지 않은 경계 가운데 가장 큰 것을 찾아, 같은 자리의 글을 돌려준다. 60은 경계 60에 들어 `D`이고 59.9는 경계 0에 들어 `F`다. 첫 경계보다 작은 수에는 첫 글을 돌려준다.
+
+| 포매터 | 값 | 글 | 왜 |
+|:----|:----|:----|:---|
+| `DecimalFormat` | 수 | `1,234.50`, `75.6%` | 자릿수는 패턴이, 기호는 로케일이 정한다 |
+| `MessageFormat` | 값 여러 개 | 틀에 값을 채운 문장 | 문장의 모양과 채울 값을 나눈다 |
+| `ChoiceFormat` | 수 | 범위마다 정해 둔 글 | 수에 따라 적을 낱말이 다르다 |
+
+{{< callout type="warning" >}}
+`LocalDate.now()`, 로케일을 넘기지 않은 `DateTimeFormatter.ofPattern(p)`, 기호를 넘기지 않은 `new DecimalFormat(p)`, 클래스 메서드 `MessageFormat.format`은 JVM의 기본 시간대나 기본 로케일을 쓴다. 기본값은 그 코드에 적혀 있지 않다. 프로그램이 따로 정하지 않으면 JVM이 실행되는 환경의 설정에서 온다. 그래서 같은 코드가 환경에 따라 다른 날짜나 다른 글을 낼 수 있다. 이 차이는 컴파일 오류나 예외 없이도 생긴다.
+{{< /callout >}}
+
+---
+
+## 8. Date와 Calendar: 바꿀 수 있는 객체
+
+표준 라이브러리에는 날짜와 시간을 다루는 클래스가 `java.util` 패키지에도 있다. `Date`와 `Calendar`다. 두 클래스의 객체는 내용을 바꿀 수 있고, 날짜와 시각과 시점이 타입으로 나뉘어 있지도 않다. 둘째 원리에 비추어 보면 `java.time`과 무엇이 다른지가 드러난다.
+
+### Date: 시점 하나
+
+```java
+Instant start = Instant
+    .parse("2024-01-15T05:30:00Z");
+Date date = Date.from(start);
+long millis = date.getTime();
+// millis는 1705296600000
+Instant back = date.toInstant();
+// back은 2024-01-15T05:30:00Z
+```
+
+`Date`는 이름이 날짜이지만 나타내는 것은 시점이다. 시점을 밀리초까지 나타내고, `getTime()`은 에포크에서 그 시점까지의 밀리초 수를 `long` 값으로 돌려준다. 1초는 1,000밀리초이고 1밀리초는 100만 나노초다. `Date`가 나타낼 수 있는 범위 안에서는 `Instant`와 서로 바꿀 수 있고, `Instant`에 담긴 나노초 가운데 밀리초보다 작은 부분은 `Date`로 바꿀 때 버려진다.
+
+`Date`에는 시간대가 없다. `date.toString()`이 돌려주는 글은 그 시점을 JVM의 기본 시간대로 읽은 날짜와 시각이다. 한 `Date` 객체가 기본 시간대에 따라 다른 글이 된다. 첫째 원리에 비추면 `Date`는 시점을 나타내면서 이름과 글은 날짜와 시각처럼 보이는 타입이다.
+
+```java
+Date a = new Date(0L);
+Date b = a;
+b.setTime(1000L);
+long t = a.getTime();
+// t는 1000
+```
+
+`new Date(0L)`은 에포크를 나타내는 객체를 만든다. `setTime`은 그 객체가 나타내는 시점을 바꾼다. `a`와 `b`가 한 객체를 가리키므로 `b`로 바꾼 것이 `a`로도 보인다. 3절의 `LocalDate`와 반대다.
+
+### Calendar: 시점을 필드로 읽고 고치기
+
+```java
+Calendar cal =
+    new GregorianCalendar(2024, 0, 15);
+int year = cal.get(Calendar.YEAR);
+// year는 2024
+int month = cal.get(Calendar.MONTH);
+// month는 0
+int dow = cal.get(Calendar.DAY_OF_WEEK);
+// dow는 2
+```
+
+`Calendar`는 시점 하나와 시간대를 가지고, 그 시점을 연, 월, 일, 시 같은 필드로 읽고 고치는 클래스다. 추상 클래스라서 `new Calendar()`로는 만들 수 없고, 자손인 `GregorianCalendar`의 객체를 만들어 쓴다. 시간대를 넘기지 않으면 JVM의 기본 시간대를 쓴다. 필드는 `Calendar.MONTH` 같은 `int` 상수로 가리키고 값도 `int`로 받는다. `GregorianCalendar`의 월은 0부터 센다. 1월이 0이고 12월이 11이다. 요일은 일요일이 1이고 월요일이 2다. 수가 무엇을 뜻하는지는 타입에 드러나 있지 않다.
+
+```java
+Calendar cal =
+    new GregorianCalendar(2024, 0, 32);
+int month = cal.get(Calendar.MONTH);
+// month는 1
+int day = cal.get(Calendar.DATE);
+// day는 1
+```
+
+`Calendar.DATE`는 그 달의 며칠인지를 가리키는 필드다. 1월 32일을 넘기면 예외가 나지 않고 2월 1일이 된다. `Calendar`는 따로 설정하지 않으면 범위를 벗어난 값을 받아들이고, 넘치거나 모자라는 만큼을 이웃한 필드로 넘겨 날짜와 시각을 맞춘다. 13번째 달은 다음 해의 1월이 되고 25시는 다음 날의 1시가 된다. `LocalDate.of(2024, 1, 32)`가 `DateTimeException`을 던지는 것과 반대다.
+
+```java
+Calendar due =
+    new GregorianCalendar(2024, 0, 31);
+Calendar mine = due;
+mine.add(Calendar.DATE, 1);
+int month = due.get(Calendar.MONTH);
+// month는 1
+int day = due.get(Calendar.DATE);
+// day는 1
+```
+
+`add`는 `Calendar` 객체의 내용을 바꾼다. `due`와 `mine`이 한 객체를 가리키므로, `mine`으로 하루를 더하면 `due`로 읽는 날짜도 2월 1일이 된다. 1절에서 게시판의 쪽지를 고쳐 적은 것이다. 3절의 같은 코드에서는 `due`가 1월 31일 그대로였다.
+
+| 견줄 것 | `java.time`의 타입 | `Date`와 `Calendar` | 왜 |
+|:----|:----|:----|:---|
+| 객체의 내용 | 바꿀 수 없다. 계산은 결과를 담은 객체를 돌려준다 | `setTime`, `set`, `add`가 객체의 내용을 바꾼다 | 바꿀 수 있는 객체를 같이 가리키면 한쪽에서 바꾼 것이 다른 쪽에 보인다 |
+| 담는 것 | 날짜, 시각, 시점마다 타입이 따로 있다 | `Date`는 시점을 나타내고, `Calendar`는 시점과 시간대를 가지고 달력의 필드를 다룬다. 날짜만 담거나 시각만 담는 타입은 없다 | 타입이 나뉘어 있지 않으면 담지 않은 것을 묻는 코드를 컴파일러가 가려내지 못한다 |
+| 월을 적는 수 | 1부터 12까지 | `GregorianCalendar`는 0부터 11까지 | 수가 뜻하는 것이 타입에 드러나지 않으면 따로 알아 두어야 한다 |
+| 1월 32일로 만들기 | `LocalDate.of`는 예외를 던진다 | 따로 설정하지 않은 `GregorianCalendar`는 2월 1일로 맞춘다 | 맞추어 버리면 틀린 값이 들어온 자리를 알 수 없다 |
+
+### SimpleDateFormat: Date를 적는 포매터
+
+```java
+Instant start = Instant
+    .parse("2024-01-15T05:30:00Z");
+Date date = Date.from(start);
+SimpleDateFormat f =
+    new SimpleDateFormat(
+        "MM-dd HH:mm", Locale.US);
+f.setTimeZone(
+    TimeZone.getTimeZone("Asia/Seoul"));
+String a = f.format(date);
+// a는 "01-15 14:30"
+f.setTimeZone(TimeZone.getTimeZone(
+    "America/New_York"));
+String b = f.format(date);
+// b는 "01-15 00:30"
+```
+
+`SimpleDateFormat`은 `Date`를 글로 적는 `java.text`의 포매터이고, `TimeZone`은 `java.util`에서 시간대를 나타내는 클래스다. `Date`는 시점이므로 날짜와 시각으로 적으려면 시간대가 있어야 하고, 그 시간대를 포매터가 가진다. 정하지 않으면 JVM의 기본 시간대다. 로케일도 포매터가 가지고, 넘기지 않으면 JVM의 기본 로케일이다. 한 `Date`가 포매터의 시간대에 따라 다른 글이 된다. 첫째 원리다.
+
+`setTimeZone`은 포매터의 내용을 바꾼다. `SimpleDateFormat`도 내용을 바꿀 수 있는 객체라서, 한 객체를 여러 곳에서 같이 쓰면 한 곳에서 바꾼 시간대가 다른 곳의 글에 나타난다.
+
+### 두 벌 사이를 오가기
+
+| 바꿀 것 | 식 | 왜 |
+|:----|:----|:---|
+| `Instant`를 `Date`로 | `Date.from(instant)` | 둘 다 시점을 나타낸다. `Date`가 나타낼 수 있는 범위 밖의 시점이면 예외를 던진다 |
+| `Date`를 `Instant`로 | `date.toInstant()` | 둘 다 시점을 나타낸다 |
+| `Date`를 `LocalDate`로 | `date.toInstant().atZone(zone).toLocalDate()` | 시점에서 날짜를 얻으려면 시간대가 든다 |
+
+---
+
+## 9. 실행을 따라가기
+
+뉴욕 사무실이 적어 보낸 글에서 회의의 날짜와 시각을 읽고, 하루 뒤의 회의가 서울에서는 몇 시인지를 글로 적는 프로그램이다.
+
+```java
+// Meeting.java
+import java.time.*;
+import java.time.format.*;
+
+public class Meeting {
+  public static void main(
+      String[] args) {
+    DateTimeFormatter input =
+        DateTimeFormatter.ofPattern(
+            "yyyy-MM-dd HH:mm");
+    LocalDateTime note =
+        LocalDateTime.parse(
+            "2024-03-09 12:00", input);
+    ZoneId newYork =
+        ZoneId.of("America/New_York");
+    ZoneId seoul =
+        ZoneId.of("Asia/Seoul");
+    ZonedDateTime first =
+        note.atZone(newYork);
+    ZonedDateTime second =
+        first.plus(Period.ofDays(1));
+    Duration gap =
+        Duration.between(first, second);
+    ZonedDateTime here = second
+        .withZoneSameInstant(seoul);
+    DateTimeFormatter output =
+        DateTimeFormatter.ofPattern(
+            "M월 d일 HH:mm");
+    String text = here.format(output);
+    String line =
+        text + " " + gap.toHours();
+    System.out.println(line);
+  }
 }
-ZoneId kst = ZoneId.of("Asia/Seoul");
-ZonedDateTime seoul =
-    ZonedDateTime.now(kst);
-ZonedDateTime ny =
-    toZone(seoul, "America/New_York");
-
-// 저장은 Instant, 표시는 현지 시각
-Instant stored = seoul.toInstant();
-ZoneId uk = ZoneId.of("Europe/London");
-ZonedDateTime shown = stored.atZone(uk);
 ```
 
-이미 일어난 순간의 저장과 전송은 시간대가 없는 `Instant`로 하고, 화면에 보일 때만 사용자의 `ZoneId`로 바꾼다. 이 규칙 하나가 시간대 버그의 대부분을 막는다. 예외는 "내년 3월 10일 서울 9시 회의" 같은 미래의 현지 일정이다. 그사이 그 지역의 서머타임 규칙이 바뀌면 미리 계산해 둔 `Instant`는 9시가 아니게 된다. 이런 값은 `LocalDateTime`과 `ZoneId`를 함께 저장해 의도한 현지 시각을 지키고, 쓸 때 그 시점의 규칙으로 순간을 계산한다. 바뀐 규칙에서 그 시각이 없어지거나 두 번 생기면 어느 순간으로 볼지는 일정의 정책으로 정한다.
+`main`이 하는 일을 차례대로 따라가면 이렇다.
 
-### 6.5 기간 안의 날짜 순회
+| 차례 | 식 | 하는 일 | 그 뒤의 모습 | 왜 |
+|:----|:----|:----|:----|:---|
+| 1 | `LocalDateTime.parse(...)` | 글 `"2024-03-09 12:00"`을 패턴대로 읽는다 | `note`는 3월 9일 12시를 담는다. 어느 지역의 것인지는 담겨 있지 않다 | 글과 값은 다른 것이고 포매터가 둘을 잇는다 |
+| 2 | `note.atZone(newYork)` | 뉴욕의 시간대를 붙인다 | `first`의 시점은 UTC로 3월 9일 17시다 | 3월 9일의 뉴욕은 오프셋이 `-05:00`이다 |
+| 3 | `first.plus(Period.ofDays(1))` | 달력의 날짜를 하루 넘긴다 | `second`는 뉴욕의 3월 10일 12시이고, 시점은 UTC로 3월 10일 16시다 | 3월 10일에 시계를 돌린 뒤의 오프셋은 `-04:00`이다. `first`가 가리키는 객체는 그대로다 |
+| 4 | `Duration.between(first, second)` | 두 시점 사이의 길이를 잰다 | `gap`은 23시간이다 | 달력으로는 하루이고 흐른 시간은 23시간이다 |
+| 5 | `second.withZoneSameInstant(seoul)` | 같은 시점을 서울의 달력과 시계로 읽는다 | `here`는 서울의 3월 11일 1시다 | 서울의 오프셋은 `+09:00`이다 |
+| 6 | `here.format(output)` | 값을 패턴대로 적는다 | `text`는 `"3월 11일 01:00"`이다 | 값을 어떤 글로 적을지는 포매터가 정한다 |
+| 7 | `text + " " + gap.toHours()` | `text`와, `gap.toHours()`가 돌려준 23을 빈칸으로 잇는다 | `line`은 `"3월 11일 01:00 23"`이다 | `toHours()`는 그 길이에 온전히 들어 있는 시간의 수를 돌려준다 |
 
-```java
-LocalDate a = LocalDate.of(2024, 1, 1);
-LocalDate b = LocalDate.of(2024, 2, 1);
-a.datesUntil(b).count();   // 31
-```
-
-`a.datesUntil(b)`는 `a`부터 `b` 바로 전날까지 하루씩 담은 `Stream<LocalDate>`를 돌려준다. 끝 날짜는 들어가지 않으므로 1월 1일부터 2월 1일 전까지 31일이다. Java 9에 들어온 메서드이고, 반복문에서 `plusDays(1)`을 부르며 돌던 코드가 한 줄이 된다.
-
-질문과 타입의 짝을 정리하면 이렇다.
-
-| 상황 | 타입 | 왜 |
-|:-----|:-----|:---|
-| 날짜만, 시간만, 둘 다 | `LocalDate`, `LocalTime`, `LocalDateTime` | 시간대와 무관한 개념은 시간대를 들고 다니면 안 된다 |
-| 사용자에게 보일 현지 시각 | `ZonedDateTime` | 서머타임 규칙은 지역이 안다 |
-| 일어난 순간의 저장, 전송, 로그 | `Instant`, `OffsetDateTime` | 해석이 하나뿐이어야 서버가 달라도 같은 순간이다 |
-| 미래의 현지 일정 | `LocalDateTime` + `ZoneId` | 그사이 지역 규칙이 바뀌어도 의도한 현지 시각이 남는다 |
-| 날짜 간격, 시간 간격 | `Period`, `Duration`, `ChronoUnit` | 달력 단위와 시간축 단위는 다르다 |
-| 문자열 변환 | `DateTimeFormatter`. ISO 상수 또는 `static final` 하나 | 불변이라 공유해도 안전하다 |
-| 레거시 API 경계 | `Date.from(Instant)`, `date.toInstant()` | `Date`는 밀리초 하나라 `Instant`로는 그대로 옮겨진다. 반대는 밀리초 아래를 버린다 |
+세 원리가 이 프로그램에 모두 들어 있다. 1번에서 글은 값이 되고 6번에서 값은 다시 글이 된다. 그 사이의 계산은 모두 값으로 한다. 셋째 원리다. 2번에서 시간대를 붙이기 전의 `note`로는 시점을 알 수 없고, 3번과 4번에서는 달력의 하루와 흐른 23시간이 갈린다. 첫째 원리다. 2번부터 5번까지의 메서드는 저마다 결과를 담은 객체를 돌려주고, 앞의 객체는 하나도 바뀌지 않는다. 둘째 원리다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| `Date` | 이름과 달리 밀리초 시각 하나 | 1.0 시절 시각과 달력 표기를 한 클래스가 맡았다 |
-| 월 0, 연도 1900 기준 | 월은 `Date`와 `Calendar`, 연도는 `Date`의 관례 | C의 `struct tm`과 같은 관례다 |
-| `Calendar` | 가변, 관대, 전부 `int` | 잘못된 값이 조용히 넘어가고 공유가 위험하다 |
-| `java.time` 값 클래스 | 불변 값, 정적 팩토리 | 공유, 해시 키, 스레드에 안전. 검증 뒤 캐시 가능 |
-| `==` 비교 | 쓰지 않는다 | 값 기반 클래스라 참조가 같은지는 보장되지 않는다. 값은 `equals()`, 순간은 `isEqual()` |
-| `LocalDate.of(2024, 1, 32)` | `DateTimeException` | 잘못된 값은 만들어지는 순간 거부한다 |
-| `LocalDate`에 `getHour()` 없음 | 컴파일 오류 | 무엇에 답할 수 있는지는 타입이 정한다 |
-| `Instant` | 시간축 위의 점(UTC) | 어디서 읽어도 같은 순간. 저장과 전송용 |
-| `Local*` | 시간대를 모르는 달력 표기 | 생일, 마감처럼 시간대와 무관한 개념이 있다 |
-| `ZonedDateTime` | 표기 + 지역 규칙 | 서머타임처럼 오프셋이 바뀌는 역사를 규칙이 안다 |
-| `OffsetDateTime` | 표기 + 고정 오프셋 | 해석이 하나뿐이라 저장과 전송에 안전 |
-| `Period` / `Duration` | 달력 간격 / 시간축 간격 | 1개월이 몇 초인지는 정해져 있지 않다 |
-| `plusDays(1)` ≠ `plusHours(24)` | 서머타임 날은 23, 25시간 | 달력 단위와 시간축 단위는 다르다 |
-| 형식화 클래스 | 값과 표현의 분리 | 값은 하나, 표현은 로케일마다 다르다 |
-| `DecimalFormat` 반올림 | 기본 `HALF_EVEN` | 절반을 늘 올리면 합이 위로 치우친다 |
-| `HALF_UP`인데 `0.15` → `0.1` | `double`의 실제 이진 값 기준 | `0.15`는 `0.1499…`로 저장된다. 십진 반올림은 `BigDecimal` |
-| `SimpleDateFormat` | 공유 금지 | 가변 `Calendar` 필드 하나 위에서 모든 작업을 한다 |
-| `MessageFormat`의 `{0}` | 정수가 `2,024`로 | 타입만 보고 로케일 숫자 포맷터를 고른다 |
-| `DateTimeFormatter` | 공유 권장 | 설정만 있고 작업 상태가 없다 |
-| `DateTimeParseException` | unchecked | 잡을지는 호출하는 쪽이 정한다. 사용자 입력이면 잡아서 다시 받는다 |
-| `ofPattern` 파싱 | 기본 `SMART`. 2월 30일 → 29일 | 검증이 목적이면 `STRICT` + `uuuu` |
-| `YYYY` | 주 기준 연도 | 연말에 다음 해가 찍힌다. 연도는 `y` 또는 `u` |
-| 로케일 포맷터 출력 | 화면 표시용 | CLDR 데이터가 바뀌면 공백 문자까지 바뀐다 |
-| `toString()` 정렬 | 시간 순서와 다를 수 있다 | 0인 소수부를 생략한다. 순서는 값으로 비교한다 |
+|:----|:----|:---|
+| 시점과 날짜와 시각 | 시점은 하나이고 날짜와 시각은 지역마다 다르다 | 한 시점을 지역마다 다른 달력과 시계로 읽는다 |
+| `LocalDate`, `LocalTime`, `LocalDateTime` | 날짜, 시각, 날짜와 시각을 담는다. 어느 지역의 것인지는 담지 않는다 | 시간대도 오프셋도 없어서 시점이 정해지지 않는다 |
+| 타입이 정하는 것 | 타입에 없는 메서드를 부르면 컴파일되지 않는다. 인자의 타입이 맞아도 그 타입이 더하지 못하는 간격이나 적지 못하는 패턴이면 실행할 때 예외가 난다 | 답할 수 있는 물음과 할 수 있는 계산을 타입이 정한다 |
+| 없는 날짜 | `LocalDate.of(2023, 2, 29)`는 `DateTimeException`을 던진다 | 달력에 없는 날짜를 담은 객체는 만들어지지 않는다 |
+| 계산 | `plusDays`, `withMonth` 같은 메서드는 원래 객체를 그대로 두고 결과를 담은 객체를 돌려준다 | 객체의 내용을 바꿀 수 없다 |
+| 달을 더하기 | 없는 날짜가 되면 그 달의 마지막 날이 된다 | 한 달의 길이가 달마다 다르다 |
+| 견주기 | `equals`, `isBefore`, `isAfter`, `compareTo`로 견준다 | 두 `LocalDate`는 `<`로 견줄 수 없고, 두 참조의 `==`는 같은 객체인지를 묻는다 |
+| `Instant` | 에포크에서 흐른 초와 나노초로 시점을 담는다 | 시점에는 지역이 없다 |
+| `ZoneId` | 시점을 날짜와 시각으로 읽는 규칙인 시간대를 가리킨다 | 오프셋이 시점에 따라 달라지는 시간대가 있다 |
+| `ZonedDateTime` | 날짜와 시각, 오프셋, 시간대를 같이 담는다 | 날짜와 시각에 오프셋이 정해지면 시점이 하나로 정해진다 |
+| `withZoneSameInstant` | 시점을 그대로 두고 다른 시간대의 날짜와 시각으로 바꾼다 | 같은 시점을 다른 달력과 시계로 읽는다 |
+| 시계를 돌리는 날 | `atZone`은 없는 시각을 건너뛴 길이만큼 뒤의 시각으로 맞추고, 두 번 있는 시각은 앞의 것을 고른다 | 그 지역의 시계에 없는 값은 담지 않는다 |
+| `LocalDate.now()` | 컴퓨터의 시계를 읽고 JVM의 기본 시간대로 날짜를 구한다 | 시점에서 날짜를 얻으려면 시간대가 든다 |
+| `Period` | 년, 월, 일의 수로 달력의 간격을 담는다 | 한 달의 날수는 달마다 다르다 |
+| `Duration` | 초와 나노초로 시간의 길이를 담는다 | 시간의 길이는 달력과 상관없이 초로 잰다 |
+| 하루와 24시간 | 더하는 사이에 오프셋이 바뀌면 두 결과가 달라질 수 있다 | 하루는 달력의 간격이고 24시간은 시간의 길이다 |
+| 형식화와 파싱 | 값을 글로 적고, 글을 읽어 값을 만든다 | 값과 글은 다른 것이다 |
+| `DateTimeFormatter` | 글을 적고 읽는 규칙과 로케일을 담고, 내용을 바꿀 수 없다 | 적을 때와 읽을 때 같은 형식을 쓴다 |
+| 날짜의 파싱 | `LocalDate.parse(text, f)`는 글 전체가 패턴과 맞아야 한다. 그 달의 날수를 넘는 31까지의 일은 마지막 날로 맞추고, 엄격하게 읽는 포매터는 거절한다 | 읽는 방식을 포매터가 정한다 |
+| `DecimalFormat` | `0`과 `#`으로 자리를 적고, 기호는 로케일이 정한다. 따로 정하지 않으면 절반을 짝수 쪽으로 반올림한다 | 한 수를 적는 글이 지역마다 다르다 |
+| `MessageFormat` | 틀의 `{0}`에 값을 채운다. 번호만 적은 자리의 수는 그 로케일에서 수를 적는 포매터로 적는다 | 문장의 모양과 채울 값을 나눈다 |
+| `ChoiceFormat` | 수가 드는 범위의 글을 고른다 | 수에 따라 적을 낱말이 다르다 |
+| 기본 시간대와 기본 로케일 | 넘기지 않으면 JVM의 기본값을 쓴다 | 같은 코드가 환경에 따라 다른 결과를 낼 수 있다 |
+| `Date` | 에포크에서 흐른 밀리초로 시점을 나타낸다. 내용을 바꿀 수 있다 | 이름과 달리 날짜를 담지 않는다 |
+| `Calendar` | `GregorianCalendar`는 월을 0부터 세고, 따로 설정하지 않으면 범위를 벗어난 값을 이웃한 필드로 넘겨 맞춘다. 내용을 바꿀 수 있다 | 한 객체를 같이 가리키면 한쪽에서 바꾼 것이 다른 쪽에 보인다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **epoch**: 1970년 1월 1일 0시 UTC. `Date`와 `Instant`가 시각을 세는 기준점
-- **관대 모드(lenient)**: 범위를 벗어난 필드를 예외 없이 다음 단위로 넘기는 `Calendar`의 기본 동작
-- **시간축 위의 점 / 달력 표기**: `Instant` / `LocalDateTime`. 둘을 잇는 것이 시간대 규칙
-- **`ZoneId` / `ZoneOffset`**: 지역의 시간대 규칙(`Asia/Seoul`) / UTC와의 고정 차이(`+09:00`)
-- **서머타임(DST)**: 계절에 따라 시계를 보통 한 시간 당기는 제도. 하루가 23시간, 25시간인 날을 만든다
-- **`Period` / `Duration`**: 달력 단위(년·월·일) 간격 / 시간축 단위(초·나노초) 간격
-- **`ChronoUnit` / `ChronoField`**: `DAYS`, `HOURS` 같은 단위 열거형 / `DAY_OF_MONTH`, `HOUR_OF_DAY` 같은 필드 열거형. 단위는 간격을, 필드는 값의 한 부분을 가리킨다
-- **값 기반 클래스(value-based)**: 같음을 값으로만 판단하는 클래스. 동일성(`==`)에 기대면 안 된다
-- **`TemporalAdjuster`**: 날짜를 다른 날짜로 조정하는 함수형 인터페이스. `TemporalAdjusters`가 그 모음
-- **형식화 / 파싱**: 값을 문자열로 / 문자열을 값으로. 같은 규칙(패턴, 로케일)을 써야 서로 되돌릴 수 있고, 찍을 때 버린 정보는 되살릴 수 없다
-- **로케일**: 언어와 지역의 조합(`ko_KR`). 숫자와 날짜의 표기 규칙을 고르는 기준
-- **`HALF_EVEN`**: 정확히 절반이면 짝수 쪽으로 가는 반올림. `DecimalFormat`과 IEEE 754의 기본
-- **주 기준 연도(`Y`)**: 그 날이 속한 주가 어느 해의 주인지로 정하는 연도. 연말에 다음 해가 된다
-- **`ResolverStyle`**: 파싱한 필드를 날짜로 해석하는 엄격함. `STRICT`, `SMART`, `LENIENT`
-- **CLDR**: 유니코드의 로케일 데이터 저장소. Java 9부터 로케일 포맷터의 기본 출처이고, JDK가 데이터를 올릴 때마다 출력이 바뀔 수 있다
-- **ISO 8601**: 날짜와 시간의 국제 표준 표기. `java.time`의 `toString()`과 `parse()`의 기본 형식
-- **JSR 310**: `java.time`을 정의한 자바 명세. Joda-Time 저자가 함께 이끌어 Java 8에 들어왔다
+- **시점**: 시간의 흐름 위의 한 점. 어느 곳에서나 같다
+- **UTC**: 세계의 여러 지역이 시각을 정할 때 기준으로 삼는 시간
+- **에포크**: UTC의 1970년 1월 1일 0시. `Instant`와 `Date`가 시점을 세는 기준이다
+- **시간대**: 시점을 날짜와 시각으로 읽는 규칙. 어느 시점에 어느 오프셋을 쓰는지를 정한다. `ZoneId`가 가리킨다
+- **오프셋**: 한 지역의 날짜와 시각이 UTC보다 앞서거나 뒤서는 차이. `ZoneOffset`이 담는다
+- **`LocalDate`, `LocalTime`, `LocalDateTime`**: 날짜, 시각, 날짜와 시각을 담는 타입. 시간대를 담지 않는다
+- **`ZonedDateTime`**: 날짜와 시각, 오프셋, 시간대를 같이 담는 타입
+- **`Instant`**: 시점을 담는 타입
+- **`Period`**: 년, 월, 일의 수로 달력의 간격을 담는 타입
+- **`Duration`**: 초와 나노초로 시간의 길이를 담는 타입
+- **`ChronoUnit`**: `DAYS`, `HOURS` 같은 단위를 값으로 가지는 타입
+- **`TemporalAdjusters`**: 그 달의 마지막 날처럼 이름이 붙은 조정 방법을 만들어 주는 클래스
+- **형식화**: 값을 글로 적는 일
+- **파싱**: 글을 읽어 값을 만드는 일
+- **포매터**: 형식화와 파싱을 맡는 객체. `DateTimeFormatter`, `DecimalFormat`, `MessageFormat`, `ChoiceFormat`, `SimpleDateFormat`이 있다
+- **패턴**: 글의 모양을 적은 문자열
+- **로케일**: 언어와 지역. `Locale` 객체로 나타낸다
+- **ISO 8601**: 날짜와 시간을 적는 국제 표준. `LocalDate` 같은 타입의 `toString()`과 인자가 하나인 `parse`가 따른다
+- **`Date`**: 에포크에서 흐른 밀리초로 시점을 나타내는 `java.util`의 클래스
+- **`Calendar`**: 시점을 연, 월, 일 같은 필드로 읽고 고치는 `java.util`의 클래스
 {{< /callout >}}
