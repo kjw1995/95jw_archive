@@ -1,625 +1,1178 @@
 ---
 title: "Chapter 09. java.lang 패키지와 유용한 클래스"
+description: "모든 객체에는 Object의 메서드가 있고 무엇이 같은지와 어떻게 글로 적는지는 클래스가 정한다는 것, 내용을 바꿀 수 없는 객체는 여러 곳에서 같이 써도 된다는 것, 컴파일러가 적지 않은 변환을 넣는다는 것을 바탕으로 Object의 toString과 equals와 hashCode, String, StringBuilder, Math, 래퍼 클래스를 살펴본다"
+summary: "도서관에서 책 찾기, java.lang과 Object, toString, equals, hashCode, String, StringBuilder, Math, 래퍼 클래스"
 date: 2026-02-07
 weight: 9
 ---
 
-`"hello" == "hello"`는 왜 `true`인데 `new String("hello")`끼리는 `false`인가. `String`은 왜 바꿀 수 없게 만들어졌나. `println(tv)`는 왜 `Tv@1b6d3586` 같은 문자열을 찍고, `Object`의 메서드는 언제 재정의해야 하나. `Integer` 127끼리는 `==`가 `true`인데 128에서는 왜 결과가 달라질 수 있나. 이 질문들의 답은 전부 `java.lang` 패키지에 있다. 자바 프로그램의 가장 기본이 되는 클래스들이 모인 곳이라, 컴파일러가 `import java.lang.*;`를 저절로 넣어 준다. `String`과 `System`을 import 없이 써 온 이유다. 원리는 셋이다. 첫째, **"같다"는 것은 클래스가 정의하고, 정의했으면 해시도 같은 기준이어야 한다.** `Object`의 기본은 `==`이고, `String`이 내용으로 비교되는 것은 재정의했기 때문이며, `equals()`와 `hashCode()`가 어긋나면 해시 자료구조가 틀린다. 둘째, **값처럼 쓰이는 객체는 불변으로 만들고, 불변이라서 공유할 수 있다. 그래도 `==`가 맞는 것은 우연이니 비교는 언제나 `equals()`다.** 문자열 풀과 `Integer` 캐시가 그 공유이고, 그 둘이 첫 질문과 마지막 질문의 답이다. 셋째, **고쳐야 하는 문자열은 가변 버퍼로, 계산은 기본형으로 한다. 컴파일러가 대신 넣어 주는 변환에는 보이지 않는 객체가 있다.** `StringBuilder`가 `+=`를 대신하고, `null` 래퍼를 언박싱할 때의 예외와 반복문 박싱이 만드는 객체들이 그 그림자다. `Object`, `String`, `StringBuilder`, `Math`, 래퍼 클래스 다섯을 이 세 원리로 본다.
+`java.lang`의 클래스를 쓰다 보면 이상해 보이는 일을 몇 가지 만난다. 필드의 값이 모두 같은 두 객체를 `equals`로 견주었는데 거짓이 나온다. 객체를 문자열에 이었더니 필드의 값이 아니라 클래스 이름과 `@`와 16진수가 나온다. `title.replace("j", "J");`를 실행했는데 `title`의 내용이 그대로다. `Integer` 타입의 두 변수에 127을 넣고 `==`로 견주면 참인데, 1000을 넣으면 참이 된다는 보장이 없다. `int` 타입의 변수에 `Integer` 타입의 변수를 넣는 문장은 점 하나 없는데도 `NullPointerException`을 낼 수 있다. 따로 떨어져 보이는 이 일들을 이해하는 실마리는 객체가 같다는 것을 누가 정하는지, 객체의 내용을 바꿀 수 있는지, 소스에 적지 않았는데 컴파일러가 넣는 코드가 무엇인지에 있다. 이 장은 도서관의 책과 서가를 종이에 그려 이 셋을 본 다음 `Object`, `String`, `StringBuilder`, `Math`, 래퍼 클래스를 차례로 살핀다. 장 전체를 꿰는 원리는 셋이다.
+
+첫째, **모든 객체에는 `Object`의 메서드가 있고, 무엇이 같은지와 어떻게 글로 적는지는 클래스가 정한다.** `Object`는 모든 클래스의 조상이므로 `Object`에 선언된 `equals`, `hashCode`, `toString`은 어느 객체를 두고도 부를 수 있다. `Object`에 적힌 본문은 필드를 모르므로, 같은 객체일 때만 같다고 답하고 클래스 이름과 수 하나로 글을 적는다. 필드의 값으로 견주고 필드의 값을 글로 적게 하려면 클래스가 이 메서드들을 오버라이딩한다. 같음의 기준을 정했으면, 같다고 답하는 두 객체에서는 해시코드도 같게 나와야 한다.
+
+둘째, **내용을 바꿀 수 없는 객체는 여러 곳에서 같이 써도 된다.** `String`과 래퍼 클래스의 객체는 만든 뒤에 내용을 바꿀 수 없다. 그래서 여러 변수가 한 객체를 가리켜도 한쪽에서 한 일이 다른 쪽에 보이지 않고, 자바는 내용이 같은 문자열 리터럴을 한 객체로 두고, 127 같은 작은 정수 리터럴을 박싱해서 얻는 래퍼 객체도 하나를 같이 쓴다. 같이 쓸 수 있다는 것이 같이 쓴다는 약속은 아니다. 두 변수가 가리키는 객체의 내용이 같아도, 두 변수가 같은 객체를 가리키는지는 그 객체를 어떻게 얻었는지에 따라 다르므로, 내용은 `equals`로 견준다. 내용을 고쳐 가며 만드는 문자열에는 내용을 바꿀 수 있는 `StringBuilder`를 쓴다.
+
+셋째, **컴파일러는 적지 않은 변환을 넣는다.** 문자열에 다른 값을 `+`로 이으면 그 값이 문자열로 바뀌고, 객체는 `toString()`이 돌려준 문자열로 바뀐다. `Object` 타입의 변수에 `int` 값을 넣으면 그 값을 담은 `Integer` 객체의 참조로 바뀌고, `int` 타입의 변수에 `Integer` 객체의 참조를 넣으면 객체에 담긴 값으로 바뀐다. 소스에는 보이지 않아도 실행할 때에는 메서드가 불리고, 객체가 만들어지고, 예외가 날 수 있다.
 
 ---
 
-## 1. Object: 모든 객체의 공통 약속
+## 1. 도서관에서 책 찾기
 
-| 메서드 | 약속 | 기본 구현 | 왜 기본이 그런가 |
-|:-----|:-----|:-------|:-----------|
-| `equals(Object)` | 다른 객체와 같은지 | `==`. 같은 인스턴스인가 | 클래스가 정하기 전까지는 "다른 인스턴스는 다르다"가 가장 안전하다 |
-| `hashCode()` | 해시 기반 자료구조에서 쓸 정수 | 인스턴스마다 다르려고 하는 값 | `equals`가 `==`이니 해시도 인스턴스 단위 |
-| `toString()` | 자신을 설명하는 문자열 | `클래스이름@해시코드` | 내용을 모르니 정체만 적는다 |
-| `clone()` | 자신의 복사본 | `Cloneable`이면 필드를 그대로 복사한 새 인스턴스, 아니면 예외. `protected` | 가장 단순한 복사. 깊은 복사는 클래스만 안다 |
-| `getClass()` | 자신의 클래스 정보 | 실행 중의 실제 클래스 | `final`이라 재정의 불가. 거짓말할 수 없어야 한다 |
-| `wait()`, `notify()`, `notifyAll()` | 스레드 사이의 대기와 신호 | `final`. 스레드를 다룰 때 쓴다 | 모든 객체가 모니터가 될 수 있다 |
-| `finalize()` | 더는 닿을 수 없다고 판단된 객체에 JVM이 부를 수 있는 메서드 | 쓰지 않는다. 제거 예정으로 표시됐다. 자원 정리는 `try-with-resources`로 | 언제 불릴지, 불리기는 할지 보장이 없다 |
+작은 도서관이 있다. 이 도서관은 찾는 사람이 많은 책을 두 권씩 들여온다. 책의 뒤표지에는 책 번호가 인쇄되어 있고, 같은 책이면 책 번호가 같다. 도서관은 들여온 책에 권 번호를 따로 붙인다. 권 번호는 책 번호마다 1부터 붙이므로, 같은 책의 첫째 권은 1이고 둘째 권은 2다. 책 번호가 다른 두 권에 같은 권 번호가 붙을 수도 있다.
 
-`Object`는 클래스 계층의 맨 위에 있고, 다른 모든 클래스는 그 자손이다. `Object`에는 인스턴스 변수가 없고 `public`과 `protected` 메서드만 열한 개(`wait`의 오버로드 셋 포함) 있는데, 그 메서드들은 "자바의 모든 객체는 최소한 이것은 할 수 있다"는 약속이다. 기본 구현은 "인스턴스가 다르면 다른 객체"라는 가장 보수적인 정의다. 그것으로 충분한 클래스도 있지만, 값으로 비교되어야 하는 클래스는 앞의 셋을 재정의한다. 이 절은 그 셋이 핵심이고, 첫째 원리의 자리다.
-
-### 1.1 equals: 같음의 기준을 정한다
-
-```java
-public boolean equals(Object obj) {
-    return this == obj;   // Object
-}
-```
-
-```java
-Object a = new Object();
-Object b = new Object();
-boolean r1 = a.equals(b);  // false
-
-String s1 = new String("hello");
-String s2 = new String("hello");
-boolean r2 = s1 == s2;       // false
-boolean r3 = s1.equals(s2);  // true
-```
-
-`Object`의 `equals()`는 `==`와 같다. 참조형의 `==`는 두 참조가 같은 인스턴스를 가리키는지(또는 둘 다 `null`인지) 묻는 비교이므로, 자신과 조상 어디에서도 재정의하지 않은 클래스에서 `equals()`는 "같은 인스턴스인가"를 묻는다. `r2`가 `false`인 것은 다른 인스턴스라서, `r3`이 `true`인 것은 `String`이 내용으로 비교하게 재정의했기 때문이다. `String`이 내용으로 비교되는 것은 `String`이 이 메서드를 재정의했기 때문이지 언어의 규칙이 아니다.
-
-```java
-public class Person {
-    private final long id;
-    private final String name;
-
-    Person(long id, String name) {
-        this.id = id;
-        this.name = name;
-    }
-
-    @Override
-    public boolean equals(Object obj) {
-        if (this == obj) return true;
-        if (obj == null) return false;
-        var c = obj.getClass();
-        if (c != getClass())
-            return false;
-        Person other = (Person) obj;
-        // 같음의 기준: id
-        return id == other.id;
-    }
-
-    @Override
-    public int hashCode() {
-        // 같은 기준으로
-        return Long.hashCode(id);
-    }
-}
-```
-
-| 약속 | 뜻 | 왜 지켜야 하나 |
-|:-----|:---|:----------|
-| 반사성 | `a.equals(a)`는 참 | 자기 자신을 못 찾으면 컬렉션에서 꺼낼 수 없다 |
-| 대칭성 | `a.equals(b)`면 `b.equals(a)` | 누가 묻느냐에 따라 답이 다르면 `contains`가 흔들린다 |
-| 추이성 | `a.equals(b)`이고 `b.equals(c)`면 `a.equals(c)` | 같음이 사슬로 이어지지 않으면 중복 제거와 검색이 순서에 따라 달라진다 |
-| 일관성 | 비교에 쓰는 정보가 바뀌지 않는 한 여러 번 불러도 같다 | 넣을 때와 찾을 때의 답이 같아야 한다 |
-| `null`과 다름 | `a.equals(null)`은 거짓 | `null`은 객체가 아니다 |
-
-`equals()`를 재정의한다는 것은 이 클래스에서 무엇이 같음인가를 정하는 일이다. 회원은 이름이 같아도 다른 사람일 수 있으니 `id`로 정했다. 재정의에는 지켜야 할 약속이 있다. 이 약속을 어기면 컬렉션이 이상하게 동작하는데, 이유는 컬렉션이 이 메서드를 믿고 짜여 있기 때문이다.
-
-{{< callout type="info" >}}
-`instanceof` 대신 `getClass()`로 비교하는 이유는 대칭성이다. 자손 클래스가 필드를 추가하고 `equals()`를 재정의하면, 조상 쪽 `equals()`는 자손을 같다고 하는데 자손 쪽은 조상을 다르다고 하는 상황이 생긴다. `getClass()`는 정확히 같은 클래스만 같다고 보아 이 문제를 피하지만, 대신 자손 인스턴스가 조상과 절대 같을 수 없게 된다. 둘 중 무엇이 맞는지는 클래스의 의미에 달렸다. 위 `Person`처럼 자손이 생길 수 있는 클래스라면 아예 `final`로 막는 것도 방법이다. 둘 중 하나가 `null`일 수 있는 비교에는 `java.util.Objects.equals(a, b)`를 쓴다.
-{{< /callout >}}
-
-### 1.2 hashCode: equals와 반드시 함께
+종이로 해 본다. 책 번호가 17인 책 두 권이다.
 
 ```text
-equals가 true  ─▶ hashCode 반드시 같다
-hashCode 같다  ─▶ equals는 모른다
-                 (충돌이 가능하다)
+┌─────── 첫째 권 ────────┐
+│ 책 번호  17            │
+│ 권 번호  1             │
+└────────────────────────┘
 ```
 
-| 방향 | 성립하나 | 왜 |
-|:-----|:------|:---|
-| `equals` 참 → 해시 같다 | 반드시 | 해시로 칸을 고르고 그 칸에서 `equals`로 확인한다. 칸이 다르면 "없다"가 된다 |
-| 해시 같다 → `equals` 참 | 아니다 | 정수는 유한하니 다른 객체가 같은 해시를 가질 수 있다. 충돌은 `equals`가 거른다 |
-
-`hashCode()`는 객체를 정수 하나로 요약한 값이고, `HashMap`이나 `HashSet`이 객체를 어느 칸에 넣을지 정할 때 쓴다. 찾을 때도 먼저 해시코드로 칸을 고른 뒤 그 칸 안에서 `equals()`로 확인한다. 그래서 `equals()`가 참인 두 객체의 해시코드가 다르면, 같은 객체인데 다른 칸을 뒤지거나, 같은 칸이라도 해시가 다르다는 이유로 건너뛰어 "없다"는 답이 나온다. `equals()`를 재정의하면 `hashCode()`도 같은 기준으로 재정의해야 한다는 규칙이 여기서 나온다. 첫째 원리의 뒷반쪽이다. 반대 방향은 성립하지 않아도 된다. 정수는 유한하니 다른 객체가 같은 해시코드를 가질 수 있고, 그 충돌은 `equals()`가 걸러 낸다.
-
-```java
-String s1 = new String("abc");
-String s2 = new String("abc");
-boolean same =
-    s1.hashCode() == s2.hashCode();
-// true. 내용으로 계산한다
-boolean idSame =
-    System.identityHashCode(s1)
-    == System.identityHashCode(s2);
-// 대개 false. 재정의와 무관한 기본 해시
+```text
+┌─────── 둘째 권 ────────┐
+│ 책 번호  17            │
+│ 권 번호  2             │
+└────────────────────────┘
 ```
 
-기본 구현의 해시코드는 흔히 "주소"라고 설명되지만 정확하지 않다. 객체는 가비지 컬렉션 중에 옮겨질 수 있어 주소가 바뀌는데 해시코드는 바뀌면 안 된다. 그래서 HotSpot은 해시코드가 처음 요청될 때 값을 하나 정해(기본 설정은 스레드마다 두는 의사 난수 생성기) 보관해 두고(보통 객체 헤더에), 그 뒤로는 그 값을 돌려준다. 값을 어떻게 만들지는 JVM이 정할 일이고, 다른 인스턴스가 같은 값을 가질 수도 있다. 재정의하지 않은 클래스의 해시코드는 "인스턴스마다 다르려고 노력하는 값"이지 유일함을 보장하는 값이 아니다.
+두 권이 같으냐는 물음에는 뜻이 둘 있다. 하나는 같은 권이냐는 물음이다. 사서 두 사람이 저마다 책을 한 권씩 손으로 가리킬 때, 두 사람이 가리킨 것이 한 권인지를 묻는다. 위의 두 권은 따로 있는 두 권이므로 답은 아니다이다. 다른 하나는 같은 책이냐는 물음이다. 이 물음의 답은 무엇을 같은 책으로 칠지를 정해야 나온다. 이 도서관은 책 번호가 같으면 같은 책으로 치기로 했다. 그 기준으로는 위의 두 권이 같다. 책 번호와 권 번호가 모두 같아야 같다고 정한 도서관이라면 답이 다르다. 기준은 책에 적혀 있지 않고 도서관이 정한다.
 
-{{< callout type="info" >}}
-`equals()`와 `hashCode()`를 직접 쓰는 일은 줄어들고 있다. 여러 필드를 묶을 때는 `Objects.hash(a, b)`가 편하다. 단, `equals()`가 비교하는 필드만 넣는다. `Person`처럼 `id`로만 같음을 정했는데 `name`까지 해시에 넣으면 같은 `id`를 가진 두 객체의 해시가 달라져 계약을 어길 수 있다. Java 16의 `record`는 선언한 모든 컴포넌트를 기준으로 `equals()`, `hashCode()`, `toString()`을 자동으로 만들어 준다. 좌표나 금액처럼 "값이 같으면 같은 것"인 클래스라면 `record`가 첫 번째 선택이다.
-{{< /callout >}}
+서가에 꽂힌 책은 책등만 보인다. 책등에 무엇을 적을지도 도서관이 정한다. 아무것도 정하지 않으면 책이라는 낱말과 권마다 정한 수 하나만 적힌다. 이 수는 책의 내용과 상관이 없고 다른 권의 수와 겹칠 수도 있다. 그 글로는 무슨 책인지 알 수 없으므로 이 도서관은 책등에 책 번호와 권 번호를 적는다.
 
-### 1.3 toString: 자신을 설명한다
+서가에는 칸이 여덟 개 있고 0부터 7까지 번호가 붙어 있다. 책을 꽂는 규칙과 찾는 규칙은 이렇다.
 
-```java
-public String toString() { // Object
-    return getClass().getName() + "@"
-        + Integer.toHexString(
-            hashCode());
-}
+```text
+┌──────────── 서가 규칙 ─────────────┐
+│ 꽂을 때                            │
+│   책 번호를 8로 나눈 나머지를 구해 │
+│   그 번호의 칸에 꽂는다            │
+├────────────────────────────────────┤
+│ 찾을 때                            │
+│   같은 계산으로 칸을 고르고        │
+│   그 칸의 책이 같은 책인지 견준다  │
+└────────────────────────────────────┘
 ```
 
-```java
-public class Card {
-    private final String suit;
-    private final int number;
+책 번호 17을 8로 나눈 나머지는 1이므로 첫째 권은 1번 칸에 꽂힌다.
 
-    Card(String suit, int number) {
-        this.suit = suit;
-        this.number = number;
-    }
-
-    @Override
-    public String toString() {
-        return suit + " " + number;
-    }
-}
-
-var c = new Card("SPADE", 1);
-System.out.println(c);   // SPADE 1
+```text
+칸  0   1   2   3   4   5   6   7
+  ┌───┬───┬───┬───┬───┬───┬───┬───┐
+  │   │ 17│   │   │   │   │   │   │
+  └───┴───┴───┴───┴───┴───┴───┴───┘
 ```
 
-`println(tv)`가 `Tv@1b6d3586` 같은 문자열을 찍는 이유가 이 기본 구현이다. `@` 뒤는 주소가 아니라 해시코드를 16진수로 적은 것이다. 클래스 이름과 해시코드뿐이라 무엇이 들어 있는지는 알 수 없다. `println(Object)`과 문자열 연결이 객체를 문자열로 바꿀 때 `toString()`을 부르고, 로그와 디버거도 대개 이것을 쓴다. 그래서 값을 가진 클래스는 재정의해 두면 그 값이 어디서든 보인다. 재정의하지 않은 클래스의 로그를 뒤지는 것만큼 답답한 일도 없다.
+손님이 둘째 권을 들고 와서 이 책이 서가에도 있는지 묻는다. 사서는 책 번호 17로 같은 계산을 해서 1번 칸을 고르고, 그 칸의 책과 손님의 책을 견준다. 책 번호가 같으므로 있다고 답한다. 여덟 칸을 다 보지 않고 한 칸만 본다. 책 번호가 25인 책을 들고 오면 나머지가 같아서 같은 1번 칸을 고르지만, 그 칸의 책과 견주면 책 번호가 달라 없다고 답한다. 칸의 번호가 같다고 같은 책은 아니므로 칸을 고른 다음에 견준다.
 
-### 1.4 clone: 복사본을 만든다
+칸을 고르는 수를 책 번호가 아니라 권 번호에서 구하면 어긋난다. 첫째 권은 권 번호 1로 1번 칸에 꽂혀 있다. 둘째 권을 들고 온 손님에게 사서는 권 번호 2로 2번 칸을 고른다. 2번 칸은 비어 있으므로 없다고 답한다. 같은 책이 서가에 있는데 찾지 못한다. 같은 책으로 치는 두 권에서 칸을 고르는 수가 다르게 나왔기 때문이다. 같은 책으로 치는 두 권에서는 칸을 고르는 수가 같게 나와야 한다.
 
-```java
-// 표시 인터페이스. 메서드가 없다
-public class Deck implements Cloneable {
-    int[] cards = {1, 2, 3};
-    // clone()은 아래에
-}
-```
+책은 인쇄한 것이라 내용을 고칠 수 없다. 그래서 열람실의 한 권을 여러 사람이 돌려 보아도 된다. 앞사람이 본 뒤에 내용이 달라져 있을 일이 없다. 고친 책이 필요하면 고친 내용으로 새로 찍고, 먼저 찍은 책은 그대로 남는다. 원고는 다르다. 원고는 공책에 쓰고 지우고 끼워 넣으며 고친다. 두 사람이 한 공책을 같이 쓰면 한 사람이 고친 것을 다른 사람이 보게 된다. 원고를 다 쓰면 그때의 내용으로 책을 찍는다. 그 뒤에 공책을 더 고쳐도 찍어 둔 책은 달라지지 않는다.
 
-```java
-// Deck 안의 메서드
-@Override
-public Deck clone() {
-    // public으로 열고 타입을 좁힌다
-    try {
-        var copy = (Deck) super.clone();
-        // 여기까지는 얕은 복사본
-        copy.cards = cards.clone();
-        // 참조 필드는 따로 복사한다
-        return copy;
-    } catch (
-        CloneNotSupportedException e) {
-        // Cloneable이니 일어나지 않는다
-        throw new AssertionError(e);
-    }
-}
-```
+서가에는 책이나 카드처럼 손으로 집어 꽂을 수 있는 것만 둔다. 대출 횟수 3이라는 수 자체는 꽂을 수 없다. 수를 서가에 두려면 그 수를 적은 카드를 만들어 꽂는다. 이 도서관에서는 손님이 수를 건네면 사서가 카드로 바꾸어 꽂고, 손님이 수를 달라고 하면 카드에 적힌 수를 읽어 준다. 손님은 카드를 만든 적이 없지만 서가에는 카드가 꽂혀 있다. 사서는 1부터 10까지처럼 찾는 사람이 많은 수의 카드를 미리 한 장씩 만들어 두고, 같은 수를 받을 때마다 그 한 장을 쓴다. 카드에 적힌 수도 고칠 수 없으므로 한 장을 여러 곳에 써도 된다.
 
-| `clone()`의 이상한 점 | 왜 그렇게 됐나 | 대가 |
-|:----------------|:----------|:-----|
-| `Cloneable`에 메서드가 없는데 구현 안 하면 예외 | "복사해도 되는 클래스"를 클래스가 표시하게 하려 했다 | 인터페이스가 약속이 아니라 표시로 쓰인다 |
-| `protected`라 재정의해 `public`으로 열어야 한다 | 표시한 클래스만 바깥에 복사를 허용한다 | 보일러플레이트 |
-| 생성자를 거치지 않는다 | 필드 값을 그대로 옮겨 새 인스턴스를 만든다 | `final` 필드와 어울리지 않고, 생성자의 검증을 거치지 않는다 |
+이 종이에서 세 가지를 알 수 있다. 두 권이 같은지는 같은 권인지와 같은 책인지의 두 물음이고, 같은 책의 기준과 책등에 적는 글은 도서관이 정하며, 같은 책으로 치는 두 권에서는 칸을 고르는 수도 같아야 한다. 고칠 수 없는 것은 여럿이 같이 써도 되고, 고쳐 가며 만드는 것은 따로 둔다. 그리고 손님이 하지 않은 일을 사서가 대신 해서, 손님이 건넨 적 없는 카드가 서가에 생긴다.
 
-`Object.clone()`은 인스턴스의 필드를 그대로 복사한 새 인스턴스를 만든다. 클래스가 `Cloneable`을 구현하지 않았으면 `CloneNotSupportedException`을 던진다. 배열의 `clone()`처럼 얕은 복사라서, 참조 필드는 같은 객체를 가리킨다. `cards`처럼 원소가 기본형인 배열은 배열만 복제하면 원본과 공유하지 않는다. `Card[]`처럼 참조형 배열은 복제해도 원소 객체를 함께 가리키므로, 독립시켜야 할 가변 원소까지 따로 복사해야 깊은 복사가 된다. 이 설계는 "복사 가능한 클래스인지를 클래스가 표시하게" 하려는 의도였지만, 생성자를 거치지 않고 인스턴스를 만드는 방식이라 `final` 필드와 어울리지 않고 예외 처리도 번거롭다. 위 `cards`가 `final`이었다면 새 배열을 대입할 수 없었다. 그래서 요즘은 복사 생성자나 `static` 복사 메서드를 더 권한다.
+종이의 것들은 자바의 다음 것들에 해당한다.
 
-### 1.5 getClass: 실행 중의 클래스 정보
-
-```java
-Card card = new Card("HEART", 3);
-var c1 = card.getClass();  // 인스턴스
-var c2 = Card.class;       // 리터럴
-var c3 = Class.forName("com.ex.Card");
-// 이름으로. 실행 중에 문자열로 찾는다
-// Card가 com.ex 패키지에 있다고 가정
-
-String n = c1.getName();   // 전체 이름
-var sup = c1.getSuperclass();
-// class java.lang.Object
-```
-
-| 얻는 법 | 언제 | 왜 셋인가 |
-|:------|:-----|:-------|
-| `card.getClass()` | 인스턴스가 있을 때 | 변수의 타입이 아니라 실제 클래스를 알아야 할 때 |
-| `Card.class` | 클래스 이름을 코드에 적을 수 있을 때 | 컴파일 때 정해진다 |
-| `Class.forName("com.ex.Card")` | 이름이 실행 중에 정해질 때 | 설정 파일의 클래스 이름으로 구현을 고르는 식. 없으면 checked 예외인 `ClassNotFoundException`, 찾으면 클래스를 초기화한다 |
-
-`getClass()`는 참조 변수의 타입이 아니라 실제 인스턴스의 클래스를 돌려준다. `Parent p = new Child()`일 때 `p.getClass()`는 `Child`다. 돌려주는 `Class` 객체는 JVM이 클래스를 정의할 때(보통 클래스 로더가 `.class` 파일을 읽어 올릴 때) 만들고, 한 클래스(정확히는 이름과 그것을 정의한 로더의 조합)에 하나뿐이다. 그래서 `c1 == c2`가 `true`다. 이 객체를 통해 클래스의 필드, 메서드, 생성자를 실행 중에 조사하고 호출하는 것이 리플렉션이고, 프레임워크가 애너테이션을 읽어 동작하는 바탕이다.
+| 종이 | 자바 | 왜 |
+|:----|:----|:---|
+| 같은 권인가 | `a == b` | 두 변수에 든 참조가 같은 객체를 가리키는지를 본다 |
+| 같은 책인가 | `a.equals(b)` | 클래스가 정한 기준으로 견준다 |
+| 책등에 적는 글 | `toString()` | 객체를 나타내는 문자열을 클래스가 정한다 |
+| 칸을 고르는 수 | `hashCode()` | 같다고 답하는 두 객체에서는 같은 `int` 값이 나와야 한다 |
+| 인쇄한 책 | `String` 객체 | 만든 뒤에 내용을 바꿀 수 없다 |
+| 원고를 쓰는 공책 | `StringBuilder` 객체 | 내용을 바꿀 수 있고, 다 쓰면 `String`을 만든다 |
+| 수를 적은 카드 | `Integer` 같은 래퍼 클래스의 객체 | 기본형 값은 객체가 아니어서, `Object` 타입의 변수 같은 자리에는 값을 담은 객체의 참조가 들어간다 |
+| 사서 | 컴파일러 | 소스에 적지 않은 변환을 넣는다 |
 
 ---
 
-## 2. String: 값처럼 쓰이는 객체
+## 2. java.lang과 Object
 
-### 2.1 왜 바꿀 수 없게 만들었나
+### import 없이 쓰는 패키지
+
+`String`, `System`, `Math`, `Integer`, `Object`는 모두 `java.lang` 패키지의 클래스다. `ArithmeticException`이나 `NullPointerException` 같은 예외 클래스도 이 패키지에 있다. 다른 패키지의 클래스는 `java.util.Arrays`처럼 패키지 이름을 붙여 적거나 `import`를 적어야 하지만, `java.lang` 패키지의 `public` 클래스와 인터페이스는 `import`를 따로 적지 않고 이름만 적는다. 컴파일러가 모든 소스 파일에 `import java.lang.*;`가 적혀 있는 것처럼 이름을 찾기 때문이다.
+
+이 패키지가 그런 대우를 받는 까닭은 언어가 이 패키지의 클래스에 기대고 있기 때문이다.
+
+| 언어의 규칙 | 기대는 클래스 | 왜 |
+|:----|:----|:---|
+| `Book`처럼 부모 클래스를 따로 적지 않고 선언한 클래스의 부모 클래스 | `Object` | 모든 객체가 함께 가지는 메서드를 한 클래스에 둔다 |
+| 문자열 리터럴 `"hello"` | `String` | 리터럴의 값이 이 클래스의 객체다 |
+| `Object` 타입의 변수에 `int` 값을 넣는 식 | `Integer` 같은 래퍼 클래스 | 값이 이 클래스의 객체의 참조로 바뀐다 |
+| 정수를 0으로 나누는 식 | `ArithmeticException` | 정수를 0으로 나누면 이 클래스의 예외가 난다 |
+
+### Object의 메서드
+
+`Object`는 모든 클래스의 조상이다. 그래서 모든 객체에는 `Object`에서 물려받은 메서드가 있고, 그 가운데 `public` 메서드는 어느 객체를 두고도 부를 수 있다. 배열도 객체라서 같다. 이 장에서 다루는 메서드는 다섯이고, `clone()`만 `public`이 아니다.
+
+| 메서드 | 묻는 것 | `Object`에 적힌 본문이 하는 일 | 왜 |
+|:----|:----|:----|:---|
+| `toString()` | 이 객체를 나타내는 문자열 | 클래스 이름, `@`, 해시코드를 16진수로 적은 것을 이어서 돌려준다 | `Object`는 자손 클래스의 필드를 모른다 |
+| `equals(Object)` | 인자로 받은 객체와 같은가 | 같은 객체일 때만 참을 돌려준다 | 무엇을 같다고 칠지는 클래스마다 다르다 |
+| `hashCode()` | 이 객체에서 얻는 `int` 값 하나 | 그 객체에 정해진 값을 돌려준다. 다른 객체의 값과 겹칠 수 있다 | `equals`가 같은 객체인지만 보므로 해시코드도 필드의 값과 상관없이 정한다 |
+| `getClass()` | 이 객체를 만든 클래스 | 그 클래스를 나타내는 객체를 돌려준다. 오버라이딩할 수 없다 | 객체의 클래스는 객체가 만들어질 때 정해지고 바뀌지 않는다 |
+| `clone()` | 이 객체의 복사본 | 필드의 값을 그대로 옮긴 새 객체를 돌려준다. `protected`이고, 복사해도 된다고 표시하지 않은 클래스의 객체에서는 예외를 던진다(7절) | 복사해도 되는지와 어디까지 복사할지는 클래스가 정한다 |
+
+앞의 셋은 클래스가 오버라이딩해서 뜻을 정하는 메서드다. 첫째 원리다. 아무것도 오버라이딩하지 않은 클래스로 `Object`의 본문이 하는 일을 본다. `number`는 책 번호이고 `copy`는 권 번호다.
+
+```java
+class Book {
+  final int number;
+  final int copy;
+
+  Book(int number, int copy) {
+    this.number = number;
+    this.copy = copy;
+  }
+}
+```
+
+```java
+Book a = new Book(17, 1);
+Book b = new Book(17, 1);
+boolean same = a.equals(b);
+// same은 false
+boolean self = a.equals(a);
+// self는 true
+String text = a.toString();
+boolean named =
+    text.startsWith("Book@");
+// named는 true
+```
+
+`Book`에는 `equals`도 `toString`도 선언하지 않았지만 `Object`에서 물려받았으므로 부를 수 있다. `a`와 `b`가 가리키는 두 객체는 필드의 값이 모두 같은데도 `a.equals(b)`는 거짓이다. `Object`의 `equals`는 두 참조가 같은 객체를 가리키는지만 본다. `a.toString()`이 돌려준 문자열은 `Book@`으로 시작하고 그 뒤에 해시코드를 16진수로 적은 것이 붙는다. 책 번호도 권 번호도 들어 있지 않다.
+
+### getClass: 객체를 만든 클래스
+
+```java
+Object o = new Book(17, 1);
+String name = o.getClass().getName();
+// name은 "Book"
+boolean isBook =
+    o.getClass() == Book.class;
+// isBook은 true
+Object s = "hello";
+String full = s.getClass().getName();
+// full은 "java.lang.String"
+```
+
+변수 `o`의 타입은 `Object`이지만 `o.getClass()`는 `o`가 가리키는 객체를 만든 클래스를 알려 준다. 돌려주는 것은 그 클래스를 나타내는 `Class` 타입의 객체다. `Book.class`는 `Book` 클래스를 나타내는 그 객체를 적는 식이다. 실행 중인 프로그램에서 클래스 하나를 나타내는 `Class` 객체는 하나이므로 `==`로 견줄 수 있다. `getName()`은 클래스의 이름을 문자열로 돌려준다. 여기에서 `package`를 적지 않고 선언한 `Book`은 `"Book"`이고, `String`은 `"java.lang.String"`이다. `Object`의 `toString`이 맨 앞에 적는 클래스 이름이 이 이름이다.
+
+`instanceof`와 `getClass()`는 다른 것을 묻는다. `o instanceof Book`은 `o`가 가리키는 객체를 `Book`으로 다룰 수 있는지를 물으므로, `Book`의 자손 클래스의 객체에도 참이다. `o.getClass() == Book.class`는 그 객체를 만든 클래스가 바로 `Book`인지를 물으므로, 자손 클래스의 객체에는 거짓이다.
+
+---
+
+## 3. toString: 객체를 글로 적기
+
+`toString()`은 객체를 나타내는 문자열을 돌려주는 메서드다. `Object`의 본문은 클래스 이름과 해시코드만 적는다. 필드의 값이 보이게 하려면 클래스가 오버라이딩한다. 첫째 원리다.
+
+```java
+class Book {
+  final int number;
+  final int copy;
+
+  Book(int number, int copy) {
+    this.number = number;
+    this.copy = copy;
+  }
+
+  @Override
+  public String toString() {
+    return number + "번 책 "
+        + copy + "권";
+  }
+}
+```
+
+`Object`의 `toString`이 `public`이므로 오버라이딩하는 메서드에도 `public`을 적는다. 오버라이딩하는 메서드는 접근 범위를 좁힐 수 없다.
+
+```java
+Book book = new Book(17, 1);
+String a = book.toString();
+// a는 "17번 책 1권"
+String b = "찾은 책: " + book;
+// b는 "찾은 책: 17번 책 1권"
+String c = String.valueOf(book);
+// c는 "17번 책 1권"
+```
+
+`toString()`을 적은 곳은 첫 줄뿐이지만 세 줄 모두에서 `Book`의 `toString`이 실행된다. `"찾은 책: " + book`처럼 `+`의 한쪽이 문자열이면 다른 쪽은 문자열로 바뀐다. 다른 쪽이 객체의 참조이면 그 객체의 `toString()`이 돌려준 문자열을 쓴다. 소스에 적지 않은 변환이고, 셋째 원리다. `String.valueOf(book)`도 같은 문자열을 돌려주고, `System.out.println(book)`도 그 문자열을 출력한다.
+
+참조가 `null`일 때에는 다르다.
+
+```java
+Book none = null;
+String d = "찾은 책: " + none;
+// d는 "찾은 책: null"
+String e = String.valueOf(none);
+// e는 "null"
+```
+
+문자열로 바꾸는 코드는 참조가 `null`이면 `toString()`을 부르지 않고 `"null"`이라는 문자열을 쓴다. `none.toString()`이라고 직접 적으면 `null`인 참조로 인스턴스 메서드를 부르는 것이므로 `NullPointerException`이 난다.
+
+| 적은 식 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `"글" + x` | `x`를 문자열로 바꾸어 잇는다. `x`가 객체의 참조이면 `toString()`을 부른다. 참조가 `null`이거나 `toString()`이 돌려준 것이 `null`이면 `"null"`을 쓴다. 기본형 값이면 그 값을 적은 문자열을 쓴다 | `+`의 한쪽이 문자열이면 다른 쪽을 문자열로 바꾸는 변환이 들어간다 |
+| `String.valueOf(x)` | `x`의 타입에 맞는 `valueOf`가 골라진다. `Object`를 받는 것이 골라지면 `x`가 `null`일 때 `"null"`을, 아닐 때 `x.toString()`이 돌려준 것을 돌려준다 | 받는 타입마다 메서드를 오버로딩해 두었다. `char[]`을 받는 것은 배열에 든 글자를 이은 문자열을 만든다 |
+| `x.toString()` | 객체의 `toString`을 부른다. `x`가 `null`이면 `NullPointerException`이 난다 | 인스턴스 메서드를 부르는 식이다 |
+
+배열은 `toString`을 오버라이딩하지 않는다. 그래서 배열을 문자열에 이으면 요소가 차례로 나오지 않고 `Object`의 `toString`이 만든 문자열이 나온다. 요소를 적은 문자열은 `java.util.Arrays`의 `toString` 같은 메서드가 배열을 받아서 만든다.
+
+---
+
+## 4. equals: 같음의 기준
+
+### Object의 equals
+
+```java
+Book a = new Book(17, 1);
+Book b = new Book(17, 2);
+boolean same = a.equals(b);
+// same은 false
+```
+
+3절의 `Book`은 `equals`를 오버라이딩하지 않았다. 그래서 `Object`의 `equals`가 실행되고, 이 메서드는 `a == b`와 같은 답을 낸다. 두 객체는 따로 만든 것이므로 거짓이다. 1절의 말로는 같은 권이냐는 물음에 답한 것이다.
+
+### 기준을 정하기
+
+같은 책이냐는 물음에 답하게 하려면 `Book`이 `equals`를 오버라이딩해서 기준을 정한다. 이 도서관의 기준은 책 번호다.
+
+```java
+class Book {
+  final int number;
+  final int copy;
+
+  Book(int number, int copy) {
+    this.number = number;
+    this.copy = copy;
+  }
+
+  @Override
+  public boolean equals(Object other) {
+    if (other instanceof Book b) {
+      return number == b.number;
+    }
+    return false;
+  }
+
+  @Override
+  public String toString() {
+    return number + "번 책 "
+        + copy + "권";
+  }
+}
+```
+
+| 적은 것 | 하는 일 | 왜 |
+|:----|:----|:---|
+| 매개변수 `Object other` | 어느 객체의 참조든 받는다 | `Object`의 `equals`와 매개변수의 타입이 같아야 오버라이딩이다 |
+| `other instanceof Book b` | 받은 것이 `Book`으로 다룰 수 있는 객체인지 확인한다. `other`가 `null`이면 거짓이다 | `Book`이 아닌 객체나 `null`과는 같다고 답하지 않는다 |
+| `number == b.number` | 책 번호만 견준다 | 이 클래스가 정한 같음의 기준이다. `copy`는 기준에 넣지 않았다 |
+
+```java
+Book a = new Book(17, 1);
+Book b = new Book(17, 2);
+Book c = new Book(25, 1);
+boolean same = a.equals(b);
+// same은 true
+boolean one = a == b;
+// one은 false
+boolean other = a.equals(c);
+// other는 false
+boolean none = a.equals(null);
+// none은 false
+boolean text = a.equals("17");
+// text는 false
+```
+
+`a`와 `b`가 가리키는 객체는 따로 만든 두 객체라서 `a == b`는 거짓이고, 책 번호가 같아서 `a.equals(b)`는 참이다. 두 식은 다른 것을 묻는다.
+
+| 식 | 묻는 것 | 왜 |
+|:----|:----|:---|
+| `a == b` | 두 변수에 든 참조가 같은 객체를 가리키는가. 둘 다 `null`일 때에도 참이다 | 참조형 변수에 든 것은 참조다 |
+| `a.equals(b)` | `a`가 가리키는 객체의 클래스가 정한 기준으로 두 객체가 같은가 | `equals`는 클래스가 오버라이딩하는 메서드다. `Object`에 적힌 `equals`가 그대로 실행되면 `a == b`와 답이 같다 |
+
+`a.equals(b)`는 `a`가 가리키는 객체의 메서드를 부르는 식이다. `a`가 `null`이면 `NullPointerException`이 난다.
+
+무엇을 기준으로 삼을지는 그 클래스의 객체가 무엇을 나타내는지에 달려 있다. `String`은 문자열의 내용이 같으면 같다고 답하도록 `equals`를 오버라이딩했다. 그래서 따로 만든 두 문자열 객체도 내용이 같으면 `equals`가 참이다. 9절의 `Integer`는 인자도 `Integer` 객체이고 담은 정수가 같으면 같다고 답한다. 배열과 7절의 `StringBuilder`는 `equals`를 오버라이딩하지 않아서 같은 객체일 때만 참이다.
+
+### 매개변수의 타입이 Object인 까닭
+
+`equals`의 매개변수를 제 클래스의 타입으로 적으면 오버라이딩이 되지 않는다.
+
+```java
+class Label {
+  final String text;
+
+  Label(String text) {
+    this.text = text;
+  }
+
+  public boolean equals(Label other) {
+    return text.equals(other.text);
+  }
+}
+```
+
+```java
+Label a = new Label("소설");
+Label b = new Label("소설");
+Object c = b;
+boolean typed = a.equals(b);
+// typed는 true
+boolean plain = a.equals(c);
+// plain은 false
+```
+
+`Label`에는 `equals`가 둘 있다. `Object`에서 물려받은 `equals(Object)`와 새로 선언한 `equals(Label)`이다. 이름이 같고 매개변수의 타입이 다르므로 오버로딩이다. 컴파일러는 메서드를 부르는 쪽 식의 타입에서 부를 수 있는 메서드를 찾고, 그 가운데에서 인자로 적은 식의 타입에 맞는 것을 고른다. 여기에서는 `a`의 타입이 `Label`이므로 두 메서드가 모두 후보에 든다. `b`의 타입은 `Label`이라 `equals(Label)`이 골라지고, `c`의 타입은 `Object`라 `equals(Object)`가 골라진다. `b`와 `c`는 같은 객체를 가리키는데도 답이 다르다. `Object` 타입의 매개변수로 객체를 받아 `equals`를 부르는 코드는 모두 `equals(Object)`를 부른다. 5절의 `Shelf`가 그런 코드다. `equals(Label)` 위에 `@Override`를 적으면 오버라이딩할 메서드가 없다는 까닭으로 컴파일되지 않으므로, 이 어긋남을 컴파일할 때 알 수 있다.
+
+### equals가 지킬 약속
+
+`equals`를 부르는 코드는 `equals`가 다음 약속을 지킨다고 믿고 적혀 있다. 아래에서 `a`, `b`, `c`는 `null`이 아닌 참조다.
+
+| 약속 | 뜻 | 왜 |
+|:----|:----|:---|
+| 자기와 같다 | `a.equals(a)`는 참이다 | 넣어 둔 객체를 그 객체로 찾을 수 있어야 한다 |
+| 방향을 바꾸어도 같다 | `a.equals(b)`와 `b.equals(a)`의 답이 같다 | 찾는 코드가 어느 쪽 객체의 `equals`를 부르는지에 따라 답이 달라지면 안 된다 |
+| 건너서도 같다 | `a.equals(b)`와 `b.equals(c)`가 참이면 `a.equals(c)`도 참이다 | 같은 것끼리 묶었을 때 한 묶음 안의 것은 모두 서로 같아야 한다 |
+| 물을 때마다 같다 | 견주는 데 쓰는 값이 바뀌지 않았으면 여러 번 불러도 답이 같다 | 넣을 때의 답과 찾을 때의 답이 같아야 한다 |
+| `null`과 같지 않다 | `a.equals(null)`은 거짓이다 | `null`은 어느 객체도 가리키지 않는다 |
+
+`Book`의 `equals`가 `"17"`이라는 문자열에 참을 돌려주게 만들었다고 해 본다. `a.equals("17")`은 참이지만 `"17".equals(a)`는 거짓이다. `String`의 `equals`는 인자가 문자열이 아니면 거짓을 돌려주기 때문이다. 방향을 바꾸면 답이 달라지므로 둘째 약속이 깨진다. 다른 클래스의 객체와 같다고 답하는 `equals`는 그 클래스의 `equals`와 답을 맞출 수 없으면 이 약속을 지킬 수 없다. `Book`을 상속한 클래스가 `equals`를 다른 기준으로 오버라이딩할 때에도 같은 일이 생길 수 있다. `Book`의 `equals`는 자식 클래스의 객체를 같다고 답하는데, 자식 클래스의 `equals`는 `Book` 객체를 다르다고 답할 수 있다.
+
+---
+
+## 5. hashCode: 같으면 같아야 하는 수
+
+### 칸을 고르는 수
+
+`hashCode()`는 객체에서 `int` 값 하나를 얻는 메서드이고, 그 값을 해시코드라 한다. 해시코드는 많은 객체 가운데에서 같은 객체를 찾을 때, 견줄 대상을 줄이는 데 쓴다. 1절의 서가를 코드로 옮긴다.
+
+```java
+class Shelf {
+  private final Object[] slots =
+      new Object[8];
+
+  void put(Object item) {
+    slots[slot(item)] = item;
+  }
+
+  boolean has(Object item) {
+    Object found = slots[slot(item)];
+    return item.equals(found);
+  }
+
+  private int slot(Object item) {
+    return Math.floorMod(
+        item.hashCode(), 8);
+  }
+}
+```
+
+`slot`은 객체의 해시코드를 8로 나눈 나머지를 구한다. `Math.floorMod(n, 8)`은 `n`이 음수여도 0부터 7까지의 수를 돌려준다(8절). `put`은 그 번호의 칸에 참조를 넣는다. `has`는 같은 계산으로 칸을 고르고, 그 칸에 든 것과 `equals`로 견준다. 칸이 비어 있으면 `found`가 `null`이고, 4절의 약속대로 `equals`는 거짓을 돌려준다. 매개변수의 타입이 `Object`이므로 `Shelf`는 어느 클래스의 객체든 받는다. `item.equals(found)`에서 `item`과 `found`의 타입은 모두 `Object`이므로 컴파일러가 고르는 메서드는 `equals(Object)`다. 실행할 때 `item`이 `Book` 객체를 가리키면 `Book`이 오버라이딩한 `equals(Object)`의 본문이 실행된다. `hashCode`도 같다.
+
+이 `Shelf`는 설명하려고 칸마다 객체를 하나만 두게 줄인 것이다. 같은 칸을 고르는 객체를 또 넣으면 앞에 넣은 것의 자리를 차지한다. 표준 라이브러리의 `java.util.HashSet`에서 원소를 찾거나 `java.util.HashMap`에서 키를 찾을 때에도, 해시코드로 견줄 대상을 줄인 다음 `equals`가 정한 기준으로 같은지 판단한다. 이 클래스들은 한 칸에 여러 객체를 둘 수 있다.
+
+### equals가 참이면 같은 해시코드
+
+`Book`의 같음의 기준은 책 번호다. 해시코드도 책 번호에서 만든다.
+
+```java
+class Book {
+  final int number;
+  final int copy;
+
+  Book(int number, int copy) {
+    this.number = number;
+    this.copy = copy;
+  }
+
+  @Override
+  public boolean equals(Object other) {
+    if (other instanceof Book b) {
+      return number == b.number;
+    }
+    return false;
+  }
+
+  @Override
+  public int hashCode() {
+    return number;
+  }
+
+  @Override
+  public String toString() {
+    return number + "번 책 "
+        + copy + "권";
+  }
+}
+```
+
+```java
+Shelf shelf = new Shelf();
+shelf.put(new Book(17, 1));
+Book second = new Book(17, 2);
+boolean has = shelf.has(second);
+// has는 true
+Book third = new Book(25, 1);
+boolean other = shelf.has(third);
+// other는 false
+```
+
+넣은 객체와 찾는 객체는 따로 만든 두 객체다. 둘의 해시코드가 17로 같아서 같은 1번 칸을 고르고, 그 칸에서 `equals`가 참을 돌려주므로 `has`는 참이다. 책 번호가 25인 객체도 해시코드 25를 8로 나눈 나머지가 1이라 같은 칸을 고르지만, `equals`가 거짓을 돌려주므로 거짓이다.
+
+`equals`로 같은 두 객체에서 다른 해시코드가 나오면 1절의 서가에서 본 일이 생길 수 있다. `Book`을 상속해 `hashCode`만 권 번호를 돌려주게 바꾼 클래스다.
+
+```java
+class OddBook extends Book {
+  OddBook(int number, int copy) {
+    super(number, copy);
+  }
+
+  @Override
+  public int hashCode() {
+    return copy;
+  }
+}
+```
+
+```java
+Shelf shelf = new Shelf();
+shelf.put(new OddBook(17, 1));
+OddBook second = new OddBook(17, 2);
+boolean has = shelf.has(second);
+// has는 false
+```
+
+두 객체는 책 번호가 같아서 `equals`로는 같다. 그런데 넣은 객체의 해시코드는 1이고 찾는 객체의 해시코드는 2다. `has`는 2번 칸을 보고, 그 칸이 비어 있으므로 `second.equals(null)`을 부른다. 답은 거짓이다. 1번 칸에 넣어 둔 객체와는 견주어 보지 못한다. `equals`만 오버라이딩하고 `hashCode`를 그대로 두어도 같은 일이 생길 수 있다. `Object`의 `hashCode`가 돌려주는 값은 필드의 값과 상관없이 정해지므로, 따로 만든 두 객체에서 같은 값이 나온다는 보장이 없다.
+
+그래서 `equals`의 기준을 정하면 `equals`가 참인 두 객체에서 같은 해시코드가 나와야 한다. 앞의 `Book`은 이 약속을 지키도록 `hashCode`도 함께 오버라이딩했다. 첫째 원리의 뒤쪽이다.
+
+| 물음 | 답 | 왜 |
+|:----|:----|:---|
+| `a.equals(b)`가 참이면 두 객체의 해시코드가 같아야 하는가 | 같아야 한다 | 해시코드로 칸을 고른 다음에 `equals`로 견준다. 칸이 다르면 견주지 못한다 |
+| 두 객체의 해시코드가 같으면 `a.equals(b)`가 참인가 | 참이 아닐 수 있다 | `int` 값의 가짓수는 정해져 있어서 다른 객체가 같은 값을 가질 수 있다. 같은 칸에 온 다른 객체는 `equals`가 가려낸다 |
+| 한 객체의 해시코드가 실행하는 동안 달라져도 되는가 | `equals`가 견주는 값이 바뀌지 않았으면 같아야 한다 | 넣을 때 고른 칸과 찾을 때 고른 칸이 같아야 한다 |
+
+{{< callout type="warning" >}}
+`equals`를 오버라이딩하고 `hashCode`를 그대로 두어도 컴파일되고, 두 객체를 `equals`로 직접 견주는 코드도 바르게 실행된다. `equals`가 참인 두 객체의 해시코드가 다르면, 해시코드로 칸을 고르는 코드에서는 넣어 둔 객체와 같다고 치는 객체를 찾는데도 없다는 답이 나올 수 있다.
+{{< /callout >}}
+
+`String`은 문자열의 내용에서 해시코드를 만든다. 내용이 같은 두 문자열 객체는 해시코드가 같고, 해시코드가 같은 두 문자열의 내용이 다를 수 있다.
+
+```java
+String a = new String("abc");
+String b = new String("abc");
+boolean hashSame =
+    a.hashCode() == b.hashCode();
+// hashSame은 true
+int h1 = "Aa".hashCode();
+// h1은 2112
+int h2 = "BB".hashCode();
+// h2는 2112
+boolean same = "Aa".equals("BB");
+// same은 false
+```
+
+`Book`의 필드는 `final`이라서 객체를 만든 뒤에 책 번호가 바뀌지 않는다. 책 번호를 바꿀 수 있었다면 어긋날 수 있다. 서가에 넣은 다음에 책 번호를 17에서 18로 바꾸면, 객체는 넣을 때 고른 1번 칸에 그대로 있는데 찾을 때에는 2번 칸을 고른다. 같음의 기준으로 삼은 값을 바꿀 수 없으면 이런 일이 생기지 않는다. 둘째 원리가 여기에서도 쓰인다.
+
+---
+
+## 6. String: 바꿀 수 없는 문자열
+
+### 내용을 바꾸는 메서드가 없다
+
+```java
+String title = "java";
+String upper = title.toUpperCase();
+// upper는 "JAVA"
+// title은 "java"
+title.replace("j", "J");
+// title은 "java"
+```
+
+`String`에는 객체의 내용을 바꾸는 메서드가 없다. `toUpperCase()`나 `replace` 같은 메서드는 `title`이 가리키는 객체를 고치지 않고, 결과를 내용으로 하는 문자열을 돌려준다. 돌려준 값을 받지 않은 `title.replace("j", "J");`는 아무것도 남기지 않는다. `String` 객체는 만들어진 뒤에 내용이 바뀌지 않는다. 둘째 원리의 바꿀 수 없는 객체다. 클래스 선언에 `final`을 붙이면 그 클래스를 상속할 수 없는데, `String`은 `final` 클래스다. 그래서 `String`을 상속해 내용을 바꾸는 메서드를 더한 클래스도 만들 수 없다.
+
+변수에 다른 문자열을 넣는 것은 객체를 바꾸는 것이 아니다.
+
+```java
+String a = "ab";
+String b = a;
+a = a + "c";
+// a는 "abc"
+// b는 "ab"
+```
+
+`a + "c"`는 `"abc"`를 내용으로 하는 문자열 객체를 새로 만든다. `a = a + "c";`는 그 객체의 참조를 변수 `a`에 넣는다. 바뀐 것은 변수 `a`에 든 참조이고, `"ab"`인 객체는 그대로다. `b`는 그 객체를 가리키고 있으므로 `"ab"`다. `a += "c";`라고 적어도 같은 일을 한다.
+
+| 바꿀 수 없어서 되는 일 | 뜻 | 왜 |
+|:----|:----|:---|
+| 여러 곳에서 같이 가리킨다 | 여러 변수와 여러 객체의 필드가 한 문자열 객체를 가리켜도 된다 | 어느 쪽도 내용을 바꿀 수 없으므로 다른 쪽이 보는 내용이 달라지지 않는다 |
+| 복사하지 않고 넘긴다 | 메서드에 문자열을 넘겨도 그 메서드가 문자열의 내용을 바꾸지 못한다 | 넘긴 쪽이 가진 문자열이 호출 뒤에도 그대로다 |
+| 해시코드가 달라지지 않는다 | 내용에서 만든 해시코드가 넣을 때와 찾을 때 같다 | 5절에서 본 대로, 같음의 기준으로 삼은 값이 바뀌지 않는다 |
+| 리터럴을 한 객체로 둔다 | 내용이 같은 문자열 리터럴은 한 객체를 가리킨다 | 같이 가리켜도 서로에게 보이는 변화가 없다 |
+
+### 문자열의 메서드
+
+```java
+String s = "hello";
+int n = s.length();
+// n은 5
+char c = s.charAt(1);
+// c는 'e'
+String sub = s.substring(1, 3);
+// sub는 "el"
+int at = s.indexOf("l");
+// at은 2
+int no = s.indexOf("z");
+// no는 -1
+boolean has = s.contains("ell");
+// has는 true
+String r = s.replace("l", "L");
+// r은 "heLLo"
+String t = "  hi  ".strip();
+// t는 "hi"
+// s는 "hello"
+```
+
+| 메서드 | 돌려주는 것 | 왜 |
+|:----|:----|:---|
+| `length()` | 문자열에 든 `char`의 개수 | 배열의 `length`는 필드이고 문자열의 `length()`는 메서드다 |
+| `charAt(i)` | `i`번 자리의 `char`. 번호는 0부터 센다 | 배열의 번호와 같은 방법으로 센다. 범위를 벗어난 번호를 주면 `StringIndexOutOfBoundsException`이 난다 |
+| `substring(a, b)` | `a`번 자리부터 `b`번 자리 앞까지를 내용으로 하는 문자열 | 끝 번호를 빼고 세면 `b - a`가 길이다 |
+| `indexOf(x)` | `x`가 처음 나오는 자리의 번호. 없으면 -1 | 자리 번호가 될 수 없는 수로 없음을 알린다 |
+| `contains(x)` | `x`가 들어 있으면 참 | 자리는 필요 없고 있는지만 물을 때 쓴다 |
+| `replace(a, b)` | `a`를 모두 `b`로 바꾼 내용의 문자열 | 원래 객체는 바꿀 수 없으므로 결과를 돌려준다 |
+| `strip()` | 양 끝의 공백을 뺀 내용의 문자열 | 위와 같다 |
+| `toUpperCase()`, `toLowerCase()` | 대문자나 소문자로 바꾼 내용의 문자열 | 위와 같다 |
+| `isEmpty()` | 길이가 0이면 참 | 빈 문자열 `""`도 객체이고 `null`과 다르다 |
+| `equals(x)` | `x`도 `String` 객체이고 내용이 같으면 참 | `String`이 정한 같음의 기준이 내용이다 |
+| `compareTo(x)` | 차례로 보아 앞이면 음수, 내용이 같으면 0, 뒤이면 양수 | 처음으로 다른 자리의 `char` 값으로 차례를 정한다. 그런 자리가 없으면 짧은 쪽이 앞이다 |
+
+`compareTo`와 여러 문자열을 다루는 메서드의 예다.
+
+```java
+int order = "apple".compareTo("banana");
+boolean before = order < 0;
+// before는 true
+String[] parts = "a,b,c".split(",");
+// parts.length는 3
+// parts[1]은 "b"
+String joined = String.join("-", parts);
+// joined는 "a-b-c"
+```
+
+`split`은 인자로 받은 구분자가 나오는 곳에서 문자열을 잘라 배열로 돌려준다. 인자를 하나만 주면 잘라 낸 결과의 끝에 있는 빈 문자열은 배열에 넣지 않는다. 구분자는 정규 표현식이라는 규칙으로 읽으므로, 그 규칙에서 특별한 뜻을 가진 글자는 그대로 적으면 그 글자 자체를 뜻하지 않을 수 있다. 쉼표는 그런 글자가 아니다. `String.join`은 클래스 메서드이고, 첫 인자를 사이에 끼워 나머지 문자열을 잇는다.
+
+### 같은 내용, 같은 객체
 
 ```java
 String a = "hello";
-String b = a + " world";   // 새 String
-// a는 여전히 "hello"
-```
+String b = "hello";
+String c = new String("hello");
+String part = "hel";
+String d = part + "lo";
 
-| 불변이라서 얻는 것 | 설명 | 왜 불변이어야 가능한가 |
-|:-------------|:-----|:---------------|
-| 안전 | 파일 경로, URL, 접속 정보가 넘겨진 뒤에 바뀌지 않는다 | 검사한 뒤에 바뀌면 검사가 무의미하다 |
-| 공유 | 여러 스레드가 동기화 없이 나눠 쓴다 | 바뀌지 않으니 경쟁이 없다 |
-| 해시 캐시 | 해시코드를 한 번 계산해 저장해 둔다 | 내용이 고정이라 값이 안 바뀐다. `HashMap`의 키로 빠르다 |
-| 풀 | 같은 내용의 문자열을 하나의 객체로 공유한다 (2.2절) | 한쪽이 바꾸면 다른 쪽도 바뀌는 일이 없다 |
-
-둘째 원리다. `String`은 객체이지만 자바는 이것을 값처럼 다루고 싶어 했다. 그래서 만들어진 뒤 내용을 바꿀 수 없는 불변 객체로 설계했고, `final` 클래스라 자손이 그 성질을 깨지도 못한다. 값처럼 쓰이는 타입은 불변으로 만든다는 원칙을 표준 라이브러리의 가장 기본 타입이 보여 주는 셈이다. 안에는 문자를 담는 배열이 있지만 밖으로는 절대 새지 않는다. Java 9의 Compact Strings 이후 그 배열은 `byte[]`이고, OpenJDK는 기본 설정에서 모든 문자가 Latin-1 범위면 코드 단위당 1바이트, 아니면 UTF-16으로 코드 단위당 2바이트를 쓴다. 서로게이트 쌍으로 적는 문자는 코드 단위가 둘이라 4바이트다. 가변이던 `java.util.Date`의 문제를 겪고 나서 Java 8의 날짜 API(`java.time`)가 불변으로 설계된 것도 같은 교훈이다.
-
-### 2.2 리터럴과 문자열 풀
-
-```java
-String s1 = "hello";
-String s2 = "hello";
-String s3 = new String("hello");
-String s4 = new String("hello");
-
-boolean r1 = s1 == s2;       // true
-boolean r2 = s3 == s4;       // false
-boolean r3 = s3.equals(s4);  // true
+boolean ab = a == b;
+// ab는 true
+boolean ac = a == c;
+// ac는 false
+boolean ad = a == d;
+// ad는 false
+boolean eq = a.equals(c) && a.equals(d);
+// eq는 true
 ```
 
 ```text
-힙
- 풀에 등록됨     풀 밖
-┌──────────┐    ┌──────────┐
-│ "hello"  │    │ "hello"  │◀─ s3
-└──────────┘    └──────────┘
-  ▲      ▲      ┌──────────┐
-  s1     s2     │ "hello"  │◀─ s4
-                └──────────┘
+a ──┐
+    ├──▶ "hello"  리터럴의 객체
+b ──┘
+c ─────▶ "hello"  new로 만든 객체
+d ─────▶ "hello"  이어서 만든 객체
 ```
 
-| 식 | `== s1` | 왜 |
-|:---|:-------:|:---|
-| `"hello"` | `true` | 같은 내용의 리터럴은 언제나 같은 인스턴스다. 처음 쓰일 때 풀의 객체로 연결된다 |
-| `"hel" + "lo"` | `true` | 상수끼리의 연결은 컴파일 때 `"hello"`로 접힌다 |
-| `new String("hello")` | `false` | 풀을 거치지 않고 힙에 새 객체를 만든다 |
-| `s1 + ""` | `false` | 상수가 아닌 연결이라 실행 중에 새 문자열을 만든다 |
-| `d.intern()` | `true` | 풀에 같은 내용이 있으면 그 객체를, 없으면 `d`를 풀에 넣고 돌려준다 |
+네 변수가 가리키는 문자열은 내용이 모두 같고, 객체는 셋이다.
 
-불변이기 때문에 가능한 최적화가 문자열 풀이다. 언어는 같은 내용의 문자열 리터럴이 언제나 같은 인스턴스를 가리킨다고 정해 두었고, JVM은 풀에 하나만 두고 공유하는 방식으로 이를 지킨다. 언제 풀에 넣는지는 JVM이 정할 일이고(HotSpot은 리터럴이 처음 쓰일 때 연결한다), 풀의 문자열도 Java 7부터 일반 객체처럼 힙에 있다. 바뀔 수 없으니 공유해도 안전하다. `"hello" == "hello"`가 `true`인 이유이며, 동시에 그 결과에 기대면 안 되는 이유이기도 하다. `new String("hello")`는 풀을 거치지 않고 힙에 새 객체를 만들고, 실행 중에 만들어진 문자열(입력값, 연결 결과)도 풀에 없다. 같은 내용인데 `==`가 `false`인 경우가 얼마든지 있으므로 문자열 비교는 언제나 `equals()`다.
+| 문자열을 얻은 방법 | 가리키는 객체 | 왜 |
+|:----|:----|:---|
+| 리터럴 `"hello"` | 내용이 같은 리터럴은 어느 클래스에 적혀 있든 한 객체다 | 언어의 규칙이 그렇게 정했다. 내용을 바꿀 수 없으므로 같이 가리켜도 된다 |
+| 상수식 `"hel" + "lo"` | 리터럴 `"hello"`와 같은 객체다 | 컴파일러가 값을 미리 구해 리터럴처럼 다룬다 |
+| `new String("hello")` | 새로 만든 객체다 | `new`는 객체를 새로 만든다 |
+| 실행할 때 이은 `part + "lo"` | 새로 만든 객체다 | 상수식이 아닌 연결의 결과는 실행할 때 만든다 |
+| `d.intern()` | 리터럴 `"hello"`와 같은 객체다 | `intern()`은 문자열 풀에서 내용이 같은 문자열 객체를 찾아 돌려준다 |
 
-```java
-String c = "hel" + "lo"; // 접힌다
-// c == s1 은 true
-String d = s1 + "";     // 실행 중 생성
-// d == s1 은 false
-String e = d.intern();   // 풀의 객체
-// e == s1 은 true
-```
+상수식은 컴파일할 때 값이 정해진다고 자바가 정한 식이다. `"hel" + "lo"`는 문자열 리터럴끼리 이은 상수식이다. 위의 `part`는 `final` 변수가 아니므로 `part + "lo"`는 상수식이 아니다. `final String part = "hel";`로 선언했다면 이 연결도 상수식이다.
 
-### 2.3 자주 쓰는 메서드
+문자열 풀은 같은 내용에 대해 문자열 객체를 하나만 두는 곳이다. 문자열 리터럴과 문자열 상수식은 풀의 객체를 가리킨다. `intern()`은 풀에 내용이 같은 객체가 있으면 그 객체를 돌려주고, 없으면 제 객체를 풀에 넣고 돌려준다.
 
-| 메서드 | 하는 일 | 예 | 왜 알아 둘 것 |
-|:-----|:------|:---|:---------|
-| `length()` | 길이 (`char`, 즉 UTF-16 코드 단위) | `"hello".length()` → `5` | 이모지처럼 서로게이트 쌍으로 적는 문자는 2로 센다 |
-| `charAt(i)` | i번째 `char` (코드 단위) | `"abc".charAt(0)` → `'a'` | 배열처럼 0부터 |
-| `substring(a, b)` | a부터 b 앞까지 | `"hello".substring(0, 3)` → `"hel"` | 끝 인덱스는 빼고. `copyOfRange`와 같다 |
-| `indexOf(s)` | 처음 나오는 위치. 없으면 -1 | `"hello".indexOf("ll")` → `2` | 없음을 예외가 아니라 -1로 |
-| `contains(s)` | 포함 여부 | `"hello".contains("ell")` → `true` | `indexOf(s) >= 0`의 이름 |
-| `replace(a, b)` | 바꾼 새 문자열 | `"aabb".replace('a', 'c')` → `"ccbb"` | 원본은 그대로. 반환값을 받아야 한다 |
-| `trim()`, `strip()` | 양끝 공백 제거 | `" hi ".trim()` → `"hi"` | `trim`은 코드 값 32 이하를, `strip`은 `Character.isWhitespace`가 참인 문자를 지운다 (Java 11) |
-| `toUpperCase()`, `toLowerCase()` | 대소문자 | `"abc".toUpperCase()` → `"ABC"` | 기본 로케일을 따른다. 터키어 로케일에서 `"title"`은 `"TİTLE"`이 된다. 식별자나 키에는 `Locale.ROOT`를 준다 |
-| `split(regex)` | 정규식으로 나눠 배열로 | `"a,b".split(",")` → `["a", "b"]` | 인자가 정규식이라 `.`은 `"\\."`. 끝의 빈 문자열은 버린다 (`"a,b,,"`도 둘). 남기려면 `split(",", -1)` |
-| `String.join(d, ...)` | 구분자로 잇기 | `String.join("-", "a", "b")` → `"a-b"` | 반복문 없이 |
-| `compareTo(s)` | 사전순 비교 | `"a".compareTo("b")` → 음수 | 정렬의 기준. 처음 다른 `char` 값으로 순서를 정하므로, 영문은 대문자가 소문자보다 앞선다 |
-| `equalsIgnoreCase(s)` | 대소문자 무시 비교 | `"Hi".equalsIgnoreCase("hi")` → `true` | 새 문자열을 만들지 않고 글자마다 비교한다 |
-
-```java
-String line = "  KEY=Value  ";
-String normalized = line.trim()
-    .toLowerCase(Locale.ROOT);
-// 원본 line은 그대로다
-String[] parts = normalized.split("=");
-// ["key", "value"]
-```
-
-변환 메서드는 원본을 절대 바꾸지 않는다는 점을 다시 강조해 둔다. 바뀔 것이 없으면 같은 객체를 돌려줄 수도 있지만, 결과는 언제나 반환값으로만 나온다. `line.trim()`을 부르고 결과를 받지 않으면 아무 일도 일어나지 않는다. 불변이니 당연하지만 가장 흔한 실수다.
-
-```java
-String empty = "";   // 길이 0. 된다
-char c = '';         // 컴파일 오류
-// 문자는 반드시 하나여야 한다
-```
-
-빈 문자열은 있어도 빈 문자는 없다. javac는 "empty character literal"로 거절한다. `char`는 UTF-16 코드 단위 하나를 담는 값이라 언제나 무언가 하나가 들어 있고, "없음"을 따로 표현할 수 없다. `String`은 길이를 가진 객체라 길이 0이 자연스럽다.
-
-### 2.4 기본형과의 변환
-
-```java
-String s = String.valueOf(100); // "100"
-String t = 100 + "";             // 같다
-
-int i = Integer.parseInt("100");  // 100
-double d = Double.parseDouble("3.14");
-int hex = Integer.parseInt("FF", 16);
-// 255. 진법을 줄 수 있다
-```
-
-문자열을 숫자로 바꾸는 메서드는 5절의 래퍼 클래스에 있다. `Integer.parseInt()`는 형식이 맞지 않거나 `int` 범위를 넘으면 `NumberFormatException`을 던진다. `Double.parseDouble()`은 너무 큰 값을 무한대로, 너무 작은 값을 0으로 바꿀 뿐 예외를 던지지 않는다. 사용자 입력처럼 틀릴 수 있는 문자열이라면 변환을 시도하고 이 예외를 잡아 처리하는 것이 정석이다. `"-12"`, 범위를 넘는 큰 수까지 미리 정확히 검사하기는 어렵기 때문이다. `Integer.valueOf("FF", 16)`처럼 래퍼를 돌려주는 쪽도 진법을 받는다.
+둘째 원리가 말하는 것은 같이 써도 된다는 것까지다. 내용이 같은 두 문자열이 같은 객체인지는 그 문자열을 리터럴로 적었는지, 실행할 때 만들었는지에 따라 다르다. 프로그램이 알려는 것은 내용이 같은지이므로 문자열은 `equals`로 견준다. `==`가 거짓이라고 내용이 다른 것은 아니다. 위의 `ac`와 `ad`가 그렇다.
 
 ---
 
-## 3. StringBuilder: 문자열을 고칠 때
+## 7. StringBuilder: 바꿀 수 있는 문자열
 
-### 3.1 += 반복이 느린 이유
+### 실행할 때 이어서 만든 문자열
+
+`String`은 내용을 바꿀 수 없으므로, 실행할 때 문자열을 이으면 이은 결과를 담은 새 객체가 생긴다.
 
 ```java
 String s = "";
-for (int i = 0; i < 10000; i++) {
-    s += i;   // 반복마다 새 String
+for (int i = 1; i <= 4; i++) {
+  s += i;
 }
+// s는 "1234"
+```
 
+```text
+반복  이어서 만든 문자열  길이
+1     "1"                 1
+2     "12"                2
+3     "123"               3
+4     "1234"              4
+```
+
+이 반복문의 `s += i;`는 그때까지 이은 문자열과 `i`를 적은 문자열을 이은 새 `String` 객체를 만들고, 그 참조를 `s`에 넣는다. 네 번의 연결 결과는 차례로 `"1"`, `"12"`, `"123"`, `"1234"`다. 앞서 만든 문자열 객체의 내용은 바뀌지 않는다. 반복이 끝나면 `s`는 마지막에 만든 `"1234"`를 가리킨다.
+
+`StringBuilder`는 내용을 바꿀 수 있는 문자열이다.
+
+```java
 StringBuilder sb = new StringBuilder();
-for (int i = 0; i < 10000; i++) {
-    sb.append(i);   // 버퍼에 이어 쓴다
+for (int i = 1; i <= 4; i++) {
+  sb.append(i);
 }
-String result = sb.toString();
+String s = sb.toString();
+// s는 "1234"
 ```
 
-```text
-s += i  (반복마다)
-  "0" → "01" → "012" → "0123" …
-  매번 새 String. 복사량이 누적된다
-```
+`StringBuilder` 객체는 글자를 적어 둘 자리를 안에 가지고 있다. 이 자리를 버퍼라 한다. `append`는 받은 값을 문자열로 바꾸어 버퍼에 이어 적는다. 새 `StringBuilder` 객체는 만들지 않는다. 버퍼에 더 적을 자리가 모자라면 버퍼가 늘어나고, 그때에도 `sb`가 가리키는 `StringBuilder` 객체는 그대로다. 다 이은 다음 `toString()`을 부르면 그때의 내용으로 `String` 객체를 만들어 돌려준다. 1절의 공책과 책이다.
 
-| 방법 | 반복마다 | 총 복사량 | 왜 |
-|:-----|:------|:-------|:---|
-| `s += i` | 새 `String` | 반복 횟수의 제곱에 비례 (조각 길이가 비슷할 때) | 불변이라 기존 내용을 통째로 복사해 새 객체를 만든다 |
-| `sb.append(i)` | 버퍼에 쓰기 | 길이에 비례 | 옮기는 일은 버퍼를 키울 때와 마지막 `toString()` 때뿐이다 (3.2절) |
-| 한 식의 `a + b + c` | 한 번에 | 걱정 없음 | 컴파일러가 한 식의 연결을 한 번의 작업으로 만든다. Java 9부터는 `invokedynamic`으로 |
+| 견줄 것 | `String` | `StringBuilder` | 왜 |
+|:----|:----|:----|:---|
+| 내용 | 바꿀 수 없다 | 바꿀 수 있다 | 같이 쓰는 값과 고쳐 가며 만드는 것을 다른 클래스로 나누었다 |
+| 고치는 메서드 | 결과를 내용으로 하는 문자열을 돌려준다 | 제 내용을 고친다. `append`와 `insert` 같은 메서드는 제 참조를 돌려준다 | 바꿀 수 없는 객체는 결과를 새 값으로 줄 수밖에 없다 |
+| 만드는 방법 | 리터럴로 적을 수 있다 | 리터럴이 없어서 `new`로 만든다 | 문자열 리터럴은 `String`의 값이다 |
+| `equals` | 내용이 같으면 참 | 같은 객체일 때만 참 | `StringBuilder`는 `equals`를 오버라이딩하지 않았다 |
 
-셋째 원리다. `String`이 불변이므로 `s += i`는 기존 문자열과 새 조각을 복사해 합친 새 객체를 만든다. 반복이 만 번이면 문자열이 만 번 새로 만들어지고, 매번 지금까지의 길이만큼 복사하니 총 복사량은 매 단계의 누적 길이를 더한 값, 즉 조각 길이가 비슷하면 반복 횟수의 제곱에 비례한다. `StringBuilder`는 내부에 바꿀 수 있는 배열을 두고 거기에 이어 쓴다. 기존 내용을 옮기는 것은 배열을 키울 때(OpenJDK에서는 Latin-1 밖의 문자가 처음 들어와 내부 표현을 바꿀 때도)와 마지막 `toString()` 때뿐이다. 한 식 안의 `a + b + c`는 걱정할 필요가 없다. 컴파일러가 이런 연결을 한 번에 처리하는 코드로 바꾼다. 다만 그 최적화는 식 하나 안에서만 통한다. 반복문의 `s += i`는 반복마다 별개의 식이라 매번 새 문자열이 생긴다. 그래서 반복문 안에서 누적할 때 `StringBuilder`를 쓴다.
-
-### 3.2 버퍼와 용량
+### 고치는 메서드
 
 ```java
-var a = new StringBuilder();    // 16
-var b = new StringBuilder(100); // 100
-var c = new StringBuilder("hello");
-// 용량 16 + 5
+StringBuilder sb =
+    new StringBuilder("Hello");
+sb.append(" World");
+// sb.toString()은 "Hello World"
+sb.insert(5, ",");
+// sb.toString()은 "Hello, World"
+sb.replace(7, 12, "Java");
+// sb.toString()은 "Hello, Java"
+sb.delete(5, 6);
+// sb.toString()은 "Hello Java"
+sb.reverse();
+// sb.toString()은 "avaJ olleH"
+int n = sb.length();
+// n은 10
 ```
 
-```text
-용량 16 ─▶ 꽉 참 ─▶ 새 배열 34로 교체
-            (기존 용량 × 2 + 2)
-```
+| 메서드 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `append(x)` | `x`를 문자열로 바꾸어 끝에 붙인다 | `x`의 타입에 맞는 `append`가 골라진다. `Object`를 받는 것은 `String.valueOf`와 같은 방법으로 바꾼다 |
+| `insert(i, x)` | `i`번 자리에 `x`를 끼워 넣는다 | 뒤의 글자는 뒤로 밀린다 |
+| `replace(a, b, x)` | `a`번 자리부터 `b`번 자리 앞까지를 `x`로 바꾼다 | 번호는 `substring`과 같은 방법으로 센다 |
+| `delete(a, b)` | `a`번 자리부터 `b`번 자리 앞까지를 지운다 | 위와 같다 |
+| `reverse()` | 내용을 거꾸로 놓는다. 위의 예에서는 `"Hello Java"`가 `"avaJ olleH"`가 된다 | 제 내용을 고친다 |
+| `toString()` | 그때의 내용으로 `String` 객체를 만들어 돌려준다 | 다 만든 문자열은 바꿀 수 없는 값으로 내놓는다 |
 
-버퍼가 차면 더 큰 배열을 만들어 복사한다. OpenJDK에서 새 용량은 보통 기존 용량의 두 배에 2를 더한 크기이고, 한 번에 그보다 많이 붙이면 필요한 만큼으로 키운다. 이 수치는 구현이 정한 것이지만, 일정 비율로 키운다는 점이 핵심이다. 두 배씩 키우면 교체 횟수가 길이의 로그 규모라서, 0부터 9999까지 만 개의 수(약 3만 9천 글자)를 이어 붙여도 배열 교체는 열두 번이다. 최종 길이를 짐작할 수 있으면 처음부터 그 용량을 주어 교체를 없앨 수 있다.
+`String`의 `replace`는 원래 객체를 두고 결과를 돌려주지만, `StringBuilder`의 `replace`는 제 내용을 고친다. 이름이 같아도 하는 일이 다르다.
 
-### 3.3 이어 쓰기와 비교
+위 표의 `append`, `insert`, `replace`, `delete`, `reverse`는 제 내용을 고치고 제 참조를 돌려준다. 그래서 호출을 점으로 이어 적을 수 있다.
 
 ```java
-var sb = new StringBuilder("Hello");
-sb.append(" World!")
-  .insert(5, ",")
-  .replace(7, 12, "Java")
-  .reverse();
+StringBuilder sb = new StringBuilder();
+StringBuilder back = sb.append("a");
+boolean one = back == sb;
+// one은 true
+sb.append("b").append(1).append('c');
+// sb.toString()은 "ab1c"
 ```
 
-```text
-append  ─▶ Hello World!
-insert  ─▶ Hello, World!
-replace ─▶ Hello, Java!
-reverse ─▶ !avaJ ,olleH
-```
+`sb.append("a")`가 돌려준 참조는 `sb`와 같은 객체를 가리킨다. 새 객체가 아니다. `sb.append("b").append(1)`은 `sb.append("b")`가 돌려준 참조로 다시 `append`를 부르는 식이고, 세 번의 `append`가 모두 한 객체를 고친다.
 
-`append()`, `insert()`, `replace()`, `reverse()` 같은 편집 메서드는 빌더를 고친 뒤 자기 자신을 돌려준다. 그래서 점으로 이어 쓸 수 있는데, 이 반환값은 새 객체가 아니라 같은 객체다. `var sb2 = sb.append("!");`라고 쓰면 `sb2`와 `sb`는 같은 인스턴스를 가리킨다. 원본을 건드리지 않고 결과를 반환값으로만 내는 `String`과 정반대다.
+### 한 객체를 두 변수가 가리킬 때
 
 ```java
-var x = new StringBuilder("abc");
-var y = new StringBuilder("abc");
-boolean r1 = x.equals(y);  // false
-boolean r2 = x.toString()
-    .equals(y.toString()); // true
-boolean r3 =
-    x.compareTo(y) == 0;   // true
+StringBuilder a =
+    new StringBuilder("ab");
+StringBuilder b = a;
+a.append("c");
+// b.toString()은 "abc"
+String snap = a.toString();
+a.append("d");
+// snap은 "abc"
+// b.toString()은 "abcd"
 ```
 
-| 클래스 | `equals()` | 왜 |
-|:-----|:----------|:---|
-| `String` | 내용 비교 | 불변이라 넣을 때와 찾을 때의 해시가 같다 |
-| `StringBuilder` | 재정의 안 함 (`==`) | `Object`의 정의를 그대로 쓴다. 같은 인스턴스만 같다 |
+6절의 `String`에서는 `a = a + "c";`를 실행한 뒤에도 `b`가 `"ab"`였다. 여기에서는 `b`로 본 내용이 `"abc"`로 달라졌다. `a.append("c")`는 변수 `a`가 아니라 `a`가 가리키는 객체를 바꾸고, `b`가 같은 객체를 가리키고 있기 때문이다. `toString()`이 만든 `snap`의 문자열은 따로 있는 `String` 객체라서, 그 뒤에 `StringBuilder`를 더 고쳐도 `"abc"` 그대로다.
 
-`StringBuilder`는 `equals()`와 `hashCode()`를 재정의하지 않았다. 그래서 내용이 같아도 다른 인스턴스면 다르다. 이 성질이 오히려 안전한 면이 있다. 1.2절에서 본 대로 해시 자료구조는 넣을 때의 해시코드로 칸을 정하는데, 내용 기반 해시를 가진 객체를 키로 넣은 뒤 내용을 바꾸면 해시코드가 달라져 다시 찾지 못할 수 있다. `ArrayList`처럼 내용으로 비교하는 가변 클래스도 있으니, 규칙은 "키로 쓰는 동안에는 `equals()`와 `hashCode()`에 영향을 주는 상태를 바꾸지 않는다"이다. 첫째 원리와 셋째 원리가 만나는 자리다. `StringBuilder`의 내용을 비교하려면 `String`으로 바꾸거나 Java 11부터 생긴 `compareTo()`를 쓴다. 내용이 같은 서로 다른 두 빌더는 `compareTo()`가 0이어도 `equals()`는 `false`라서 둘의 기준이 어긋난다는 점도 알아 둔다. 편집 중인 내용을 키로 쓰고 싶다면 `toString()`으로 그 순간의 값을 고정해 `String`을 키로 쓴다.
+바꿀 수 있는 객체를 여러 곳에서 같이 가리키면, 한 곳에서 바꾼 것이 다른 곳에 보인다. 그래서 누가 그 객체를 가리키고 누가 바꾸는지를 따져야 한다. 바꿀 수 없는 객체에서는 한쪽이 내용을 고쳐 다른 쪽에 보이게 할 수 없다. 둘째 원리를 뒤집어 본 모습이다.
 
-### 3.4 StringBuffer와 StringBuilder
+### StringBuilder의 equals
 
-| 클래스 | 동기화 | 언제 | 왜 둘인가 |
-|:-----|:-----|:-----|:-------|
-| `StringBuffer` | 필요한 메서드마다 `synchronized` | 여러 스레드가 같은 인스턴스에 이어 쓸 때 | 먼저 있었다. 안전하지만 동기화 비용이 따른다 |
-| `StringBuilder` | 없음 | 그 외 전부. 실무의 대부분 | 한 스레드만 쓰는 흔한 경우에 동기화는 낭비라 Java 5에 추가됐다 |
+```java
+StringBuilder x =
+    new StringBuilder("abc");
+StringBuilder y =
+    new StringBuilder("abc");
+boolean same = x.equals(y);
+// same은 false
+String xs = x.toString();
+boolean text = xs.equals(y.toString());
+// text는 true
+```
 
-둘은 주요 편집 기능이 같고, 가장 큰 차이는 동기화다. `StringBuffer`는 같은 인스턴스에 대한 개별 연산을 스레드 안전하게 해 준다. `StringBuffer`가 먼저 있었고, 메서드에 붙은 동기화 비용이 한 스레드만 쓰는 흔한 경우에도 들어가는 것이 낭비라서 Java 5에 `StringBuilder`가 추가됐다. 한 메서드 안에서 만들어 쓰고 버리는 빌더는 다른 스레드가 볼 수 없으니 `StringBuilder`면 된다. 메서드 하나하나가 동기화된다고 해서 "확인하고 이어 쓰기" 같은 여러 호출의 묶음까지 안전해지는 것은 아니라는 점도 기억해 둔다.
+`StringBuilder`는 `equals`와 `hashCode`를 오버라이딩하지 않았다. 내용이 같아도 따로 만든 객체이면 `equals`가 거짓이다. 내용을 견주려면 `toString()`으로 `String`을 만들어 견준다. `"abc".equals(x)`도 거짓이다. `String`의 `equals`는 인자가 `String`이 아니면 거짓을 돌려준다.
+
+### 복사본과 clone
+
+바꿀 수 있는 객체를 따로 가지려면 복사본을 만든다. `Object`의 `clone()`은 객체의 필드에 든 값을 그대로 옮긴 새 객체를 만든다. 원고의 제목과 본문을 가진 클래스다.
+
+```java
+class Draft implements Cloneable {
+  String title;
+  StringBuilder text;
+
+  Draft(String title, String text) {
+    this.title = title;
+    this.text = new StringBuilder(text);
+  }
+
+  @Override
+  public Draft clone() {
+    try {
+      Draft copy =
+          (Draft) super.clone();
+      copy.text =
+          new StringBuilder(text);
+      return copy;
+    } catch (
+        CloneNotSupportedException e) {
+      throw new IllegalStateException(
+          "복사할 수 없다", e);
+    }
+  }
+}
+```
+
+| 적은 것 | 하는 일 | 왜 |
+|:----|:----|:---|
+| `implements Cloneable` | 이 클래스의 객체를 복사해도 된다고 표시한다 | `Cloneable`에는 선언된 메서드가 없다. `clone()`은 `Object`에서 물려받은 메서드이고, `Object`의 `clone()`은 이 표시가 없는 클래스의 객체에서 부르면 `CloneNotSupportedException`을 던진다 |
+| `public Draft clone()` | `protected`인 `clone`을 `public`으로 넓히고 돌려주는 타입을 `Draft`로 적는다 | 다른 클래스에서 부르고, 받은 쪽이 형변환하지 않게 한다. 오버라이딩하는 메서드는 매개변수의 타입을 바꿀 수 없지만, 돌려주는 타입은 자손 타입으로 좁힐 수 있다 |
+| `super.clone()` | `Object`의 `clone()`을 부른다. 원본과 클래스가 같고 각 필드에 든 값도 같은 새 객체가 나온다 | 필드를 하나씩 옮기는 일을 `Object`가 한다. 생성자는 실행되지 않는다 |
+| `copy.text = ...` | 본문을 담은 `StringBuilder`를 따로 만들어 복사본에 넣는다 | 옮겨진 것은 참조라서, 그대로 두면 두 객체가 한 `StringBuilder`를 가리킨다 |
+| `catch` | `CloneNotSupportedException`을 잡아 unchecked 예외로 바꾸어 던진다 | `Draft`는 `Cloneable`을 구현했으므로 이 예외가 나지 않는다. checked 예외라서 잡거나 넘긴다고 적어야 컴파일된다 |
+
+```java
+Draft a = new Draft("제목", "가");
+Draft b = a.clone();
+b.text.append("나");
+String at = a.text.toString();
+// at은 "가"
+String bt = b.text.toString();
+// bt는 "가나"
+boolean sameTitle = a.title == b.title;
+// sameTitle은 true
+```
+
+`super.clone()`이 하는 복사는 필드에 든 값만 옮기는 얕은 복사다. 필드에 든 값이 참조이면 참조가 옮겨지고, 그 참조가 가리키는 객체는 복사되지 않는다. `copy.text`에 새 `StringBuilder`를 넣는 줄이 없다면 두 `Draft` 객체의 `text`가 한 객체를 가리켜서, `b.text.append("나")`가 `a`의 본문도 바꾼다. `title`은 따로 복사하지 않았다. 두 객체의 `title`이 한 문자열 객체를 가리키지만, 문자열은 내용을 바꿀 수 없으므로 한쪽에서 한 일이 다른 쪽에 보일 수 없다. 원본과 복사본에서 따로 고칠 내용이라면 그 내용을 담은 객체도 따로 만들어야 한다. 바꿀 수 없는 객체는 고칠 수 없으므로 같이 가리켜도 된다. 둘째 원리다.
+
+배열의 `clone()`도 같은 얕은 복사다. 배열에서는 `clone()`이 `public`이고 `CloneNotSupportedException`을 잡지 않아도 된다.
 
 ---
 
-## 4. Math
+## 8. Math: 클래스 메서드로 하는 계산
+
+`Math`는 수를 계산하는 클래스 메서드를 모아 둔 클래스다. `Math` 객체를 만들지 않고 클래스 이름으로 메서드를 부른다. 생성자가 `private`이라 다른 클래스에서 `new Math()`로 객체를 만들 수 없다.
 
 ```java
-int abs = Math.abs(-10);    // 10
-int max = Math.max(3, 7);   // 7
-double p = Math.pow(2, 10); // 1024.0
-double r = Math.sqrt(16);   // 4.0
-double x = Math.random();
-// 0.0 이상 1.0 미만
-int dice = (int) (x * 6) + 1; // 1~6
+int a = Math.abs(-10);
+// a는 10
+int b = Math.max(3, 7);
+// b는 7
+double c = Math.pow(2, 10);
+// c는 1024.0
+double d = Math.sqrt(16);
+// d는 4.0
+int e = Math.floorMod(-3, 8);
+// e는 5
+int f = -3 % 8;
+// f는 -3
 ```
 
-`Math`는 인스턴스가 없다. 생성자가 `private`이고 메서드가 전부 `static`이다. 유틸리티 클래스의 전형인데, 계산에 인스턴스의 상태가 필요 없으니 만들 이유도 없기 때문이다. 셋째 원리의 "계산은 기본형으로"가 가장 분명한 자리다. 인자도 반환값도 전부 기본형이다.
+| 메서드 | 돌려주는 것 | 왜 |
+|:----|:----|:---|
+| `abs(x)` | `x`의 절댓값. `int`와 `long`에서 가장 작은 값은 그대로 돌려준다 | `int`, `long`, `float`, `double`을 받는 메서드를 오버로딩해 두었고, 받은 타입과 같은 타입으로 돌려준다. `byte`나 `short` 값은 `int`로 넓혀져 넘어간다 |
+| `max(a, b)`, `min(a, b)` | 둘 가운데 큰 값, 작은 값 | 위와 같다 |
+| `pow(a, b)` | `a`의 `b` 제곱. 타입은 `double`이다 | 인자와 결과가 `double`인 메서드 하나만 있다. `int` 변수에 넣으려면 형변환을 적는다 |
+| `sqrt(x)` | `x`의 제곱근. 타입은 `double`이다 | 위와 같다 |
+| `floorMod(a, b)` | `a`를 `b`로 나눈 나머지. 0이 아니면 부호가 `b`를 따른다 | `a % b`의 결과는 0이 아니면 부호가 `a`를 따르므로, `a`가 음수이면 음수가 나올 수 있다 |
 
-### 4.1 반올림 네 가지
+`Math.pow(2, 10)`에서 2와 10은 `int` 값인데 `pow`의 두 매개변수는 `double` 타입이다. 두 값은 메서드에 넘어갈 때 `double` 값으로 넓혀진다. 소스에 적지 않은 변환이 들어가는 셋째 원리의 한 예다.
 
-| 메서드 | 하는 일 | `1.5` | `-1.5` | `2.5` | 왜 |
-|:-----|:------|:-----|:------|:-----|:---|
-| `round()` | 가장 가까운 정수. 정확히 중간이면 양의 무한대 쪽 | `2` | `-1` | `3` | 중간값을 한 방향으로 정해 둔 규칙. 정수 타입을 돌려준다 (`double`이면 `long`, `float`이면 `int`) |
-| `rint()` | 가장 가까운 정수. 중간이면 짝수 쪽 | `2.0` | `-2.0` | `2.0` | 통계에서 반올림이 한쪽으로 치우치지 않게 하는 관례 |
-| `floor()` | 작은 쪽 정수 | `1.0` | `-2.0` | `2.0` | 내림 |
-| `ceil()` | 큰 쪽 정수 | `2.0` | `-1.0` | `3.0` | 올림 |
+`floorMod`와 `%`는 두 수의 부호가 같을 때에는 답이 같다. 부호가 다르고 나누어떨어지지 않을 때 답이 다르다. 5절의 `Shelf`가 `%` 대신 `floorMod`를 쓴 까닭이 이것이다. 해시코드는 음수일 수 있고, 배열의 칸 번호는 음수가 될 수 없다.
 
-`round()`만 정수 타입을 돌려주고 나머지는 `double`이다. `round(-1.5)`가 `-1`인 것은 정확히 중간인 값을 언제나 양의 무한대 쪽, 즉 수직선의 오른쪽으로 보내기로 정했기 때문이다. 흔히 `floor(x + 0.5)`와 같다고 설명하지만 정확하지 않다. `0.49999999999999994`에 0.5를 더하면 부동소수점 반올림 때문에 1.0이 되어 `floor`는 1을 주는데, `round()`는 0을 준다. `rint()`가 짝수 쪽으로 가는 것은 통계에서 반올림이 한쪽으로 치우치지 않게 하는 관례다.
+`Math.random()`은 0.0보다 크거나 같고 1.0보다 작은 `double` 값을 부를 때마다 새로 골라 돌려준다. `(int) (Math.random() * 6) + 1`은 1부터 6까지의 정수 가운데 하나가 된다.
+
+### 정수로 맞추기
+
+실수를 정수로 맞추는 방법은 여럿이고, 가운데에 놓인 수와 음수에서 답이 갈린다.
+
+| 방법 | 고르는 정수 | 1.5 | -1.5 | 2.5 | 왜 |
+|:----|:----|:----|:----|:----|:---|
+| `Math.floor(x)` | `x`보다 크지 않은 정수 가운데 가장 큰 것 | 1.0 | -2.0 | 2.0 | 수직선의 왼쪽으로 간다. `double`을 돌려준다 |
+| `Math.ceil(x)` | `x`보다 작지 않은 정수 가운데 가장 작은 것 | 2.0 | -1.0 | 3.0 | 수직선의 오른쪽으로 간다. `double`을 돌려준다 |
+| `Math.round(x)` | 가장 가까운 정수. 두 정수의 한가운데이면 큰 쪽 | 2 | -1 | 3 | 한가운데의 수를 보낼 쪽을 하나로 정했다. `x`가 `double`이면 `long`을 돌려준다 |
+| `Math.rint(x)` | 가장 가까운 정수. 두 정수의 한가운데이면 짝수 쪽 | 2.0 | -2.0 | 2.0 | 한가운데의 수에서 어느 쪽을 고를지가 두 정수 가운데 어느 것이 짝수인지에 달려 있다. `double`을 돌려준다 |
+| `(int) x` | `int`로 나타낼 수 있는 범위에서는 소수점 아래를 버린 정수 | 1 | -1 | 2 | 실수를 정수 타입으로 형변환하면 0에 가까운 쪽으로 간다 |
 
 ```java
-double val = 90.7552;
-double ok = Math.round(val * 100)
-    / 100.0;               // 90.76
-long bad = Math.round(val * 100)
-    / 100;                 // 90
-// 정수 나눗셈이 되어 버린다
+long r = Math.round(-1.5);
+// r은 -1
+double fl = Math.floor(-1.5);
+// fl은 -2.0
+int cut = (int) -1.5;
+// cut은 -1
 ```
 
-소수 셋째 자리에서 반올림해 둘째 자리까지 남기려면 100을 곱해 정수로 반올림한 뒤 다시 나눈다. `round()`가 돌려준 `long`을 정수 100으로 나누면 정수 나눗셈이 되어 소수가 버려지므로, `100.0`처럼 한쪽을 `double`로 만들어 나눠야 한다. 이 방법은 이진 부동소수점의 오차를 그대로 안고 있으니, 금액처럼 십진 자릿수가 정확해야 하는 값은 문자열로 만든 `BigDecimal`에 `setScale(2, RoundingMode.HALF_UP)`처럼 반올림 방식을 정해 적용한다.
+`Math.round(-1.5)`는 -2가 아니라 -1이다. -1.5는 -2와 -1의 한가운데이고, `round`는 한가운데의 수를 큰 쪽으로 보낸다. `round`가 돌려주는 타입은 인자가 `double`일 때 `long`이므로, `int` 변수에 넣으려면 형변환을 적어야 한다.
 
-### 4.2 오버플로우를 잡아 주는 메서드
+### 범위를 벗어나면 예외를 던지는 계산
 
 ```java
-int a = Integer.MAX_VALUE;
-int wrap = a + 1;   // -2147483648
-int b = Math.addExact(a, 1);
-// ArithmeticException
+int max = Integer.MAX_VALUE;
+int wrapped = max + 1;
+// wrapped는 -2147483648
+int sum = Math.addExact(max, 1);
+// 실행하면 ArithmeticException이 난다
 ```
 
-| 메서드 | 넘치면 | 왜 따로 있나 |
-|:-----|:-----|:---------|
-| `+`, `-`, `*` | 반대쪽 끝으로 돌아간다 | 언어 규칙이 그렇게 정했다. 연산마다 넘침을 검사하지 않는다 |
-| `addExact()`, `subtractExact()`, `multiplyExact()`, `negateExact()`, `toIntExact()` | `ArithmeticException` | 검사 비용을 원하는 곳에서만 치른다 (Java 8) |
+`+`는 결과가 `int`의 범위를 벗어나도 알려 주지 않고 다른 값을 낸다. `Math.addExact`는 같은 덧셈을 하되 결과가 범위를 벗어나면 `ArithmeticException`을 던진다.
 
-정수 연산은 넘쳐도 예외를 내지 않는다. 검사 비용을 매번 치르지 않기 위해서다. 그 검사를 원할 때만 하려고 Java 8이 이 메서드들을 두었다. 넘치면 `ArithmeticException`을 던지므로 금액 계산처럼 틀리면 안 되는 곳에 쓴다. 부호를 바꾸는 `negateExact()`도 넘칠 수 있다. `int`는 음수 쪽이 하나 더 많아서 `-Integer.MIN_VALUE`가 `int`에 담기지 않기 때문이다. `StrictMath`라는 쌍둥이 클래스가 있다. `Math`의 함수는 정해진 오차 범위 안에서 JVM이 CPU 명령어 같은 더 빠른 구현을 골라 쓸 수 있어 기계마다 마지막 자리가 다를 수 있는데, `StrictMath`의 `sin`, `log`, `pow` 같은 함수는 정해진 알고리즘(fdlibm)과 같은 결과를 내도록 명세되어 있어 어디서나 같은 비트를 낸다. 실수 계산에서까지 "어디서나 같은 결과"를 원할 때 쓴다.
+| 메서드 | 하는 계산 | 왜 |
+|:----|:----|:---|
+| `addExact(a, b)`, `subtractExact(a, b)`, `multiplyExact(a, b)` | 더하기, 빼기, 곱하기. 결과가 타입의 범위를 벗어나면 `ArithmeticException`을 던진다 | 범위를 벗어난 값으로 계산을 이어 가지 않게 한다. 검사할 계산을 프로그램이 고른다 |
+| `toIntExact(x)` | `long` 값을 `int`로 바꾼다. `int`의 범위를 벗어나면 `ArithmeticException`을 던진다 | `long` 값을 `(int)`로 형변환하면 위쪽 비트를 버리고, 범위를 벗어났다는 것을 알려 주지 않는다 |
+| `absExact(x)` | 절댓값. 결과가 타입의 범위를 벗어나면 `ArithmeticException`을 던진다 | `int`에서 가장 작은 값은 절댓값이 `int`의 범위에 없어서, `Math.abs`는 그 값을 그대로 돌려준다 |
 
 ---
 
-## 5. 래퍼 클래스: 기본형을 객체로
+## 9. 래퍼 클래스: 기본형 값을 담은 객체
 
-### 5.1 왜 필요한가
+### 값을 객체로 쓰는 자리
 
-| 기본형 | 래퍼 | 기본형 | 래퍼 | 왜 이름이 다른 둘 |
-|:-----|:-----|:-----|:-----|:------------|
-| `boolean` | `Boolean` | `int` | `Integer` | `int`와 `char`는 축약어라 풀어 썼다 |
-| `char` | `Character` | `long` | `Long` | |
-| `byte` | `Byte` | `float` | `Float` | |
-| `short` | `Short` | `double` | `Double` | |
+5절의 `Shelf`는 `Object` 타입으로 객체를 받는다. `Object` 타입의 변수와 매개변수와 배열의 칸에는 참조만 들어가고, 기본형 값은 객체가 아니다. 수 3을 서가에 넣으려면 3을 담은 객체가 있어야 한다. 기본형마다 그 값을 하나 담는 클래스가 `java.lang`에 있고, 이 클래스들을 래퍼 클래스라 한다. 1절의 수를 적은 카드다.
 
-| 래퍼가 하는 일 | 예 | 왜 |
-|:----------|:---|:---|
-| 기본형을 객체 자리에 넣는다 | `ArrayList<Integer>` | 컬렉션과 지네릭스는 참조형만 받는다 |
-| 그 타입의 도구를 모아 둔다 | `Integer.MAX_VALUE`, `MIN_VALUE`, `SIZE`(비트 수), `BYTES`, `TYPE`, `parseInt()`, `toBinaryString()`, `Character.isDigit()` | 기본형에는 메서드를 붙일 곳이 없다 |
-
-자바의 값은 기본형과 참조형으로 나뉜다. 이 구분은 성능에는 좋지만 한 가지 문제를 낳는다. 객체만 받는 자리에 기본형을 넣을 수 없다. 지네릭스는 타입 인자로 참조형만 받아서 `ArrayList<int>`는 안 되고 `ArrayList<Integer>`여야 한다. 래퍼 클래스는 기본형 하나를 감싼 불변 객체로, 기본형을 객체가 필요한 자리에 넣기 위해 존재한다. 래퍼 클래스는 값을 담는 것 말고도 그 타입에 관한 도구를 모아 두는 자리다. 2절에서 문자열을 숫자로 바꾸는 메서드가 여기 있었던 이유다.
-
-### 5.2 캐시와 ==
+| 기본형 | 래퍼 클래스 | 왜 |
+|:----|:----|:---|
+| `byte`, `short`, `long`, `float`, `double`, `boolean` | `Byte`, `Short`, `Long`, `Float`, `Double`, `Boolean` | 기본형의 이름에서 첫 글자를 대문자로 적은 이름이다 |
+| `int` | `Integer` | 줄이지 않은 낱말을 이름으로 삼았다 |
+| `char` | `Character` | 위와 같다 |
 
 ```text
-Integer.valueOf(127) ─▶ 캐시의 같은 객체
-Integer.valueOf(128) ─▶ 보통 새 객체
+Object
+ ├─ Number
+ │   ├─ Byte, Short, Integer, Long
+ │   └─ Float, Double
+ ├─ Character
+ └─ Boolean
 ```
+
+수를 담는 여섯 클래스는 추상 클래스 `Number`를 상속한다. 래퍼 클래스는 모두 `final` 클래스이고, 래퍼 클래스의 객체는 `String`처럼 만든 뒤에 담은 값을 바꿀 수 없다.
+
+| 래퍼 클래스로 할 수 있는 일 | 예 | 왜 |
+|:----|:----|:---|
+| 기본형 값 하나를 객체에 담는다 | `Integer.valueOf(3)` | 참조만 들어가는 자리에 값을 둘 수 있다 |
+| 래퍼 타입의 변수로 값이 없음을 나타낸다 | `Integer count = null;` | 참조형 변수에는 어느 객체도 가리키지 않는 `null`을 넣을 수 있다. 기본형 변수에는 넣을 수 없다 |
+| 그 타입에 관한 상수와 메서드를 모아 둔다 | `Integer.MAX_VALUE`, `Integer.parseInt("100")` | 기본형 값에는 점을 찍어 부를 메서드가 없다 |
+
+값을 담고 꺼내는 메서드는 이렇다.
 
 ```java
-Integer a = Integer.valueOf(127);
-Integer b = Integer.valueOf(127);
-boolean r1 = a == b;       // true
-Integer c = Integer.valueOf(128);
-Integer d = Integer.valueOf(128);
-boolean r2 = c == d;       // 보통 false
-boolean r3 = c.equals(d);  // true
+Integer boxed = Integer.valueOf(3);
+int value = boxed.intValue();
+// value는 3
+double wide = boxed.doubleValue();
+// wide는 3.0
 ```
 
-| 래퍼 | 캐시 범위 | 왜 |
-|:-----|:-------|:---|
-| `Byte`, `Short`, `Integer`, `Long` | -128 ~ 127 (`Integer`는 JVM 옵션으로 위쪽을 넓힐 수 있다) | 작은 정수는 워낙 자주 쓰여 매번 만드는 낭비를 줄인다 |
-| `Character` | 0 ~ 127 | ASCII 범위 |
-| `Boolean` | `TRUE`, `FALSE` 둘뿐 | 값이 둘뿐이다 |
-| `Float`, `Double` | 없음 | 자주 겹치는 값이 없다 |
+`Integer.valueOf(3)`은 3을 담은 `Integer` 객체의 참조를 돌려준다. `intValue()`는 담긴 값을 `int`로 돌려준다. `doubleValue()`처럼 다른 숫자 타입으로 꺼내는 메서드는 `Number`에 선언되어 있어서 수를 담는 래퍼 클래스에 모두 있다.
 
-처음의 질문 하나에 대한 답이다. `Integer.valueOf()`는 -128부터 127까지의 값을 미리 만들어 두고 같은 객체를 돌려준다. `Integer.valueOf(int)`의 명세가 이 범위에서는 값을 어떻게 계산했든 캐시된 객체를 돌려준다고 보장하고, 언어도 이 범위의 상수를 박싱하면 같은 객체임을 보장한다. 작은 정수는 워낙 자주 쓰여서 매번 객체를 만드는 낭비를 줄이려는 최적화다. 그 범위 밖은 보통 매번 새 객체라 `==`가 `false`이지만, 캐시를 넓힌 JVM에서는 `true`가 될 수도 있다. 결과가 실행 환경에 달린 비교라는 뜻이다. 둘째 원리다. 래퍼가 불변이라 공유할 수 있고, 문자열 풀과 같은 교훈이 따른다. 최적화 때문에 `==`가 우연히 맞는 경우가 있을 뿐, 래퍼끼리의 비교는 `equals()`다. 한쪽이 기본형이면 사정이 다르다. `Integer x = 1000; int z = 1000;`일 때 `x == z`는 `x`를 언박싱해 값을 비교하므로 `true`다. `<`, `>`도 언박싱해 값으로 비교한다. `new Integer(100)`처럼 생성자로 만드는 방식은 폐기(deprecated)되었고 제거 예정이다. 캐시를 우회해 항상 새 객체를 만들기 때문이다.
+### 박싱과 언박싱
 
-### 5.3 Number와 변환
-
-```text
-Number (추상 클래스)
- ├─ Byte, Short, Integer, Long
- ├─ Float, Double
- └─ BigInteger, BigDecimal 등
-
-Boolean, Character는 Number가 아니다
-```
+`Integer.valueOf(3)`이나 `boxed.intValue()`를 직접 적지 않아도 같은 뜻의 변환이 일어나는 자리가 있다. 셋째 원리다.
 
 ```java
-Integer i = Integer.valueOf("100");
-// 문자열 → 래퍼
-int n = Integer.parseInt("100");
-// 문자열 → 기본형
-double d = i.doubleValue();
-// 래퍼 → 다른 기본형
+Integer boxed = 3;
+int value = boxed;
+// value는 3
+int sum = boxed + 4;
+// sum은 7
+Object any = 3;
+boolean isInt = any instanceof Integer;
+// isInt는 true
 ```
 
-| 메서드 | 돌려주는 것 | 왜 둘 다 있나 |
-|:-----|:--------|:----------|
-| `parseXxx(String)` | 기본형 | 계산에 쓸 값 |
-| `valueOf(String)`, `valueOf(기본형)` | 래퍼 | 객체 자리에 넣을 값. 캐시를 거친다 |
-| `xxxValue()` | 다른 기본형 | `Number`의 약속. 어떤 숫자든 어떤 기본형으로든 꺼낸다 |
+| 적은 코드 | 컴파일러가 넣는 변환 | 왜 |
+|:----|:----|:---|
+| `Integer boxed = 3;` | 3을 담은 `Integer` 객체의 참조로 바꾼다. 이것을 박싱이라 한다 | 변수의 타입이 래퍼 클래스인데 넣는 값이 기본형이다 |
+| `int value = boxed;` | `boxed.intValue()`로 값을 꺼낸다. 이것을 언박싱이라 한다 | 변수의 타입이 기본형인데 넣는 값이 래퍼 객체의 참조다 |
+| `boxed + 4` | `boxed`를 언박싱한 다음 더한다 | 더하기는 기본형 값으로 한다 |
+| `Object any = 3;` | 3을 `Integer`로 박싱하고 그 참조를 넣는다 | `int` 값에 맞는 래퍼 클래스가 `Integer`다 |
 
-숫자 래퍼는 모두 `Number`의 자손이고, `intValue()`, `doubleValue()`처럼 `byte`, `short`, `int`, `long`, `float`, `double` 여섯 숫자 기본형으로 꺼내는 메서드를 약속한다. 꺼내는 타입에 따라 값이 잘리거나(`long` → `int`) 정밀도를 잃을 수 있다(큰 `long` → `double`). `long`으로도 모자란 정수를 다루는 `BigInteger`와 십진 소수를 정확히 다루는 `BigDecimal`도 `Number`의 자손이라 같은 방식으로 꺼낼 수 있다. `parseXxx()`는 기본형을, `valueOf()`는 래퍼를 돌려준다는 것만 구분하면 된다.
-
-### 5.4 오토박싱과 언박싱
+박싱은 그 기본형에 맞는 래퍼 클래스로만 된다. `int` 값을 박싱한 것은 `Integer` 객체다.
 
 ```java
-Integer num = 100;   // 박싱. valueOf
-int n = num;         // num.intValue()
-
-Integer a = 10, b = 20;
-int sum = a + b;     // 언박싱해 더함
-
-List<Integer> list = new ArrayList<>();
-list.add(100);       // valueOf(100)
-int first = list.get(0);   // intValue()
+Long big = 3L;
+Long wrong = 3;
+// 오류
 ```
 
-Java 5부터 기본형과 래퍼 사이의 변환을 컴파일러가 대신 넣어 준다. 코드는 기본형만 쓰는 것처럼 보이지만 실제로는 객체가 만들어지고 풀린다. 셋째 원리의 그림자다. 편리한 만큼 두 가지를 알고 있어야 한다.
+`long` 변수에는 `int` 값 3을 넣을 수 있지만, `Long` 변수에는 넣을 수 없다. `int` 값을 `long`으로 넓힌 다음 `Long`으로 박싱하는 두 변환을 한 번의 대입에서 이어서 하지는 않는다. 3을 박싱한 것은 `Integer` 객체이고, `Integer`는 `Long`의 자손이 아니다.
+
+박싱은 값 하나에 일어난다. `int[]` 타입의 배열을 `Object[]` 타입의 변수에 넣을 수는 없다. 배열의 요소가 하나씩 박싱되지는 않는다.
+
+`Shelf`에 수를 넣는 코드도 같은 변환을 거친다.
+
+```java
+Shelf shelf = new Shelf();
+shelf.put(3);
+boolean has = shelf.has(3);
+// has는 true
+```
+
+`put`의 매개변수는 `Object` 타입이므로 `shelf.put(3)`의 3은 `Integer` 객체로 박싱되어 넘어간다. `Integer`는 담은 값을 해시코드로 돌려주고, 담은 값이 같으면 `equals`가 참이도록 두 메서드를 오버라이딩했다. 그래서 `has(3)`은 같은 3번 칸을 고르고 참을 돌려준다.
+
+### 래퍼 객체를 견주기
+
+```java
+Integer a = 1000;
+Integer b = 1000;
+boolean eq = a.equals(b);
+// eq는 true
+boolean prim = a == 1000;
+// prim은 true
+Integer c = 127;
+Integer d = 127;
+boolean small = c == d;
+// small은 true
+```
+
+| 식 | 견주는 것 | 왜 |
+|:----|:----|:---|
+| `a.equals(b)` | 담은 값 | `Integer`가 `equals`를 오버라이딩했다. 인자도 `Integer` 객체이고 담은 정수가 같으면 참이다 |
+| `a == 1000` | 값 | `Integer`와 `int`를 견주므로 `Integer` 쪽을 언박싱해서 값으로 견준다 |
+| `a < b` | 값 | `<`는 수에만 쓰는 연산자라서 두 쪽을 언박싱한다 |
+| `a == b` | 참조 | 두 쪽이 모두 `Integer` 변수이면 언박싱하지 않고 같은 객체인지를 본다 |
+
+`a == b`는 두 변수가 같은 객체를 가리키는지를 묻는다. 1000을 두 번 박싱해서 얻은 두 참조가 같은 객체를 가리키는지는 정해져 있지 않다. 그래서 `a == b`의 답으로 담은 값이 같은지를 알 수 없다. `c == d`는 참이다. `127`처럼 `int` 타입의 상수식을 박싱할 때 그 값이 -128부터 127까지이면, 같은 값을 박싱한 두 참조가 같은 `Integer` 객체를 가리키도록 정해져 있기 때문이다. `Integer.valueOf`도 이 범위의 값에는 같은 객체의 참조를 돌려준다. 래퍼 객체는 담은 값을 바꿀 수 없으므로 한 객체를 여러 곳에서 같이 써도 된다. 내용이 같은 문자열 리터럴이 한 객체인 것과 같은 까닭이고, 둘째 원리다. 여기에서도 같이 써도 된다는 것이 같이 쓴다는 약속은 아니므로, 래퍼 객체에 담은 값은 `equals`로 견주거나 기본형으로 꺼내서 견준다.
+
+`equals`는 타입도 본다.
+
+```java
+Integer one = 1;
+boolean mixed = one.equals(1L);
+// mixed는 false
+```
+
+`1L`은 `Long` 객체로 박싱된다. `Integer`의 `equals`는 인자가 `Integer`가 아니면 거짓을 돌려주므로, 담은 값이 같은 1이어도 거짓이다. `Integer` 변수와 `Long` 변수를 `==`로 견주는 식은 컴파일되지 않는다. 두 클래스는 상속으로 이어져 있지 않다.
+
+### 보이지 않는 변환
+
+소스에 메서드를 부르는 식이 없어도 언박싱은 객체에서 값을 꺼내는 일이다.
 
 ```java
 Integer count = null;
-int c = count;   // NullPointerException
-// null.intValue()
+int n = count;
+// 실행하면 NullPointerException이 난다
+```
 
-Long total = 0L;
-for (long i = 0; i < 1_000_000; i++) {
-    total += i;
-    // 반복마다 언박싱, 덧셈, 박싱
+`int n = count;`에는 점이 없지만, 언박싱은 `count.intValue()`를 부르는 것과 같다. `null`인 참조로 인스턴스 메서드를 부르므로 `NullPointerException`이 난다. `count + 1`이나 `count == 0`처럼 언박싱이 들어가는 식도 같다.
+
+```java
+Integer a = 127;
+Integer b = a;
+a++;
+// a는 128
+// b는 127
+```
+
+`a++`는 `a`가 가리키는 객체의 값을 바꾸는 것처럼 보이지만 그렇지 않다. `a`를 언박싱해서 127을 꺼내고, 1을 더하고, 128을 박싱한 참조를 변수 `a`에 넣는다. 127을 담은 객체는 그대로이므로 `b`는 127이다. 6절의 `a = a + "c";`와 같은 모양이다. `a += 1;`이라고 적어도 언박싱해서 더하고, 그 결과를 박싱한 참조를 다시 `a`에 넣는다. 반복문에서 래퍼 타입의 변수에 값을 더해 가면 반복할 때마다 언박싱과 박싱을 거친다. `int` 변수에 1을 더할 때에는 박싱과 언박싱이 없다.
+
+### 문자열과 수 사이
+
+```java
+int n = Integer.parseInt("100");
+// n은 100
+double d = Double.parseDouble("3.5");
+// d는 3.5
+String s = String.valueOf(100);
+// s는 "100"
+String t = Integer.toString(100);
+// t는 "100"
+boolean digit = Character.isDigit('7');
+// digit은 true
+```
+
+| 메서드 | 받는 것 | 돌려주는 것 | 왜 |
+|:----|:----|:----|:---|
+| `Integer.parseInt(s)` | 문자열 | `int` | 문자열을 십진 정수로 읽어 계산에 쓸 값으로 바꾼다. 정수로 읽을 수 없거나 `int`의 범위를 벗어나면 `NumberFormatException`을 던진다 |
+| `Integer.valueOf(s)` | 문자열 | `Integer` | 같은 일을 하고 결과를 래퍼 객체로 돌려준다 |
+| `String.valueOf(n)`, `Integer.toString(n)` | `int` | 문자열 | 값을 적은 문자열을 만든다. `"" + n`이 만드는 문자열과 같다 |
+| `Character.isDigit(c)` | `char` | `boolean` | 글자의 종류를 묻는 메서드를 `char`의 래퍼 클래스에 모아 두었다 |
+
+문자열 `"100"`과 수 100은 다른 타입의 값이고, 형변환으로는 서로 바꿀 수 없다. `(int) "100"`은 컴파일되지 않는다. 문자열을 수로 바꾸는 메서드는 그 수의 래퍼 클래스에 있다.
+
+---
+
+## 10. 실행을 따라가기
+
+5절의 `Book`과 `Shelf`를 그대로 쓰는 프로그램이다. 세 원리가 한 프로그램에서 어떻게 맞물리는지 따라간다.
+
+```java
+// Library.java
+class Book {
+  final int number;
+  final int copy;
+
+  Book(int number, int copy) {
+    this.number = number;
+    this.copy = copy;
+  }
+
+  @Override
+  public boolean equals(Object other) {
+    if (other instanceof Book b) {
+      return number == b.number;
+    }
+    return false;
+  }
+
+  @Override
+  public int hashCode() {
+    return number;
+  }
+
+  @Override
+  public String toString() {
+    return number + "번 책 "
+        + copy + "권";
+  }
+}
+
+class Shelf {
+  private final Object[] slots =
+      new Object[8];
+
+  void put(Object item) {
+    slots[slot(item)] = item;
+  }
+
+  boolean has(Object item) {
+    Object found = slots[slot(item)];
+    return item.equals(found);
+  }
+
+  private int slot(Object item) {
+    return Math.floorMod(
+        item.hashCode(), 8);
+  }
+}
+
+public class Library {
+  public static void main(
+      String[] args) {
+    Shelf shelf = new Shelf();
+    Book first = new Book(17, 1);
+    shelf.put(first);
+    shelf.put(3);
+
+    Book second = new Book(17, 2);
+    boolean hasBook = shelf.has(second);
+    boolean hasThree = shelf.has(3);
+
+    StringBuilder sb =
+        new StringBuilder();
+    sb.append(hasBook).append(' ');
+    sb.append(hasThree).append(' ');
+    sb.append(first);
+    String report = sb.toString();
+    System.out.println(report);
+  }
 }
 ```
 
-| 함정 | 무슨 일이 생기나 | 왜 |
-|:-----|:-----------|:---|
-| `null` 언박싱 | `NullPointerException` | 래퍼는 `null`일 수 있는데 기본형은 아니다. `null.intValue()`가 된다 |
-| 누적 변수를 래퍼로 | 반복마다 언박싱, 계산, 박싱이 일어나고 새 객체가 생길 수 있다 | 래퍼는 불변이라 `+=`의 결과는 다른 객체다. 캐시 범위를 넘으면 반복마다 새로 만든다 |
-| 기본형 특화 함수형 인터페이스 | `IntFunction`, `IntPredicate` 등이 따로 있다 | 람다와 스트림에서 박싱을 피하려고 |
+`first`가 가리키는 객체를 가, `second`가 가리키는 객체를 나라고 부르며 따라간다.
 
-래퍼는 `null`일 수 있는데 기본형은 아니므로, `null`인 래퍼를 언박싱하면 `NullPointerException`이다. `Map<String, Integer>`의 `get()`처럼 `Integer`를 돌려주는 메서드의 결과를 `int`에 받을 때 자주 난다. `wrapper`가 `Integer`일 때 조건 연산자 `flag ? wrapper : 0`의 결과 타입은 `int`라서, `flag`가 참이고 `wrapper`가 `null`이면 언박싱 중에 예외가 나는 것도 같은 함정이다. 두 번째는 성능이다. 누적 변수를 래퍼로 두면 반복마다 객체가 새로 만들어진다. 계산은 기본형으로 하고, 객체가 꼭 필요한 자리에서만 래퍼를 쓴다.
+| 차례 | 줄 | 하는 일 | 그 뒤의 모습 | 왜 |
+|:----|:----|:----|:----|:---|
+| 1 | `shelf.put(first);` | 가의 `hashCode()`가 17을 돌려주고, 17을 8로 나눈 나머지는 1이다 | 1번 칸이 가를 가리킨다 | `Book`이 책 번호에서 해시코드를 만든다 |
+| 2 | `shelf.put(3);` | 3을 `Integer` 객체로 박싱해서 넘긴다. 그 객체의 `hashCode()`가 3을 돌려준다 | 3번 칸이 3을 담은 `Integer` 객체를 가리킨다 | 매개변수의 타입이 `Object`라서 컴파일러가 박싱을 넣는다 |
+| 3 | `new Book(17, 2)` | 책 번호가 같고 권 번호가 다른 객체 나를 만든다 | 가와 나는 따로 있는 두 객체다 | `new`는 객체를 새로 만든다 |
+| 4 | `shelf.has(second)` | 나의 해시코드 17로 1번 칸을 고르고, 나의 `equals`에 1번 칸의 가를 넘긴다 | 책 번호가 같아서 참이다. `hasBook`은 `true`다 | `equals`로 같은 가와 나에서 같은 해시코드가 나온다 |
+| 5 | `shelf.has(3)` | 3을 박싱해서 넘긴다. 해시코드 3으로 3번 칸을 고르고, `Integer`의 `equals`로 견준다 | 담은 값이 같아서 참이다. `hasThree`는 `true`다 | `Integer`가 담은 값으로 `hashCode`와 `equals`를 오버라이딩했다 |
+| 6 | `sb.append(hasBook).append(' ');` | `true`를 문자열로 바꾸어 붙이고, 돌려받은 참조로 빈칸을 붙인다 | `sb`의 내용은 `"true "`다 | `append`는 제 참조를 돌려준다 |
+| 7 | `sb.append(hasThree).append(' ');` | 같은 방법으로 붙인다 | `sb`의 내용은 `"true true "`다 | `StringBuilder` 객체는 하나이고 그 내용이 바뀐다 |
+| 8 | `sb.append(first);` | 가를 문자열로 바꾸어 붙인다. 가의 `toString()`이 실행된다 | `sb`의 내용은 `"true true 17번 책 1권"`이다 | 객체를 문자열로 바꾸는 자리에서 `toString()`이 불린다 |
+| 9 | `sb.toString()` | 그때의 내용으로 `String` 객체를 만든다 | `report`가 그 문자열을 가리킨다 | 다 만든 문자열은 바꿀 수 없는 값으로 내놓는다 |
+
+2번과 5번에서 3은 저마다 박싱된다. 3은 -128부터 127까지에 드는 정수 리터럴이므로 두 번의 박싱은 같은 `Integer` 객체의 참조를 낸다. 넣은 값이 1000이었다면 두 참조가 같은 객체를 가리키는지는 정해져 있지 않다. 어느 쪽이든 5번의 답은 참이다. `Shelf`가 `==`가 아니라 `equals`로 견주기 때문이다.
+
+`Book`의 `hashCode`, `equals`, `toString`을 부르는 식도, 3을 `Integer` 객체로 바꾸는 식도 `main`에는 적혀 있지 않다. `hashCode`와 `equals`를 부르는 식은 `Shelf` 안에 있다. `sb.append(first)`에서는 객체를 받는 `append`가 가의 `toString()`을 불러 문자열을 얻는다. `shelf.put(3)`과 `shelf.has(3)`에서는 `Object` 타입의 매개변수에 넘기려고 3이 박싱된다. 세 자리 모두 `main`에 적힌 식만 보아서는 드러나지 않는 일이 있다. 무엇이 같은지와 어떻게 적는지는 `Book`과 `Integer`가 정했다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| `Object.equals` | 기본은 `==`. 값 비교는 재정의 | 같음의 기준은 클래스가 정한다 |
-| `hashCode` | `equals`와 반드시 함께 | 해시 자료구조는 해시코드로 칸을 고른 뒤 `equals`로 확인한다 |
-| 기본 해시코드 | 유일하지 않다 | GC로 옮겨져도 바뀌지 않게, HotSpot은 처음 요청 때 만든 값을 헤더에 둔다 |
-| `toString` | 재정의하면 어디서든 값이 보인다 | 출력, 연결, 로그가 전부 이 메서드를 부른다 |
-| `clone` | 얕은 복사. 설계가 어색하다 | 생성자를 거치지 않는다. 복사 생성자를 권한다 |
-| `getClass` | 실제 인스턴스의 클래스 | 리플렉션과 프레임워크의 바탕 |
-| `String` 불변 | 바꿀 수 없고 `final` | 안전, 공유, 해시 캐시, 풀 |
-| 문자열 풀 | 리터럴은 같은 객체 | 불변이라 공유해도 안전하다. 그래도 비교는 `equals` |
-| `StringBuilder` | 반복 누적에 쓴다 | `+=`는 매번 복사해 제곱으로 느리다 |
-| `StringBuilder.equals` | 재정의하지 않았다. 같은 인스턴스만 같다 | 내용 비교는 `toString()`이나 `compareTo()`로 |
-| `StringBuffer` | 동기화 버전 | 한 스레드만 쓰면 비용만 든다 |
-| `Math` | 인스턴스 없는 `static` 도구 | 계산에 상태가 필요 없다 |
-| 래퍼 | 기본형을 객체 자리에. 불변 | 지네릭스와 컬렉션은 참조형만 받는다 |
-| `Integer` 캐시 | -128~127은 같은 객체 | 작은 정수의 생성 낭비를 줄인다. 비교는 `equals` |
-| 오토박싱 | 컴파일러가 변환을 넣는다 | `null` 언박싱과 반복문 박싱 비용에 주의 |
+|:----|:----|:---|
+| `java.lang` | 이 패키지의 `public` 클래스와 인터페이스는 `import` 없이 이름만 적는다 | 컴파일러가 모든 소스 파일에 `import java.lang.*;`가 적힌 것처럼 이름을 찾는다 |
+| `Object`의 메서드 | `toString`, `equals`, `hashCode`는 어느 객체를 두고도 부를 수 있다 | `Object`는 모든 클래스의 조상이다 |
+| `toString` | 객체를 나타내는 문자열을 돌려준다. `Object`의 본문은 클래스 이름, `@`, 해시코드를 16진수로 적은 것을 잇는다 | `Object`는 자손 클래스의 필드를 모른다. 필드의 값을 적으려면 클래스가 오버라이딩한다 |
+| 문자열로 바꾸기 | `"글" + x`의 `x`가 객체의 참조이면 `toString()`이 돌려준 문자열을, `null`이면 `"null"`을 쓴다 | `+`의 한쪽이 문자열이면 다른 쪽을 문자열로 바꾸는 변환이 들어간다 |
+| `==`와 `equals` | 두 참조의 `==`는 같은 객체인지를, `equals`는 클래스가 정한 기준으로 같은지를 묻는다 | `equals`는 클래스가 오버라이딩하는 메서드다. `Object`의 본문은 `==`와 같은 답을 낸다 |
+| `equals`의 매개변수 | 타입을 `Object`로 적는다 | 다른 타입으로 적으면 오버라이딩이 아니라 오버로딩이 된다 |
+| `equals`의 약속 | 자기와 같고, 방향을 바꾸어도 답이 같다. 둘이 저마다 같은 대상과 같으면 서로 같다. 견주는 값이 그대로이면 답도 그대로이고, `null`과는 같지 않다 | `equals`를 부르는 코드가 이 약속을 믿고 적혀 있다 |
+| `hashCode` | `equals`가 참인 두 객체는 해시코드가 같아야 한다. 해시코드가 같다고 `equals`가 참인 것은 아니다 | 해시코드로 칸을 고른 다음에 `equals`로 견준다 |
+| `getClass` | 객체를 만든 클래스를 나타내는 `Class` 객체를 돌려준다 | 변수의 타입이 아니라 객체의 클래스를 알려 준다 |
+| `String` | 만든 뒤에 내용을 바꿀 수 없다. 고치는 메서드는 결과를 내용으로 하는 문자열을 돌려준다 | 여러 곳에서 같이 가리켜도 한쪽에서 한 일이 다른 쪽에 보이지 않는다 |
+| 문자열 리터럴 | 내용이 같은 리터럴은 한 객체다. `new String`과 실행할 때 이은 문자열은 새 객체다 | 같은 객체인지는 문자열을 얻은 방법에 달려 있으므로 내용은 `equals`로 견준다 |
+| `StringBuilder` | 내용을 바꿀 수 있는 문자열이다. `append`처럼 제 내용을 고치고 제 참조를 돌려주는 메서드는 호출을 이어 적을 수 있다 | `String`은 내용을 바꿀 수 없어서, 실행할 때 이으면 이은 결과를 담은 새 객체가 생긴다 |
+| 같이 가리킨 객체 | 바꿀 수 있는 객체를 두 변수가 가리키면 한쪽에서 바꾼 것이 다른 쪽에 보인다 | 메서드가 바꾸는 것은 변수가 아니라 객체다 |
+| `clone` | `Object`의 `clone()`은 필드에 든 값만 옮기는 얕은 복사를 한다 | 원본과 복사본에서 따로 고칠 내용을 담은 객체는 따로 만들어야 하고, 무엇이 그런지는 클래스가 안다 |
+| `Math` | 수를 계산하는 클래스 메서드를 모아 둔 클래스다. 객체를 만들지 않고 클래스 이름으로 부른다 | 생성자가 `private`이라 다른 클래스에서 객체를 만들 수 없다 |
+| 정수로 맞추기 | `floor`, `ceil`, `round`, `rint`, `(int)` 형변환은 음수와 한가운데의 수에서 답이 갈린다 | 어느 쪽 정수를 고르는지가 방법마다 다르다 |
+| 래퍼 클래스 | 기본형 값 하나를 담는 객체의 클래스다. 담은 값을 바꿀 수 없다 | 참조만 들어가는 자리에는 기본형 값을 둘 수 없다 |
+| 박싱과 언박싱 | 기본형 값을 래퍼 객체의 참조로, 래퍼 객체의 참조를 기본형 값으로 바꾸는 변환이 소스에 적지 않아도 들어간다 | 소스에 적지 않아도 실행할 때 일어나는 일이다. `null`인 참조에서는 꺼낼 값이 없으므로 언박싱하면 `NullPointerException`이 난다 |
+| 래퍼 객체의 비교 | 두 `Integer` 변수의 `==`는 같은 객체인지를 본다. 담은 값은 `equals`로 견준다 | -128부터 127까지의 정수 상수식을 박싱하면 같은 객체이지만 그 밖의 값은 정해져 있지 않다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **`Object`**: 모든 클래스의 조상. 열한 개 메서드가 모든 객체의 공통 약속
-- **`equals` / `hashCode` 계약**: `equals`가 참이면 `hashCode`도 같아야 한다. 역은 성립하지 않아도 된다
-- **식별 해시코드**: 재정의와 무관한 기본 해시(`System.identityHashCode`). 주소가 아니라 JVM이 정한 값(HotSpot은 처음 요청될 때 만든 난수)
-- **`record`**: 모든 필드 기준의 `equals`, `hashCode`, `toString`을 자동으로 갖는 클래스 (Java 16)
-- **얕은 복사 / 깊은 복사**: 참조 필드가 같은 객체를 가리킴 / 참조 필드까지 새로 만듦
-- **리플렉션**: `Class` 객체로 실행 중에 클래스의 구조를 조사하고 호출하는 것
-- **불변 객체**: 만들어진 뒤 내용이 바뀌지 않는 객체. `String`, 래퍼. 공유와 캐시의 바탕
-- **문자열 풀**: 리터럴을 모아 같은 내용이면 같은 객체를 쓰게 하는 곳. `intern()`으로 넣는다
-- **`StringBuilder` / `StringBuffer`**: 가변 문자 버퍼. 후자는 동기화 버전
-- **용량**: 버퍼에 담을 수 있는 `char` 수. 꽉 차면 더 큰 배열로 교체(OpenJDK는 보통 두 배 + 2)
-- **`Exact` 메서드**: 넘치면 `ArithmeticException`을 던지는 산술 (Java 8)
-- **래퍼 클래스**: 기본형 하나를 감싼 불변 객체와 그 타입의 도구 모음
-- **`Integer` 캐시**: `valueOf`가 -128~127을 같은 객체로 돌려주는 것
-- **오토박싱 / 언박싱**: 컴파일러가 `valueOf()` / `xxxValue()`를 대신 넣는 것 (Java 5)
+- **`java.lang`**: 언어가 기대는 클래스를 모아 둔 패키지. 이 패키지의 `public` 클래스와 인터페이스는 `import` 없이 이름만 적어 쓴다
+- **`Object`**: 모든 클래스의 조상인 클래스. 모든 객체가 가지는 메서드를 선언한다
+- **`toString`**: 객체를 나타내는 문자열을 돌려주는 메서드
+- **`equals`**: 인자로 받은 객체와 같은지를 클래스가 정한 기준으로 답하는 메서드
+- **해시코드**: `hashCode()`가 돌려주는 `int` 값. 같은 객체를 찾을 때 견줄 대상을 줄이는 데 쓴다
+- **`Class` 객체**: 클래스를 나타내는 객체. `getClass()`나 `Book.class`로 얻는다
+- **바꿀 수 없는 객체**: 만든 뒤에 내용이 바뀌지 않는 객체. `String`과 래퍼 클래스의 객체가 그렇다
+- **`final` 클래스**: 상속할 수 없는 클래스
+- **상수식**: 컴파일할 때 값이 정해진다고 자바가 정한 식. 정수 리터럴, 문자열 리터럴, 문자열 리터럴끼리 이은 식이 여기에 든다
+- **문자열 풀**: 같은 내용에 대해 문자열 객체를 하나만 두는 곳. 내용이 같은 리터럴은 풀의 한 객체를 가리킨다
+- **`intern`**: 풀에 내용이 같은 문자열 객체가 있으면 그 객체를, 없으면 제 객체를 풀에 넣고 돌려주는 `String`의 메서드
+- **`StringBuilder`**: 내용을 바꿀 수 있는 문자열을 나타내는 클래스. `toString()`으로 `String`을 만든다
+- **얕은 복사**: 필드에 든 값만 옮기는 복사. 값이 참조이면 참조가 옮겨지고 그 참조가 가리키는 객체는 복사되지 않는다
+- **`Cloneable`**: 객체를 `Object`의 `clone()`으로 복사해도 된다고 표시하는 인터페이스
+- **`Math`**: 수를 계산하는 클래스 메서드를 모아 둔 클래스
+- **래퍼 클래스**: 기본형 값 하나를 담는 객체의 클래스. `Integer`, `Double`, `Character`, `Boolean` 등 여덟이다
+- **`Number`**: 수를 담는 여섯 래퍼 클래스의 부모인 추상 클래스
+- **박싱**: 기본형 값을 그 값을 담은 래퍼 객체의 참조로 바꾸는 것
+- **언박싱**: 래퍼 객체에서 담긴 기본형 값을 꺼내는 것
 {{< /callout >}}

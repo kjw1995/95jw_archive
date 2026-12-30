@@ -20,7 +20,7 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 | [객체지향 프로그래밍 I](06-oop-basics) | 양식과 찍어 낸 한 장, 클래스와 객체, 변수가 속한 곳, 메서드, 호출 스택과 값 넘기기, this, 오버로딩, 생성자, 초기화의 차례 |
 | [객체지향 프로그래밍 II](07-oop-advanced) | 카드로 급여 구하기, 상속, 오버라이딩, 생성자와 super, 다형성, 접근 제어, 추상 클래스, 인터페이스, 클래스 안의 클래스 |
 | [예외처리 (Exception Handling)](08-exception-handling) | 쪽지로 실패 알리기, 예외 객체, try와 catch, 전파, checked 예외와 throws, finally, try-with-resources, 예외 클래스와 원인 |
-| [java.lang 패키지와 유용한 클래스](09-java-lang-package) | Object, String, StringBuilder, Math, 래퍼 클래스 |
+| [java.lang 패키지와 유용한 클래스](09-java-lang-package) | 도서관에서 책 찾기, java.lang과 Object, toString, equals, hashCode, String, StringBuilder, Math, 래퍼 클래스 |
 | [날짜와 시간 & 형식화](10-date-time-formatting) | Date와 Calendar의 문제, java.time, DateTimeFormatter |
 | [컬렉션 프레임웍 (Collections Framework)](11-collections-framework) | List, Deque, Iterator, Comparator, HashMap, TreeMap |
 | [지네릭스, 열거형, 애너테이션](12-generics-enum-annotation) | 타입 소거, 와일드카드, enum, EnumMap, 메타 애너테이션 |
