@@ -19,7 +19,7 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 | [배열 (Array)](05-array) | 칸과 번호, 배열 만들기, 인덱스와 길이, 배열 변수와 참조, 복사, 참조를 담는 배열, 배열의 배열, Arrays의 도구 |
 | [객체지향 프로그래밍 I](06-oop-basics) | 양식과 찍어 낸 한 장, 클래스와 객체, 변수가 속한 곳, 메서드, 호출 스택과 값 넘기기, this, 오버로딩, 생성자, 초기화의 차례 |
 | [객체지향 프로그래밍 II](07-oop-advanced) | 카드로 급여 구하기, 상속, 오버라이딩, 생성자와 super, 다형성, 접근 제어, 추상 클래스, 인터페이스, 클래스 안의 클래스 |
-| [예외처리 (Exception Handling)](08-exception-handling) | checked와 unchecked, try-catch, 전파, finally, try-with-resources |
+| [예외처리 (Exception Handling)](08-exception-handling) | 쪽지로 실패 알리기, 예외 객체, try와 catch, 전파, checked 예외와 throws, finally, try-with-resources, 예외 클래스와 원인 |
 | [java.lang 패키지와 유용한 클래스](09-java-lang-package) | Object, String, StringBuilder, Math, 래퍼 클래스 |
 | [날짜와 시간 & 형식화](10-date-time-formatting) | Date와 Calendar의 문제, java.time, DateTimeFormatter |
 | [컬렉션 프레임웍 (Collections Framework)](11-collections-framework) | List, Deque, Iterator, Comparator, HashMap, TreeMap |
