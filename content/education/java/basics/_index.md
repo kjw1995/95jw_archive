@@ -23,7 +23,7 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 | [java.lang 패키지와 유용한 클래스](09-java-lang-package) | 도서관에서 책 찾기, java.lang과 Object, toString, equals, hashCode, String, StringBuilder, Math, 래퍼 클래스 |
 | [날짜와 시간 & 형식화](10-date-time-formatting) | 두 도시의 회의 약속, java.time의 타입, 시점과 시간대, Period와 Duration, DateTimeFormatter, DecimalFormat과 MessageFormat, Date와 Calendar |
 | [컬렉션 프레임웍 (Collections Framework)](11-collections-framework) | 동아리의 명부, 컬렉션과 인터페이스, List, Iterator, HashSet, Comparable과 Comparator, TreeSet, Map, Deque와 PriorityQueue, 뷰와 복사본 |
-| [지네릭스, 열거형, 애너테이션](12-generics-enum-annotation) | 타입 소거, 와일드카드, enum, EnumMap, 메타 애너테이션 |
+| [지네릭스, 열거형, 애너테이션](12-generics-enum-annotation) | 과일 가게의 상자, 지네릭 클래스와 메서드, 타입 소거와 원시 타입, 와일드카드, 열거형의 상수와 필드, EnumSet과 EnumMap, 애너테이션 타입의 선언과 Retention, Target |
 | [쓰레드 (Thread)](13-thread) | 스레드 상태, 동기화, Lock, Executor, Fork/Join, 가상 스레드 |
 | [람다와 스트림](14-lambda-stream) | 람다식, 함수형 인터페이스, 메서드 참조, Stream API, 병렬 스트림 |
 | [입출력 (I/O)](15-io) | 바이트·문자 스트림, 보조 스트림, 인코딩, 파일, 직렬화 |

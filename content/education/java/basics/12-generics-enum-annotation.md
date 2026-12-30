@@ -1,861 +1,1405 @@
 ---
 title: "Chapter 12. 지네릭스, 열거형, 애너테이션"
+description: "아는 사실을 선언에 적으면 컴파일러가 그 사실로 검사한다는 것, 타입 인자는 컴파일할 때 쓰이고 객체에는 적히지 않는다는 것, 열거형은 클래스이고 애너테이션 타입은 인터페이스라는 것을 바탕으로 지네릭 클래스와 지네릭 메서드, 상한, 타입 소거와 원시 타입, 와일드카드, 열거형의 상수와 필드와 메서드, EnumSet과 EnumMap, 애너테이션의 선언과 Retention과 Target을 정리한다"
+summary: "과일 가게의 상자, 지네릭 클래스, 상한과 지네릭 메서드, 타입 소거, 와일드카드, 열거형, 열거형의 필드와 메서드, 애너테이션, 애너테이션 타입의 선언과 읽기"
 date: 2026-01-08
 weight: 12
 ---
 
-지네릭스, 열거형, 애너테이션은 Java 5에서 함께 들어왔다. 겉모습은 다르지만 원리는 셋으로 모인다. 첫째, **프로그래머가 이미 아는 사실을 코드에 적게 하고, 검사는 컴파일러에게 맡긴다.** 지네릭스는 "이 리스트에는 `String`만 들어간다"를, 열거형은 "이 값은 넷 중 하나다"를, 애너테이션은 "이 메서드는 조상의 것을 재정의한 것이다"를 적는 문법이고, 예전에는 실행해 봐야 알던 실수가 컴파일 오류가 된다. 둘째, **자바의 지네릭스는 컴파일러만 알고 JVM은 모른다.** 하위 호환을 위해 내린 이 결정에서 `List<int>`와 `new T[n]`이 안 되는 이유, 원시 타입으로 검사를 우회할 수 있는 이유, 배열과 달리 실행 중 검사에 기댈 수 없어 대입을 컴파일 시점에 막아야 하는 이유가 나온다. 셋째, **열거형과 애너테이션은 새 종류의 것이 아니라 컴파일러가 대신 써 주는 클래스와 인터페이스다.** 열거형 상수는 클래스의 인스턴스라서 `==`로 비교할 수 있고 필드와 메서드를 가지며, 애너테이션은 인터페이스라서 실행 중에는 그 구현 객체의 메서드로 값을 꺼낸다. 이 셋을 잡으면 와일드카드의 방향도, `ordinal()`을 저장하면 안 되는 이유도, `@Retention`을 빼먹으면 조용히 무시되는 이유도 규칙이 아니라 결과가 된다.
+지네릭스는 `Box<String>`처럼 꺾쇠 안에 타입을 적어 쓰는 기능이고, 꺾쇠 안에 적은 `String`을 타입 인자라 한다. 열거형은 가질 수 있는 값을 선언에 늘어놓은 타입이고, 애너테이션은 `@Override`처럼 선언에 붙이는 표시다. 이 셋을 쓰는 코드에서는 이상해 보이는 일을 몇 가지 만난다. `Box<String>` 객체와 `Box<Integer>` 객체에 `getClass()`를 부르면 같은 `Class` 객체가 나온다. `Apple`이 `Fruit`의 자손이어도 `Box<Apple>`을 `Box<Fruit>` 타입의 변수에 넣는 코드는 컴파일되지 않는데, `Apple[]`을 `Fruit[]` 타입의 변수에 넣는 코드는 컴파일된다. 열거형의 상수는 `new`로 만든 적이 없는데 객체이고, 둘이 같은지를 `==`로 견준다. 직접 만든 애너테이션을 클래스에 붙였는데 실행 중에 찾으면 없다는 답이 나올 수 있다. 이 일들은 세 가지 원리에서 나온다.
+
+첫째, **아는 사실을 선언에 적으면 컴파일러가 그 사실로 검사한다.** 이 상자에는 `String`만 넣는다는 것, 이 변수의 값은 정해진 셋 가운데 하나라는 것, 이 메서드는 조상의 메서드를 오버라이딩한 것이라는 것은 프로그래머가 아는 사실이다. 지네릭스는 첫째 것을, 열거형은 둘째 것을, 애너테이션 `@Override`는 셋째 것을 선언에 적는 방법이다. 컴파일러는 선언에 적힌 사실을 바탕으로 잘못된 코드를 찾아낸다. 프로그래머가 아는 사실이 코드에 드러나 있지 않으면, 그 사실에 어긋나는 코드도 컴파일될 수 있다.
+
+둘째, **타입 인자는 컴파일할 때 쓰이고, 객체에는 적히지 않는다.** `Box<String>`의 `String`으로 컴파일러는 넣는 것을 검사하고 꺼낸 것을 `String`으로 다룬다. 실행 중인 `Box` 객체에는 `String`이라는 정보가 없다. 그래서 `new T()`는 적을 수 없고, 타입 인자를 적지 않은 타입을 거치면 검사를 지나칠 수 있다. 배열 객체는 넣을 때마다 스스로 검사하지만 상자 객체는 그러지 못하므로, 잘못 넣을 길이 생기는 대입은 컴파일러가 받아들이지 않는다. 실행 중에 타입을 알아야 할 때에는 `Class` 객체를 따로 넘겨주는 방법이 있다.
+
+셋째, **열거형은 클래스이고 애너테이션 타입은 인터페이스다.** `enum`으로 선언한 것은 클래스이고 상수는 그 클래스의 객체다. 그래서 상수는 필드와 메서드를 가지고, 상수마다 객체가 하나뿐이어서 `==`로 견준다. `@interface`로 선언한 것을 애너테이션 타입이라 하고, 이것은 인터페이스다. 실행 중에 애너테이션을 찾으면 그 인터페이스를 구현한 객체를 얻는다. 애너테이션은 스스로 아무 일도 하지 않는다. 컴파일러나 실행 중인 프로그램이 읽어야 일이 일어나고, 읽는 쪽에 닿을 때까지 남아 있어야 읽을 수 있다.
 
 ---
 
-## 1. 지네릭스: 타입을 매개변수로
+## 1. 과일 가게의 상자
 
-### 1.1 왜 필요한가
+과일 가게의 창고에는 똑같이 생긴 상자가 쌓여 있다. 상자에는 번호만 적혀 있고 무엇을 담는 상자인지는 적혀 있지 않다. 무엇을 담는지는 상자를 쓰는 사람이 가진 보관표에 적는다.
+
+```text
+┌─────── 보관표 ───────┐
+│ 상자 번호  7         │
+│ 담는 것    사과      │
+└──────────────────────┘
+```
+
+창고 입구에는 검수원이 있다. 검수원은 보관표를 보고 일한다. 보관표에 사과라고 적혀 있으면, 그 상자에 포도를 넣으려는 사람을 돌려보낸다. 그 상자에서 꺼낸 것은 묻지 않고 사과로 다룬다. 넣을 때 사과만 받았기 때문이다. 검수원이 일하는 곳은 입구이고, 창고 안에서는 누구도 검사하지 않는다. 창고 안의 상자에는 표시가 없어서 상자만 보아서는 사과 상자인지 포도 상자인지 알 수 없다.
+
+담는 것 칸을 비워 둔 보관표도 받아 준다. 검수원은 그 상자에 무엇을 담기로 했는지 알 수 없으므로, 그 보관표를 든 사람이 무엇을 넣든 조심하라는 말만 하고 들여보낸다. 한 사람이 담는 것 칸이 빈 7번 상자의 보관표를 들고 와서 포도를 넣었다고 하자. 다음 날 사과라고 적힌 7번 상자의 보관표를 든 점원이 꺼낸 것을 사과 주스 기계에 넣다가 포도인 것을 안다. 잘못은 넣을 때 생겼는데 드러나는 곳은 꺼내어 쓰는 곳이다.
+
+주스 담당은 과일 상자를 받아서 꺼낸 것을 간다. 사과는 과일이므로 사과 상자를 과일 상자로 넘겨주어도 될 것처럼 보인다. 꺼내기만 한다면 문제가 없다. 그런데 과일 상자의 보관표를 받은 사람은 그 상자에 포도를 넣을 수 있다. 그러면 사과 상자에 포도가 든다. 창고 안에서는 검사하는 사람이 없으므로, 검수원은 입구에서 사과 상자의 보관표를 과일 상자의 보관표로 바꾸어 주지 않는다. 대신 조건이 붙은 보관표 두 가지를 쓴다.
+
+```text
+┌──────── 조건이 붙은 보관표 ────────┐
+│ 어느 과일의 상자                   │
+│   어느 과일인지는 적지 않는다      │
+│   꺼낸 것은 과일로 다룬다          │
+│   넣지는 못한다                    │
+├────────────────────────────────────┤
+│ 사과를 넣어도 되는 상자            │
+│   사과 상자나 과일 상자,           │
+│   무엇이든 담는 상자다             │
+│   사과를 넣는다                    │
+│   꺼낸 것이 무엇인지는 모른다      │
+└────────────────────────────────────┘
+```
+
+사과 상자도 포도 상자도 어느 과일의 상자로 넘겨줄 수 있다. 받은 사람은 꺼내기만 하므로 사과 상자에 포도가 들 일이 없다. 사과를 넣어도 되는 상자로는 사과 상자와 과일 상자, 그리고 무엇이든 담는 상자를 넘겨줄 수 있고 포도 상자는 넘겨줄 수 없다.
+
+주문서에는 상자의 크기를 적는 칸이 있다. 빈칸으로 두면 손님은 큰 것, 대, L이라고 저마다 다르게 적고, 가게에 없는 크기를 적기도 한다. 그래서 가게는 크기 칸을 고르는 칸으로 만들었다.
+
+```text
+┌─── 주문서의 크기 칸 ───┐
+│ ( ) 소   3kg까지       │
+│ ( ) 중   5kg까지       │
+│ ( ) 대   10kg까지      │
+└────────────────────────┘
+```
+
+고를 수 있는 것은 이 셋뿐이다. 셋에는 적힌 차례가 있고, 크기마다 담을 수 있는 무게가 딸려 있다. 소라는 크기는 가게에 하나뿐이어서, 두 주문서의 크기가 같은지는 같은 줄에 표시했는지만 보면 된다.
+
+상자에는 꼬리표를 붙일 수 있다.
+
+```text
+┌───────── 꼬리표 ─────────┐
+│ 냉장       5도 이하      │
+│ 붙여 두기  배달할 때까지 │
+└──────────────────────────┘
+```
+
+꼬리표는 스스로 아무 일도 하지 않는다. 꼬리표를 붙였다고 상자가 차가워지지는 않는다. 배달원이 꼬리표를 읽고 그 상자를 냉장 칸에 실어야 일이 일어난다. 꼬리표마다 어디까지 붙여 둘지도 정해져 있다. 검수원만 보는 꼬리표는 입구를 지날 때 뗀다. 배달원이 보아야 하는 꼬리표는 배달할 때까지 붙여 둔다. 배달원이 읽어야 하는 꼬리표를 입구에서 떼도록 정해 두면, 붙인 사람은 붙였다고 알고 있는데 배달원은 꼬리표가 없는 상자로 다룬다. 잘못되었다고 알려 주는 사람도 없다.
+
+이 가게에서 세 가지를 알 수 있다. 무엇을 담는지와 고를 수 있는 크기가 무엇인지를 종이에 적어 두면 검수원이 그것으로 검사한다. 담는 것은 보관표에 있고 상자에는 없어서, 입구를 지난 뒤에는 상자가 스스로 막지 못한다. 크기는 정해진 몇 개의 것이고 저마다 딸린 값을 가지며, 꼬리표는 읽는 사람이 있어야 뜻이 생긴다.
+
+가게의 것들은 자바의 다음 것들에 해당한다.
+
+| 가게 | 자바 | 왜 |
+|:----|:----|:---|
+| 상자 | 지네릭 클래스의 객체 | 무엇을 담든 상자는 한 가지다 |
+| 보관표의 담는 것 | 타입 인자 | 그 상자에 넣고 꺼낼 것의 타입을 적는다 |
+| 검수원 | 컴파일러 | 적어 둔 사실로 검사한다 |
+| 담는 것 칸이 빈 보관표 | 원시 타입 | 무엇을 담기로 했는지가 적혀 있지 않다 |
+| 어느 과일의 상자 | `Box<? extends Fruit>` | 꺼낸 것을 과일로 다룰 수 있는 여러 상자를 받는다 |
+| 사과를 넣어도 되는 상자 | `Box<? super Apple>` | 사과를 넣을 수 있는 여러 상자를 받는다 |
+| 주문서의 크기 칸 | 열거형 | 고를 수 있는 값이 정해져 있다 |
+| 소, 중, 대 | 열거형의 상수 | 하나하나가 딸린 값을 가진 객체다 |
+| 꼬리표 | 애너테이션 | 스스로 일하지 않고 읽는 쪽이 일한다 |
+| 붙여 두기 | `@Retention` | 읽는 쪽에 닿을 때까지 남아 있어야 한다 |
+
+---
+
+## 2. 지네릭 클래스: 타입을 비워 두고 선언하기
+
+### Object로 담는 상자
+
+무엇이든 담는 상자는 `Object` 타입의 변수 하나로 만들 수 있다. 모든 참조는 `Object` 타입의 변수에 넣을 수 있기 때문이다.
 
 ```java
-// 지네릭스 없이
-List list = new ArrayList();
-list.add("hello");
-list.add(42);   // 컴파일러는 모른다
-String s = (String) list.get(1);
-// 실행 중 ClassCastException
+class ObjBox {
+  private Object item;
+
+  void put(Object x) {
+    item = x;
+  }
+
+  Object take() {
+    return item;
+  }
+}
 ```
 
 ```java
-// 지네릭스로
-List<String> list = new ArrayList<>();
-list.add("hello");
-// list.add(42);   컴파일 오류
-String s = list.get(0);   // 형변환 없이
+ObjBox box = new ObjBox();
+box.put("kim");
+String s = (String) box.take();
+// s는 "kim"
+box.put(12);
+String t = (String) box.take();
+// 실행하면 ClassCastException
 ```
 
-지네릭스 이전의 컬렉션은 `Object`를 담았다. 무엇이든 넣을 수 있다는 것은 무엇을 넣었는지 컴파일러가 모른다는 뜻이고, 꺼낼 때마다 프로그래머가 형변환으로 "이건 `String`이다"라고 선언해야 했다. 그 선언이 틀리면 실행 중에야 `ClassCastException`이 났고, 잘못 넣은 자리가 아니라 꺼내는 자리에서 났다. 지네릭스는 이 지식을 선언으로 옮긴다. `List<String>`이라고 적으면 넣는 자리에서 컴파일러가 막고, 꺼내는 자리의 형변환은 컴파일러가 대신 넣는다. 첫째 원리 그대로다.
+`take()`의 반환 타입이 `Object`이므로, 꺼낸 것을 `String`으로 쓰려면 형변환을 적는다. 이 상자에 문자열만 넣는다는 것은 프로그래머만 아는 사실이다. `box.put(12)`는 컴파일된다. `put`의 매개변수의 타입이 `Object`이고, `12`를 박싱한 `Integer` 객체의 참조도 `Object`로 다룰 수 있기 때문이다. 잘못은 넣는 줄에 있는데 예외는 꺼내어 형변환하는 줄에서 난다.
 
-메서드가 값을 매개변수로 받듯 클래스가 타입을 매개변수로 받는다고 보면 된다. 그래서 `T`를 **타입 매개변수**라고 부른다. 얻는 것은 셋이다. 오류가 실행 시점에서 컴파일 시점으로 앞당겨지고, 형변환이 사라져 코드가 읽기 쉬워지며, 한 번 짠 클래스를 여러 타입에 재사용할 수 있다.
+### 타입 매개변수와 타입 인자
 
-### 1.2 선언, 용어, 제한
+지네릭 클래스는 타입 매개변수를 두고 선언한 클래스다. 상자에서는 담을 것의 타입을 비워 두고, 비워 둔 자리에 이름을 붙여 클래스 이름 뒤의 꺾쇠 안에 적는다.
 
 ```java
 class Box<T> {
-    private T item;
-    void set(T x) { item = x; }
-    T get() { return item; }
+  private T item;
+
+  void put(T x) {
+    item = x;
+  }
+
+  T take() {
+    return item;
+  }
 }
-
-Box<String> sb = new Box<>();
-// 다이아몬드(Java 7). 타입 인자 추론
-sb.set("Hello");
-String s = sb.get();
-
-Box<Integer> ib = new Box<>();
-ib.set(100);
-int n = ib.get();   // 자동 언박싱
 ```
+
+`T`를 타입 매개변수라 한다. 메서드의 매개변수가 호출하는 쪽이 넘길 값의 자리이듯, 타입 매개변수는 이 클래스를 쓰는 쪽이 정할 타입의 자리다. 쓰는 쪽은 꺾쇠 안에 타입을 적는다. 이 타입을 타입 인자라 한다.
+
+```java
+Box<String> names = new Box<>();
+names.put("kim");
+String s = names.take();
+// s는 "kim"
+names.put(12);
+// 오류: int는 String이 아니다
+```
+
+`Box<String>`은 `Box`의 `T` 자리에 `String`을 넣은 타입이다. 컴파일러는 `names`로 부르는 `put`의 매개변수의 타입을 `String`으로, `take`의 반환 타입을 `String`으로 다룬다. 그래서 `names.put(12)`는 컴파일되지 않고, `names.take()`의 결과는 형변환 없이 `String` 타입의 변수에 들어간다. 이 상자에 문자열만 넣는다는 사실을 선언에 적었고, 컴파일러가 그 사실로 검사했다. 첫째 원리다.
+
+`new Box<>()`의 빈 꺾쇠는 타입 인자를 컴파일러가 채우라는 뜻이다. 컴파일러는 변수의 타입 `Box<String>`을 보고 `String`으로 채운다.
 
 | 용어 | 예 | 뜻 | 왜 |
-|:-----|:---|:---|:---|
-| 지네릭 클래스 | `Box<T>` | 타입 매개변수를 가진 클래스 | 어떤 타입에도 쓰이는 "일반적인(generic)" 클래스라는 뜻이다 |
-| 타입 매개변수 | `T` | 나중에 채워질 타입의 자리 | 메서드의 매개변수처럼 쓰는 쪽이 채운다 |
-| 타입 인자 | `String` | 그 자리에 실제로 넣은 타입 | 메서드 호출의 인자에 해당한다 |
-| 매개변수화된 타입 | `Box<String>` | 타입 인자를 채운 타입 | 변수와 필드의 타입으로 쓰는 것은 이것이다 |
-| 원시 타입(raw type) | `Box` | 타입 인자를 뺀 채 쓴 것 | 지네릭스 이전 코드와의 호환용. 새 코드에서는 쓰지 않는다(1.4절) |
+|:----|:----|:----|:---|
+| 지네릭 클래스 | `class Box<T>` | 타입 매개변수가 있는 클래스 | 비워 둔 타입을 쓰는 쪽이 정한다 |
+| 타입 매개변수 | `T` | 쓰는 쪽이 정할 타입의 자리 | 선언할 때에는 무슨 타입이 올지 모른다 |
+| 타입 인자 | `String` | 그 자리에 넣은 타입 | 변수마다 다른 타입을 넣을 수 있다 |
+| 타입 인자를 적은 타입 | `Box<String>` | `T`를 `String`으로 읽은 `Box` | 컴파일러는 이 타입으로 검사한다 |
 
-타입 인자를 채워 `Box<String>`을 쓰는 것을 메서드 호출에 빗대어 **지네릭 타입 호출**이라고도 한다. 타입 매개변수 이름은 관례가 있다. `T`(Type), `E`(Element, 컬렉션), `K`와 `V`(Key, Value), `R`(Result, 반환)이다. 한 글자로 쓰는 것은 일반 클래스 이름과 한눈에 구별하기 위해서다.
-
-타입 매개변수에는 **상한**을 둘 수 있다. 이 장의 예제에서 `Apple`과 `Grape`는 `Fruit`의 자손, `Toy`는 상관없는 클래스, `Eatable`은 인터페이스라고 하자. `<T extends Fruit>`라고 쓰면 `Fruit`와 그 자손만 타입 인자가 될 수 있고, 클래스 안에서 `T`를 `Fruit`로 취급할 수 있다. 상한이 없으면 `T`에 대해 할 수 있는 일은 `Object`의 메서드뿐이다.
+타입 인자가 다르면 컴파일러에게는 다른 타입이다.
 
 ```java
-class FruitBox<T extends Fruit> {
-    // Fruit와 그 자손만
-    List<T> list = new ArrayList<>();
-    void add(T item) { list.add(item); }
-    List<T> getList() { return list; }
-}
-class SaladBox<
-        T extends Fruit & Eatable> { }
-// 인터페이스도 extends. 여러 개는 &
-
-FruitBox<Apple> apples =
-    new FruitBox<>();
-FruitBox<Toy> toys = new FruitBox<>();
-// 컴파일 오류. Toy는 Fruit가 아니다
+Box<String> names = new Box<>();
+Box<Integer> counts = new Box<>();
+counts.put(7);
+int n = counts.take();
+// n은 7
+counts = names;
+// 오류: 타입 인자가 다르다
 ```
 
-인터페이스 제약에도 `implements`가 아니라 `extends`를 쓴다. 상한이 말하는 것은 "구현한다"가 아니라 "이 타입의 하위 타입이다"이고, 인터페이스도 타입이기 때문이다. 상한을 여럿 걸 때는 클래스를 맨 앞에 두고 인터페이스를 `&`로 잇는다.
-
-메서드도 자기만의 타입 매개변수를 가질 수 있다. 반환 타입 앞의 `<T>`가 선언이고, 클래스의 `T`와는 이름만 같을 뿐 별개다. `static` 메서드는 클래스의 `T`를 쓸 수 없으므로(1.4절) 타입 매개변수가 필요하면 이렇게 자기 것을 선언한다.
+타입 인자의 자리에 기본형은 적을 수 없다. `Box<int>`는 컴파일되지 않고, 래퍼 클래스를 적어 `Box<Integer>`라고 한다. `counts.put(7)`의 `7`은 `Integer` 객체의 참조로 박싱되어 들어가고, `counts.take()`의 결과는 `int` 타입의 변수에 넣을 때 언박싱된다.
 
 ```java
-static <T> List<T> toList(T[] arr) {
-    return new ArrayList<>(
-        Arrays.asList(arr));
-}
-static <T extends Comparable<? super T>>
-T max(T a, T b) {
-    return a.compareTo(b) > 0 ? a : b;
-}
-
-List<String> list =
-    toList(new String[]{"B", "A"});
-// T = String으로 추론
-max("apple", "banana");   // "banana"
-max(10, 20);              // 20
-Collections.<String>sort(list);
-// 타입 인자를 직접 적을 수도 있다.
-// 추론이 안 될 때 필요하다
+Box<int> bad = new Box<>();
+// 오류: 기본형은 타입 인자가 못 된다
 ```
 
-호출할 때 타입 인자를 적지 않아도 인자에서 추론한다. `max`의 상한이 `Comparable<T>`가 아니라 `Comparable<? super T>`인 이유는 1.5절에서 와일드카드를 본 뒤에 밝힌다.
+### 타입 매개변수가 여럿인 선언
 
-### 1.3 타입 소거: 하위 호환이 결정한 설계
-
-```text
-소스        List<String> list
-   │  컴파일러가 검사하고, 지우고,
-   │  형변환을 끼워 넣는다
-   ▼
-클래스 파일 List list
-            (String) list.get(0)
-   │
-   ▼
-JVM         지네릭스를 모른다
-```
-
-지네릭스를 넣을 때 길은 둘이었다. 하나는 JVM이 `List<String>`과 `List<Integer>`를 실제로 다른 타입으로 알게 만드는 것이고(C#이 택한 길), 다른 하나는 컴파일러만 알고 JVM은 예전 그대로 두는 것이다. 자바는 후자를 골랐다. 이미 컴파일된 수많은 클래스 파일과 라이브러리를 그대로 쓰면서 지네릭스를 얹어야 했기 때문이다. 선언에 적은 지네릭 정보는 클래스 파일의 `Signature` 속성에 부가 정보로만 남고, 실행에 쓰는 타입은 예전 그대로다. 그래서 `java.util`의 컬렉션은 옛 코드와 새 코드가 섞여 돌 수 있었고, 1.4절의 제약 대부분이 이 결정에서 나온다. 둘째 원리의 자리다.
-
-컴파일러가 하는 일은 크게 셋이다. 타입 인자에 맞는지 **검사**하고, 타입 매개변수를 상한(없으면 `Object`, 여럿이면 맨 앞의 것)으로 **바꿔 지우고**, 값을 꺼내는 자리에 **형변환을 끼워 넣는다.** 이것을 타입 소거라고 한다. 필요한 곳에는 아래에서 볼 브리지 메서드도 만든다.
+타입 매개변수는 쉼표로 나누어 여럿 둘 수 있다.
 
 ```java
-// 컴파일 전
-class Box<T> {
-    private T item;
-    void set(T x) { item = x; }
-    T get() { return item; }
+class Pair<A, B> {
+  private final A first;
+  private final B second;
+
+  Pair(A first, B second) {
+    this.first = first;
+    this.second = second;
+  }
+
+  A first() {
+    return first;
+  }
+
+  B second() {
+    return second;
+  }
 }
-class FruitBox<T extends Fruit> {
-    private T item;
-}
-
-// 컴파일 후. 클래스 파일을 소스로
-// 옮기면 이런 모양이다
-class Box {
-    private Object item;
-    void set(Object x) { item = x; }
-    Object get() { return item; }
-}
-class FruitBox { private Fruit item; }
-```
-
-그래서 실행 중에는 `new ArrayList<String>().getClass() == new ArrayList<Integer>().getClass()`가 `true`다. 둘은 같은 클래스의 인스턴스이고, 객체는 자기가 무엇을 담기로 했는지 모른다. 소거가 남긴 흔적이 둘 있다. `Comparable<Student>`를 구현하면 클래스 파일에는 `compareTo(Student)`와 함께 컴파일러가 만든 `compareTo(Object)`가 들어 있다. 지워진 인터페이스의 `compareTo(Object)`를 호출해도 내 `compareTo(Student)`로 이어지게 하는 **브리지 메서드**다. 그리고 선언에 적은 타입 인자는 클래스 파일의 `Signature` 속성에 남아서 리플렉션으로 읽을 수 있다. 객체는 모르지만 선언은 안다는 이 차이를 이용하는 것이 JSON 라이브러리의 `new TypeReference<List<String>>() {}` 같은 장치다. 익명 자손 클래스를 만들면 그 클래스의 선언에 `List<String>`이 남는다.
-
-### 1.4 소거가 낳은 제약
-
-지네릭스의 제약은 대부분 외울 것이 아니라 "지워진 뒤에도 말이 되는가"로 판정할 수 있다.
-
-| 안 되는 것 | javac 메시지 | 왜 |
-|:-----------|:-------------|:---|
-| `List<int>` | unexpected type, required: reference | 타입 인자는 참조형이어야 한다. 지우면 `Object` 자리라 기본형이 들어갈 수 없으니 `Integer` 같은 래퍼 클래스를 쓴다 |
-| `new T[n]` | generic array creation | 배열은 만들 때 요소 타입을 알아야 하는데 `T`는 지워진다 |
-| `T.class` | cannot select from a type variable | 실행 중에 없는 정보 |
-| `Object o`에 대한 `o instanceof List<String>`, `o instanceof T` | Object cannot be safely cast to List\<String\> (`T`도 같은 꼴) | 객체는 타입 인자를 모른다. 정적 타입이 이미 보장할 때(`Collection<String>`을 `List<String>`으로 검사)만 허용된다(Java 16) |
-| `static T item` | non-static type variable T cannot be referenced from a static context | `T`는 `Box<String>`, `Box<Integer>`처럼 쓰는 자리마다 다른데 `static` 멤버는 타입 인자와 상관없이 클래스에 하나라 어느 `T`인지 정할 수 없다 |
-| `m(List<String>)`와 `m(List<Integer>)` 오버로딩 | name clash: ... have the same erasure | 지우면 시그니처가 같다 |
-
-원시 타입은 이 검사를 우회하는 통로다.
-
-```java
-List<String> strs = new ArrayList<>();
-List raw = strs;   // 원시 타입
-raw.add(42);
-// unchecked 경고만 내고 통과
-String s = strs.get(0);
-// 여기서 ClassCastException
-```
-
-원시 타입으로 넣는 자리에는 검사할 정보가 없어서 컴파일러는 unchecked 경고만 낸다. 기본 설정에서는 "uses unchecked or unsafe operations"라는 한 줄로 뭉뚱그려 알려 주고, 정확한 위치는 `-Xlint:unchecked`로 컴파일해야 보인다. 꺼내는 자리에는 컴파일러가 끼워 넣은 `(String)` 형변환이 있어서 거기서 터진다. `List<String>` 변수 `strs`가 `Integer`를 품은 리스트를 가리키게 된 것이다. 이처럼 매개변수화된 타입의 변수가 그 타입이 아닌 객체를 가리키게 된 상태를 **힙 오염**이라 한다. `Collections.checkedList()`로 감싸 두면 감싼 리스트를 거쳐 넣는 순간 예외로 잡을 수 있다. 원시 타입은 옛 코드와 잇는 자리에서만 쓰고 새 코드에는 쓰지 않는다.
-
-지네릭 배열이 필요할 때는 우회한다. 안에서만 쓰는 저장소라면 `Object[]`로 두고 꺼낼 때 `(T)`로 형변환하면 된다. `ArrayList`가 이렇게 만들어져 있다. `(T[]) new Object[n]`으로 `T[]` 필드를 만드는 방법도 쓰이지만, 그 배열을 밖으로 내보내 `String[]` 같은 구체적인 배열 타입으로 받으면 터진다. `T`에 상한이 있으면 더 빨리 터진다. `T extends Fruit`라면 이 형변환이 `(Fruit[])`로 지워져 객체를 만드는 순간 실패한다.
-
-```java
-class Box<T> {
-    @SuppressWarnings("unchecked")
-    private T[] arr =
-        (T[]) new Object[3];
-    // 실제 배열은 Object[]
-    T[] getArr() { return arr; }
-}
-String[] s = new Box<String>().getArr();
-// ClassCastException: class
-//   [Ljava.lang.Object; cannot be cast
-//   to class [Ljava.lang.String;
-```
-
-호출한 쪽에서는 `T[]`가 `String[]`이므로 컴파일러가 `String[]`로의 형변환을 끼워 넣는데, 실제 배열은 `Object[]`다. 진짜 `T[]`가 필요하면 요소 타입을 실행 시점까지 따로 넘겨받아야 한다. 흔한 방법이 `Class<T>` 객체를 인자로 받는 것이고, 이것을 **타입 토큰**이라 부른다.
-
-```java
-@SuppressWarnings("unchecked")
-static <T> T[] create(Class<T> type,
-                      int n) {
-    return (T[])
-        Array.newInstance(type, n);
-    // 진짜 String[]
-}
-String[] arr = create(String.class, 2);
-```
-
-컬렉션의 `toArray(new String[0])`가 배열을 받아 그 실행 타입을 쓰고, `toArray(String[]::new)`가 배열을 만드는 함수를 받는 것도 같은 생각이다.
-
-가변 인자도 배열이라 같은 함정이 있다. 호출할 때 컴파일러가 인자를 담을 배열을 만드는데, 그 배열의 타입은 호출하는 자리에서 정해진다. `toArray("a", "b")`처럼 직접 부르면 `String[]`이 만들어지지만, 아래 `pickTwo` 안에서 부를 때는 `T`가 지워진 자리라서 상한인 `Object`의 배열이 만들어진다.
-
-```java
-static <T> T[] toArray(T... args) {
-    return args;
-}
-static <T> T[] pickTwo(T a, T b) {
-    return toArray(a, b);
-    // T가 지워져 Object[]가 생긴다
-}
-String[] s = pickTwo("a", "b");
-// ClassCastException
-```
-
-그 `Object[]`가 그대로 돌아와 `String[]`로 받는 순간 예외가 난다. 그래서 컴파일러는 `T...` 같은 지네릭 가변 인자 선언에 "Possible heap pollution" 경고를 낸다. 가변 인자 배열에 엉뚱한 타입을 넣거나 배열을 밖으로 내보내는 식으로 안전하지 않게 다루지 않는다고 작성자가 보증할 수 있을 때만 3.2절의 `@SafeVarargs`로 경고를 끈다. 위의 `toArray`처럼 배열을 그대로 돌려주는 메서드에는 붙이면 안 된다.
-
-### 1.5 불공변과 와일드카드
-
-```java
-Object[] objs = new String[1];
-objs[0] = 1;
-// 실행 중 ArrayStoreException
-// 배열은 자기 타입을 안다
 ```
 
 ```java
-List<Integer> ints =
-    new ArrayList<Integer>();
-// OK. 타입 인자가 같으면 상속이 통한다
-List<Number> nums = ints;
-// 컴파일 오류: List<Integer>
-//   cannot be converted to List<Number>
+Pair<String, Integer> p =
+    new Pair<>("kim", 12);
+String name = p.first();
+// name은 "kim"
+int id = p.second();
+// id는 12
 ```
 
-`List<Integer>`를 `List<Number>`로 볼 수 있다면 받는 쪽은 거기에 `1.5`를 넣어도 된다고 믿는다. `Integer`만 담기로 한 리스트에 `Double`이 들어가는 구멍이다. 배열은 공변이라 `String[]`을 `Object[]`로 볼 수 있게 허락하는 대신, 실제 요소 타입을 기억해 두고 JVM이 저장할 때마다 검사해서 그 구멍을 막는다. 지네릭스는 그 검사를 할 수 없다. 소거된 `List`는 자기가 `Integer`용인지 모르기 때문이다. 실행 중에 못 막으면 컴파일 시점에 막는 수밖에 없고, 그래서 `List<Integer>`는 `List<Number>`의 하위 타입이 **아니다.** 이것이 불공변이다. 실행 중 예외 대신 컴파일 오류를 택한 것이다. 불공변은 타입 인자끼리의 이야기라서, 타입 인자가 같으면 `ArrayList<Integer>`를 `List<Integer>`로 보는 클래스의 상속은 그대로 통한다.
+`Pair<String, Integer>`에서 `A`는 `String`이고 `B`는 `Integer`다. `Map<Integer, String>`의 꺾쇠 안에 타입을 둘 적는 것도 `Map`의 선언에 타입 매개변수가 둘 있어서다.
 
-대신 불편이 생긴다. `Fruit` 상자를 받는 메서드에 `Apple` 상자를 못 넘긴다. 여기서부터의 `FruitBox`는 1.2절에서 선언한 것이다.
+### 지네릭 인터페이스
+
+인터페이스도 타입 매개변수를 가진다.
 
 ```java
-static void makeJuice(
-        FruitBox<Fruit> box) { ... }
+interface Scale<T> {
+  int weigh(T item);
+}
 
-makeJuice(new FruitBox<Fruit>());  // OK
-makeJuice(new FruitBox<Apple>());
-// 컴파일 오류. 다른 타입이다
-```
-
-와일드카드 `?`가 이 불편을 안전한 범위에서 푼다. `FruitBox<? extends Fruit>`는 "`Fruit`이거나 그 자손을 담은 상자 중 하나"라는 뜻이고, 어느 것인지는 모른다.
-
-```text
- <? extends Number>   Number와 그 자손
-        Number
-       /   |   \
-  Integer Long Double
-
- <? super Integer>    Integer와 그 조상
-        Object
-          │
-        Number
-          │
-        Integer
+class TextScale
+    implements Scale<String> {
+  @Override
+  public int weigh(String item) {
+    return item.length();
+  }
+}
 ```
 
 ```java
-static void makeJuice(
-        FruitBox<? extends Fruit> box) {
-    for (Fruit f : box.getList()) {
-        ...   // 꺼낸 것은 Fruit로 본다
-    }
-    // box.add(new Apple());
-    // 컴파일 오류. 넣을 수는 없다
-}
-makeJuice(new FruitBox<Apple>());  // OK
-makeJuice(new FruitBox<Grape>());  // OK
+Scale<String> scale = new TextScale();
+int w = scale.weigh("kim");
+// w는 3
 ```
 
-`? extends Fruit`에서 꺼낸 것은 무엇이든 `Fruit`이므로 읽을 수 있다. 그러나 `null` 말고는 넣을 수 없다. 그 상자가 `FruitBox<Grape>`일지도 모르는데 `Apple`을 넣으면 안 되기 때문이고, 컴파일러는 "무엇을 넣어야 안전한지 모른다"는 뜻으로 `Apple cannot be converted to CAP#1`이라는 메시지를 낸다. `CAP#1`은 `?`의 정체를 모른 채 잡아 둔 이름이다. 반대로 `? super Integer`는 "`Integer`이거나 그 조상을 담은 것"이라 `Integer`를 넣는 것은 항상 안전하지만, 꺼낸 것은 `Object`로만 받을 수 있다. 실제 리스트가 `List<Number>`일 수도, `List<Object>`일 수도 있어서 `Object`까지만 보장되기 때문이다.
+`TextScale`은 `Scale<String>`을 구현한다고 적었다. 그래서 구현할 메서드는 `weigh(String item)`이다. 표준 라이브러리의 `Comparable<T>`도 이런 인터페이스다. `compareTo`의 매개변수의 타입이 `T`여서, `Comparable<String>`을 구현한 `String`의 `compareTo`는 `String`을 받는다.
 
-`?`만 쓴 `List<?>`는 `List<? extends Object>`와 같다. 무엇을 담은 리스트인지 모르니 꺼낸 것은 `Object`로 읽고, `null` 말고는 넣을 수 없다. 원시 타입 `List`와 달리 컴파일러의 검사를 끄지 않으므로, 크기를 세거나 출력하는 것처럼 요소 타입과 상관없는 코드는 원시 타입 대신 `List<?>`로 쓴다. 타입 인자를 묻지 않으니 `o instanceof List<?>`도 허용된다.
+`ObjBox`와 `Box<String>`을 견주면 이렇다.
 
-```java
-static double sum(
-        List<? extends Number> nums) {
-    // 꺼내 쓴다
-    double s = 0;
-    for (Number n : nums) {
-        s += n.doubleValue();
-    }
-    return s;
-}
-static void fill(
-        List<? super Integer> list) {
-    // 넣는다
-    list.add(1);
-    list.add(2);
-}
-
-sum(List.of(1, 2.5, 3L));   // 6.5
-List<Number> nums = new ArrayList<>();
-fill(nums);   // Number는 Integer의 조상
-```
-
-이 규칙을 조슈아 블로크는 **PECS**로 줄였다. Producer는 `extends`, Consumer는 `super`. 꺼내 쓰기만 하면 `? extends T`, 넣기만 하면 `? super T`, 둘 다 하면 와일드카드 없이 `T`다. `Collections.copy(List<? super T> dest, List<? extends T> src)`가 교과서적인 예다. `Collections.sort(List<T> list, Comparator<? super T> c)`도 같은 이유다. 비교기는 `T`를 받아 쓰는 소비자라서, `Student`를 정렬할 때 `Comparator<Object>`를 넘겨도 되어야 하니 `super`다.
-
-1.2절에서 미뤄 둔 `<T extends Comparable<? super T>>`도 마찬가지다. `Comparable`도 `T`를 받아 비교하는 소비자다. `Freshman`이 `Student`를 상속하며 `Comparable<Student>`를 물려받았다고 하자. 상한이 `Comparable<T>`였다면 `max(freshman1, freshman2)`는 `T`를 `Student`로 추론해 통과하지만, 결과를 `Freshman` 변수로 받으려 하면 막힌다. `List<Freshman>`을 받는 `sort(List<T> list)`처럼 `T`가 `Freshman`으로 못 박히는 자리에서는 아예 호출이 안 된다. `Freshman`은 `Comparable<Freshman>`이 아니기 때문이다. `Comparable<? super T>`는 "`T`나 그 조상과 비교할 수 있으면 된다"는 뜻이라 두 길을 모두 열고, `Collections.sort()`의 시그니처가 그렇게 생긴 이유다.
+| 견주는 것 | `ObjBox` | `Box<String>` | 왜 |
+|:----|:----|:----|:---|
+| 넣을 수 있는 것 | 모든 참조 | `String`으로 다룰 수 있는 참조 | `put`의 매개변수의 타입이 `Object`와 `String`이다 |
+| 꺼낸 것의 타입 | `Object` | `String` | `take`의 반환 타입이 `Object`와 `String`이다 |
+| 꺼낸 것을 `String`으로 쓰려면 | 형변환을 적는다 | 그대로 쓴다 | 형변환은 컴파일러가 넣는다(4절) |
+| 잘못 넣은 것이 드러나는 때 | 꺼내어 형변환하는 줄을 실행할 때 | 넣는 줄을 컴파일할 때 | 아는 사실을 선언에 적었다 |
 
 ---
 
-## 2. 열거형: 상수를 타입으로
+## 3. 상한과 지네릭 메서드
 
-### 2.1 int 상수의 세 가지 문제
+### 타입 매개변수로 할 수 있는 일
 
-```java
-class Card {
-    static final int    // 무늬
-        CLOVER = 0, HEART = 1,
-        DIAMOND = 2, SPADE = 3;
-    static final int    // 숫자
-        TWO = 0, THREE = 1, FOUR = 2;
-    Card(int kind, int num) { }
-}
-new Card(Card.TWO, Card.CLOVER);
-// 인자 순서가 바뀌었는데 컴파일된다
-boolean same = Card.CLOVER == Card.TWO;
-// 무늬와 숫자를 비교했는데 true
-```
-
-열거형이 없으면 상수 집합을 `int`로 만든다. 문제가 셋이다. 첫째, **타입으로 구분되지 않는다.** 무늬도 숫자도 같은 `int`라서 무늬 자리에 숫자를 넣어도, 아무 정수나 넣어도 컴파일러가 모른다. 둘째, **이름이 없다.** 출력하면 `0`이라 디버깅할 때 무늬인지 숫자인지 알 수 없다. 셋째, **값이 사용하는 쪽에 박힌다.** `static final int`는 컴파일 시점 상수라 컴파일러가 `Card.HEART`를 그 자리에서 `1`로 바꿔 버린다. 바이트코드를 열어 보면 `Card`를 참조하는 흔적조차 없다. 상수를 하나 끼워 넣거나 값을 바꾸면 그것을 쓰는 클래스를 전부 다시 컴파일해야 하고, 빠뜨린 클래스는 조용히 옛 값으로 돈다.
-
-이 문제를 피하려고 클래스와 `private` 생성자, `public static final` 인스턴스로 상수를 만드는 **타입 안전 열거 패턴**이 쓰였고, 그것을 문법으로 만든 것이 `enum`이다.
-
-### 2.2 enum의 정체: 컴파일러가 만드는 클래스
+이 장의 예에서 `Apple`과 `Grape`는 `Fruit`의 자손이고, `Toy`는 `Fruit`와 상속 관계가 없다.
 
 ```java
-enum Kind {
-    CLOVER, HEART, DIAMOND, SPADE
+class Fruit {
+  String name() {
+    return "fruit";
+  }
 }
 
-// 컴파일러가 만드는 클래스를
-// 소스로 옮기면 이런 모양이다
-final class Kind extends Enum<Kind> {
-    public static final Kind CLOVER =
-        new Kind("CLOVER", 0);
-    public static final Kind HEART =
-        new Kind("HEART", 1);
-    // ...
-    private static final Kind[]
-        $VALUES = { CLOVER, HEART,
-                    DIAMOND, SPADE };
+class Apple extends Fruit {
+  @Override
+  String name() {
+    return "apple";
+  }
+}
 
-    private Kind(String name, int ord) {
-        super(name, ord);
-    }
-    public static Kind[] values() {
-        return $VALUES.clone();
-    }
-    public static Kind valueOf(
-            String name) { ... }
+class Grape extends Fruit {
+  @Override
+  String name() {
+    return "grape";
+  }
+}
+
+class Toy {
 }
 ```
 
-열거형은 `java.lang.Enum`을 상속한 클래스이고, 상수 하나하나가 그 클래스의 **인스턴스**다. 이 모양을 직접 쓰면 "classes cannot directly extend java.lang.Enum"으로 막히고, 컴파일러만 만들 수 있다. 셋째 원리의 앞쪽 절반이고, 이 한 가지에서 성질이 전부 나온다.
-
-- **타입이다.** `Kind` 자리에 `int`도 다른 열거형도 들어갈 수 없다. `default` 없는 `switch` 식(Java 14)에서 상수를 빠뜨리면 "the switch expression does not cover all possible input values"라는 컴파일 오류가 난다.
-- **인라이닝되지 않는다.** 상수는 객체 참조라 사용하는 쪽에 값이 박히지 않는다. 상수를 추가하거나 순서를 바꿔도 이미 컴파일된 사용처는 그대로 링크된다. 다만 `default` 없이 모든 상수를 나열해 컴파일된 `switch` 식은 새 상수를 만나면 실행 중에 `MatchException`을 던지므로, 사용처도 다시 컴파일해 빠진 분기를 찾는다.
-- **인스턴스가 상수마다 하나뿐이다.** 생성자는 `private`만 허용되고(`public`을 붙이면 "modifier public not allowed here"), 리플렉션으로 만들려 하면 "Cannot reflectively create enum objects"로 막힌다. `clone()`은 예외를 던지고, 직렬화는 이름으로 해서 역직렬화하면 같은 상수가 돌아온다. 그래서 `==` 비교가 안전하고 `equals()`도 `==`로 구현되어 있다.
-- **이름과 순번을 안다.** `Enum`이 `name()`과 `ordinal()`을 갖고, `toString()`은 기본으로 이름을 돌려준다. `compareTo()`는 선언 순서로 비교하며, OpenJDK는 순번의 차이를 돌려준다.
+`Box<T>`처럼 `T`만 적은 선언의 안에서 `T` 타입의 변수로 부를 수 있는 메서드는 `Object`의 메서드뿐이다. `T` 자리에 무슨 타입이 올지 모르기 때문이다.
 
 ```java
-enum Direction {
-    EAST, SOUTH, WEST, NORTH
+class LabelBox<T> {
+  void show(T item) {
+    String s = item.toString();
+    String n = item.name();
+    // 오류: T에 name()이 없다
+  }
+}
+```
+
+타입 매개변수에 상한을 두면 달라진다. `<T extends Fruit>`는 `T` 자리에 `Fruit`이거나 `Fruit`의 자손인 타입만 올 수 있다는 뜻이다.
+
+```java
+class FruitBox<T extends Fruit> {
+  private T item;
+
+  void put(T x) {
+    item = x;
+  }
+
+  T take() {
+    return item;
+  }
+
+  String label() {
+    return item.name();
+  }
+}
+```
+
+```java
+FruitBox<Apple> apples =
+    new FruitBox<>();
+apples.put(new Apple());
+String label = apples.label();
+// label은 "apple"
+FruitBox<Toy> toys = new FruitBox<>();
+// 오류: Toy는 Fruit가 아니다
+```
+
+상한은 두 가지 일을 한다. 쓰는 쪽에서는 타입 인자로 적을 수 있는 타입을 줄인다. 클래스 안에서는 `T` 타입의 변수를 `Fruit`로 다룰 수 있게 한다. `T`가 무엇이든 `Fruit`로 다룰 수 있다는 사실을 선언에 적었으므로 컴파일러가 `item.name()`을 받아들인다. 첫째 원리다.
+
+상한에 인터페이스를 적을 때에도 `implements`가 아니라 `extends`를 쓴다. 상한을 여럿 둘 때에는 `&`로 잇고, 클래스는 맨 앞에 적는다.
+
+| 선언 | `T` 자리에 올 수 있는 타입 | 안에서 `T` 타입의 변수로 할 수 있는 일 | 왜 |
+|:----|:----|:----|:---|
+| `<T>` | 모든 참조 타입 | `Object`의 메서드를 부른다 | 상한을 적지 않으면 `Object`가 상한이다 |
+| `<T extends Fruit>` | `Fruit`와 그 자손 | `Fruit`의 메서드를 부른다 | 무엇이 오든 `Fruit`로 다룰 수 있다 |
+| `<T extends Fruit & Comparable<T>>` | `Fruit`로 다룰 수 있고 `Comparable<T>`도 구현한 타입 | 두 타입의 메서드를 부른다 | 상한을 모두 지키는 타입만 온다 |
+
+### 지네릭 메서드
+
+메서드도 타입 매개변수를 가질 수 있다. 반환 타입 앞의 꺾쇠에 적는다. `static` 메서드에도, `static`이 아닌 메서드에도 둘 수 있다. 이 장에서 `List`와 `ArrayList`처럼 `java.util` 패키지의 것을 쓰는 조각은 `import java.util.*;`가 있다고 본다.
+
+```java
+import java.util.List;
+
+class Pick {
+  static <T> T first(List<T> list) {
+    return list.get(0);
+  }
+
+  static <T extends Comparable<T>>
+      T max(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
+  }
+}
+```
+
+```java
+List<String> names = new ArrayList<>();
+names.add("kim");
+names.add("lee");
+String f = Pick.first(names);
+// f는 "kim"
+String g = Pick.<String>first(names);
+// g는 "kim"
+String m = Pick.max("ant", "cat");
+// m은 "cat"
+int n = Pick.max(3, 7);
+// n은 7
+Toy t = Pick.max(new Toy(), new Toy());
+// 오류: Toy는 Comparable이 아니다
+```
+
+`first`의 `<T>`는 이 메서드만의 타입 매개변수다. 호출할 때 타입 인자를 적지 않으면 컴파일러가 넘긴 인자의 타입과 결과를 받는 자리의 타입을 보고 타입 인자를 정한다. 이것을 타입 추론이라 한다. `Pick.first(names)`에서는 `names`의 타입이 `List<String>`이므로 `T`를 `String`으로 정하고, 결과를 `String`으로 다룬다. `Pick.max(3, 7)`에서는 두 `int` 값을 박싱한 `Integer`로 정한다. 컴파일러가 정한 타입 인자를 직접 적을 수도 있다. `Pick.<String>first(names)`처럼 메서드 이름 앞의 꺾쇠에 적는다. `max`의 `T`에는 상한이 있어서, `Comparable`을 구현하지 않은 `Toy`로는 부를 수 없다.
+
+지네릭 클래스의 타입 매개변수와 지네릭 메서드의 타입 매개변수는 정해지는 때가 다르다.
+
+| 타입 매개변수를 적는 곳 | 타입 인자가 정해지는 때 | 쓸 수 있는 범위 | 왜 |
+|:----|:----|:----|:---|
+| 클래스 이름 뒤 `class Box<T>` | 변수의 타입을 적거나 객체를 만들 때 | 그 클래스 안의 `static`이 아닌 자리. 생성자, 인스턴스 변수, 인스턴스 메서드에서 쓴다 | 객체를 다루는 변수마다 타입 인자가 정해진다 |
+| 반환 타입 앞 `<T> T first(...)` | 메서드를 호출할 때 | 그 메서드 | 호출마다 타입 인자가 정해진다 |
+
+---
+
+## 4. 타입 소거: 타입 인자는 객체에 적히지 않는다
+
+### 컴파일러가 하는 일
+
+컴파일러는 타입 인자로 검사를 마친 다음, 타입 인자를 지운 코드를 만든다. 이것을 타입 소거라 한다. 타입 매개변수는 맨 앞에 적은 상한에서 타입 인자를 지운 타입으로 바뀐다. 상한을 적지 않은 `T`는 `Object`로, `<T extends Fruit>`의 `T`는 `Fruit`로, `<T extends Comparable<T>>`의 `T`는 `Comparable`로 바뀐다. 꺼낸 것을 타입 인자의 타입으로 써야 하는 자리에는 컴파일러가 형변환을 넣는다. `Object`로 받는 자리처럼 지운 뒤의 타입으로 충분한 자리에는 넣지 않는다.
+
+```text
+┌───────────── 적은 코드 ──────────────┐
+│ Box<String> names = new Box<>();     │
+│ names.put("kim");                    │
+│ String s = names.take();             │
+├──────────────────────────────────────┤
+│ 컴파일된 코드가 하는 일              │
+│ Box names = new Box();               │
+│ names.put("kim");                    │
+│ String s = (String) names.take();    │
+└──────────────────────────────────────┘
+```
+
+`Box` 클래스는 하나다. `Box<String>`을 위한 클래스와 `Box<Integer>`를 위한 클래스가 따로 만들어지지 않는다. 컴파일된 `Box`의 필드와 메서드는 2절의 `ObjBox`와 같은 타입을 쓴다. `item`의 타입은 `Object`이고, `put`은 `Object`를 받고, `take`는 `Object`를 돌려준다. 2절에서 손으로 적던 형변환은 컴파일러가 넣는다. 둘째 원리다.
+
+```java
+Box<String> names = new Box<>();
+Box<Integer> counts = new Box<>();
+boolean same = names.getClass()
+    == counts.getClass();
+// same은 true
+```
+
+두 객체는 같은 클래스의 객체다. 객체 안에는 타입 인자가 `String`이었는지 `Integer`였는지가 적혀 있지 않다. 그 사실은 변수의 타입에 있고, 변수의 타입은 컴파일러가 쓰는 정보다.
+
+### 적을 수 없는 코드
+
+타입 매개변수만으로는 실행 중에 그 자리에 온 타입을 알아낼 수 없다. 그래서 다음 코드는 컴파일되지 않는다.
+
+```java
+class Maker<T> {
+  private T item;
+
+  void fill() {
+    item = new T();
+    // 오류: 어느 클래스인지 모른다
+  }
+}
+```
+
+```java
+class Shelf<T> {
+  private T[] items = new T[3];
+  // 오류: T의 배열을 만들 수 없다
+}
+```
+
+```java
+class Check<T> {
+  void test(Object o) {
+    boolean b = o instanceof T;
+    // 오류: 실행 중에 가릴 수 없다
+  }
+}
+```
+
+```java
+Object o = new Box<String>();
+boolean isBox = o instanceof Box;
+// isBox는 true
+boolean b = o instanceof Box<String>;
+// 오류: 타입 인자는 객체에 없다
+```
+
+`new T()`는 어느 클래스의 객체를 만들지를 실행 중에 알아야 하는데, 타입 인자는 지워지고 없다. `T` 자리에 오는 타입에 인자 없이 부를 수 있는 생성자가 있다는 보장도 없다.
+
+두 `instanceof`에서 `o`의 타입은 `Object`다. `o instanceof T`에 답하려면 `T`가 무엇인지를, `o instanceof Box<String>`에 답하려면 `o`가 가리키는 상자의 타입 인자가 `String`인지를 실행 중에 가려야 한다. `o`가 가리키는 객체가 `Box`인지는 객체에 적혀 있지만, 타입 인자가 `String`이었는지는 적혀 있지 않다. 그래서 두 식은 컴파일되지 않는다.
+
+클래스의 타입 매개변수는 `static` 멤버에서 쓸 수 없다.
+
+```java
+class Counter<T> {
+  private static T last;
+  // 오류: static 멤버에서 T를 쓴다
+}
+```
+
+클래스 변수는 클래스에 하나다. `Counter<String>`으로 쓰는 코드와 `Counter<Integer>`로 쓰는 코드가 같은 클래스 변수를 쓰는데, 그 변수의 타입이 한쪽에서는 `String`이고 다른 쪽에서는 `Integer`일 수는 없다.
+
+타입 인자만 다른 매개변수로는 메서드를 오버로딩할 수 없다.
+
+```java
+class Printer {
+  void print(List<String> list) {
+  }
+
+  void print(List<Integer> list) {
+  }
+  // 오류: 지우면 같은 메서드다
+}
+```
+
+| 적을 수 없는 것 | 왜 |
+|:----|:---|
+| `new T()` | 어느 클래스의 객체를 만들지를 실행 중에 알 수 없고, 그 타입에 인자 없는 생성자가 있다는 보장도 없다 |
+| `new T[3]` | 배열은 요소의 타입을 알고 만들어지는데(5절), `T`가 무엇인지 실행 중에 모른다 |
+| `Object` 타입의 `o`에 대한 `o instanceof T`, `o instanceof Box<String>` | 객체에는 타입 인자가 적혀 있지 않아 가릴 수 없다 |
+| `static T last` | 클래스 변수는 하나인데 `T`는 쓰는 쪽마다 다르다 |
+| `print(List<String>)`과 `print(List<Integer>)`의 오버로딩 | 타입 인자를 지우면 매개변수 목록이 같아진다 |
+| `Box<int>` | `T`를 쓴 필드와 매개변수는 타입을 지우면 `Object` 같은 참조 타입의 변수가 된다. 기본형 값은 그대로 담지 못하고 래퍼 객체로 박싱해서 담는다 |
+
+### 원시 타입
+
+지네릭 클래스나 지네릭 인터페이스의 이름에 타입 인자를 붙이지 않고 쓴 타입을 원시 타입이라 한다. `int` 같은 기본형을 가리키는 말이 아니다. `Box`만 적으면 원시 타입이다. 원시 타입의 변수로 부르는 메서드는 타입 매개변수를 지운 타입으로 검사된다. `Box`의 `put`은 `Object`를 받는 것으로 다루어지고, 3절의 `FruitBox`를 원시 타입으로 쓰면 `put`은 `Fruit`를 받는 것으로 다루어진다. 타입 인자로 하는 검사는 없다.
+
+```java
+Box<String> names = new Box<>();
+Box raw = names;
+raw.put(12);
+Object o = names.take();
+// o는 12
+String s = names.take();
+// 실행하면 ClassCastException
+```
+
+`Box raw = names`는 컴파일된다. `raw.put(12)`도 컴파일되고, 컴파일러는 검사하지 못했다는 경고를 낸다. 실행하면 `Integer` 객체의 참조가 상자에 들어간다. 상자 객체에는 타입 인자가 적혀 있지 않으므로 막지 못한다. 타입 인자를 적은 타입의 변수가 그 타입에 맞지 않는 객체를 가리키는 상태를 힙 오염이라 한다. 이 예에서는 `Box<String>` 타입의 변수 `names`가 문자열 대신 정수를 담은 상자를 가리키게 되었다.
+
+예외가 나는 줄은 넣는 줄이 아니다. `Object o = names.take()`에서도 나지 않는다. 꺼낸 것을 `Object`로 받는 줄에는 컴파일러가 형변환을 넣지 않기 때문이다. `String s = names.take()`에는 `String`으로의 형변환이 들어 있어서, 이 줄에서 `ClassCastException`이 난다. 1절에서 담는 것 칸이 빈 보관표로 넣은 포도가 주스 기계 앞에서 드러난 것과 같다.
+
+거꾸로 원시 타입 `Box`의 변수를 `Box<String>` 타입의 변수에 넣는 코드도 컴파일된다. 컴파일러는 그 상자가 문자열만 담은 상자인지 검사하지 못하고 경고를 낸다.
+
+### 검사하지 않는 형변환
+
+타입 매개변수로 형변환하는 자리에서도 컴파일러가 검사하지 못하는 일이 생긴다.
+
+```java
+class Loose {
+  static <T> T as(Object o) {
+    return (T) o;
+  }
+}
+```
+
+```java
+String s = Loose.as("kim");
+// s는 "kim"
+Integer n = Loose.as("kim");
+// 실행하면 ClassCastException
+```
+
+`as`의 매개변수의 타입은 `Object`여서, 넘긴 인자의 타입으로는 `T`가 정해지지 않는다. 컴파일러는 결과를 받는 변수의 타입을 보고 첫째 호출에서는 `T`를 `String`으로, 둘째 호출에서는 `Integer`로 정한다.
+
+`(T) o`는 컴파일되고, 컴파일러는 경고를 낸다. 이 예에서 `T`의 상한은 `Object`이므로, 타입을 지우고 나면 이 형변환은 실행 중에 아무것도 검사하지 않는다. `Integer n = Loose.as("kim")`에서 `as` 안의 형변환은 문자열을 그대로 돌려주고, 돌려받은 것을 `Integer` 타입의 변수에 넣는 자리에서 예외가 난다. 이 자리의 형변환은 컴파일러가 넣은 것이다.
+
+{{< callout type="warning" >}}
+**컴파일러가 끝까지 검사하지 못하는 코드가 있다**
+
+이 절의 `raw.put(12)`와 `(T) o`는 컴파일되고, 컴파일러는 타입이 맞는지 끝까지 검사하지 못했다는 경고를 낸다. 타입을 지운 뒤의 타입으로 하는 검사는 남아 있지만, 이 두 자리에서는 넘긴 값이 타입 인자에 맞는지 컴파일러가 확인하지 못한다. 실행 중에도 이 자리에서는 그 값이 타입 인자에 맞는지 검사하지 않는다. 잘못 들어간 것은 뒤에서 그것을 다른 타입으로 쓰는 자리의 형변환에서 `ClassCastException`으로 드러날 수 있고, `Object`로만 쓰면 드러나지 않는다.
+{{< /callout >}}
+
+---
+
+## 5. 와일드카드: 타입 인자가 다른 타입을 함께 받기
+
+### 배열과 지네릭 타입의 차이
+
+`Apple`이 `Fruit`의 자손이면 `Apple[]`은 `Fruit[]`로 다룰 수 있다.
+
+```java
+Fruit[] fruits = new Apple[1];
+fruits[0] = new Grape();
+// 실행하면 ArrayStoreException
+```
+
+`Fruit[] fruits = new Apple[1]`은 컴파일된다. `fruits[0] = new Grape()`도 컴파일된다. `fruits`의 타입이 `Fruit[]`이고 `Grape`는 `Fruit`로 다룰 수 있기 때문이다. 실행하면 둘째 줄에서 `ArrayStoreException`이 난다. 배열 객체는 자기가 `Apple`의 배열이라는 것을 알고 있어서, 참조를 넣을 때마다 `Apple`로 다룰 수 있는 것인지 검사한다. 배열은 잘못된 대입을 실행 중에 스스로 막는다.
+
+`Box`에서는 같은 모양의 대입을 컴파일러가 받아들이지 않는다.
+
+```java
+Box<Apple> apples = new Box<>();
+Box<Fruit> fruits = apples;
+// 오류: 타입 인자가 다르다
+```
+
+`Apple`이 `Fruit`의 자손이어도 `Box<Apple>`은 `Box<Fruit>`로 다룰 수 없다. 이 대입이 된다고 하면 다음 일이 일어난다.
+
+```text
+┌──────── 대입이 된다고 하면 ────────┐
+│ Box<Fruit> fruits = apples;        │
+│   두 변수가 같은 상자를 가리킨다   │
+│ fruits.put(new Grape());           │
+│   Box<Fruit>이므로 컴파일된다      │
+│   상자 객체는 막지 못한다          │
+│ Apple a = apples.take();           │
+│   사과 상자에서 포도가 나온다      │
+└────────────────────────────────────┘
+```
+
+`Box<Fruit>` 타입의 변수로는 포도도 넣을 수 있다. 사과 상자를 `Box<Fruit>`로 다루게 하면 사과만 담는다는 약속이 깨진다. 상자 객체에는 타입 인자가 적혀 있지 않아서, 배열처럼 넣을 때 스스로 검사하지도 못한다. 그래서 컴파일러가 이 대입을 받아들이지 않는다. 1절에서 검수원이 사과 상자의 보관표를 과일 상자의 보관표로 바꾸어 주지 않은 것과 같다. 둘째 원리다.
+
+컬렉션도 같다. `List<Apple>`은 `List<Fruit>`로 다룰 수 없다. `ArrayList<Apple>`은 `List<Apple>`로 다룰 수 있다. `ArrayList<E>`가 `List<E>`를 구현한다고 선언되어 있기 때문이다.
+
+| 대입 | 컴파일 | 잘못 넣는 것을 막는 곳 | 왜 |
+|:----|:----|:----|:---|
+| `Fruit[] f = new Apple[1]` | 된다 | 배열 객체가 넣을 때 검사한다 | 배열 객체는 요소의 타입을 안다 |
+| `Box<Fruit> f = new Box<Apple>()` | 안 된다 | 컴파일러가 대입을 받아들이지 않는다 | 받아들이면 사과 상자에 포도를 넣을 길이 생긴다. 상자 객체에는 타입 인자가 적혀 있지 않아 넣을 때 검사하지 못한다 |
+| `List<Apple> f = new ArrayList<Apple>()` | 된다 | 막을 것이 없다 | `ArrayList<E>`는 `List<E>`를 구현하고, 타입 인자가 같아서 넣고 꺼내는 타입이 같다 |
+
+### `? extends`: 꺼낸 것을 `Fruit`로 다룬다
+
+사과 상자와 포도 상자를 모두 받는 메서드를 만들려면 매개변수의 타입에 와일드카드 `?`를 쓴다. `Box<? extends Fruit>`는 타입 인자가 `Fruit`이거나 `Fruit`의 자손인 `Box`를 모두 받는 타입이다.
+
+```java
+class Juicer {
+  static String label(
+      Box<? extends Fruit> box) {
+    Fruit f = box.take();
+    return f.name();
+  }
+}
+```
+
+```java
+Box<Apple> apples = new Box<>();
+apples.put(new Apple());
+String a = Juicer.label(apples);
+// a는 "apple"
+Box<Grape> grapes = new Box<>();
+grapes.put(new Grape());
+String g = Juicer.label(grapes);
+// g는 "grape"
+```
+
+`box`가 가리키는 상자의 타입 인자가 `Apple`인지 `Grape`인지 `label`은 모른다. 무엇이든 `Fruit`로 다룰 수 있다는 것만 안다. 그래서 꺼낸 것은 `Fruit`로 다룬다. 사과든 포도든 `put`에 넘기는 코드는 컴파일되지 않는다.
+
+```java
+Box<Apple> apples = new Box<>();
+Box<? extends Fruit> box = apples;
+Fruit f = box.take();
+box.put(new Apple());
+// 오류: 어느 과일의 상자인지 모른다
+box.put(new Grape());
+// 오류: 어느 과일의 상자인지 모른다
+```
+
+`box`가 가리키는 것이 포도 상자일 수도 있으므로 컴파일러는 `box.put(new Apple())`을 받아들이지 않는다. 이 예에서 `box`가 가리키는 것이 사과 상자라는 것은 컴파일러가 쓰는 사실이 아니다. 컴파일러는 변수의 타입 `Box<? extends Fruit>`로 검사한다. 이 변수로는 과일을 넣지 못하므로 사과 상자에 포도가 들 일이 없고, 그래서 `Box<Apple>`을 `Box<? extends Fruit>`로 다루어도 된다. 1절의 어느 과일의 상자다.
+
+### `? super`: `Apple`을 넣을 수 있다
+
+`Box<? super Apple>`은 타입 인자가 `Apple`이거나 `Apple`의 조상인 `Box`를 모두 받는 타입이다.
+
+```java
+class Packer {
+  static void pack(
+      Box<? super Apple> box) {
+    box.put(new Apple());
+  }
+}
+```
+
+```java
+Box<Fruit> fruits = new Box<>();
+Packer.pack(fruits);
+String f = fruits.take().name();
+// f는 "apple"
+Box<Object> any = new Box<>();
+Packer.pack(any);
+Box<Grape> grapes = new Box<>();
+Packer.pack(grapes);
+// 오류: Grape는 Apple의 조상이 아니다
+```
+
+`box`가 가리키는 상자의 타입 인자는 `Apple`이거나 `Fruit`이거나 `Object`다. 어느 것이든 `Apple` 객체의 참조를 넣을 수 있다. 꺼낸 것은 `Object`로만 다룬다. `Box<Object>`일 수도 있어서 무엇이 나올지 모르기 때문이다.
+
+```java
+Box<? super Apple> box =
+    new Box<Fruit>();
+box.put(new Apple());
+Object o = box.take();
+Apple a = box.take();
+// 오류: 꺼낸 것은 Object로 다룬다
+```
+
+1절의 사과를 넣어도 되는 상자다.
+
+### `?`: 타입 인자를 묻지 않는다
+
+`Box<?>`는 타입 인자가 무엇이든 받는 타입이다. `Box<? extends Object>`와 뜻이 같다. 꺼낸 것은 `Object`로 다루고, `null`이 아닌 것을 `put`에 넘기는 코드는 컴파일되지 않는다.
+
+```java
+Box<String> names = new Box<>();
+names.put("kim");
+Box<?> box = names;
+Object o = box.take();
+// o는 "kim"
+box.put("lee");
+// 오류: 타입 인자가 무엇인지 모른다
+```
+
+`Box<?>`는 원시 타입 `Box`와 다르다. 원시 타입 `Box`의 변수로는 무엇이든 `put`에 넘길 수 있고 컴파일러는 경고만 낸다. `Box<?>` 타입의 변수로는 `box.put("lee")`가 컴파일되지 않는다.
+
+4절에서 적을 수 없었던 `o instanceof Box<String>`과 달리 `o instanceof Box<?>`는 적을 수 있다. 타입 인자를 묻지 않아서, 객체에 적힌 것만으로 답할 수 있다.
+
+```java
+Object o = new Box<String>();
+boolean isBox = o instanceof Box<?>;
+// isBox는 true
+```
+
+| 변수의 타입 | 가리킬 수 있는 것 | 꺼낸 것을 다룰 수 있는 타입 | `put`에 넘길 수 있는 것 | 왜 |
+|:----|:----|:----|:----|:---|
+| `Box<Fruit>` | `Box<Fruit>` | `Fruit` | `Fruit`로 다룰 수 있는 참조 | 타입 인자를 정확히 안다 |
+| `Box<? extends Fruit>` | `Box<Fruit>`, `Box<Apple>`, `Box<Grape>` | `Fruit` | `null`뿐이다 | 무엇이든 `Fruit`로 다룰 수 있지만, 어느 과일의 상자인지 모른다 |
+| `Box<? super Apple>` | `Box<Apple>`, `Box<Fruit>`, `Box<Object>` | `Object` | `Apple`로 다룰 수 있는 참조 | 어느 상자이든 `Apple`을 받지만, 무엇이 나올지 모른다 |
+| `Box<?>` | 모든 `Box` | `Object` | `null`뿐이다 | 타입 인자를 묻지 않는다 |
+
+`null`은 어느 참조 타입의 변수에도 들어가므로, 네 타입의 변수 어느 것으로도 `put`에 넘길 수 있다.
+
+---
+
+## 6. 열거형: 정해진 값만 받는 타입
+
+### 정수 상수로 나타낸 값
+
+정해진 몇 개의 값 가운데 하나를 나타낼 때, 값마다 정수 상수를 하나씩 둘 수 있다.
+
+```java
+class Sizes {
+  static final int SMALL = 0;
+  static final int MEDIUM = 1;
+  static final int LARGE = 2;
 }
 
-Direction d = Direction.EAST;
+class Colors {
+  static final int RED = 0;
+  static final int GREEN = 1;
+}
+```
+
+```java
+int size = Sizes.SMALL;
+size = 7;
+size = Colors.GREEN;
 boolean same =
-    d == Direction.EAST;   // true
-d.name();              // "EAST"
-d.ordinal();           // 0
-Direction.WEST
-    .compareTo(Direction.EAST);   // 2
-Direction.valueOf("EAST");   // EAST
-
-for (Direction x : Direction.values()) {
-    ...   // 선언 순서대로
-}
-
-String arrow = switch (d) {
-    // 넷을 다 다루면 default 불필요
-    case EAST  -> "→";
-    case SOUTH -> "↓";
-    case WEST  -> "←";
-    case NORTH -> "↑";
-};
-
-Direction.valueOf("east");
-// IllegalArgumentException:
-//   No enum constant Direction.east
+    Sizes.SMALL == Colors.RED;
+// same은 true
 ```
 
-`values()`가 배열의 복사본을 돌려준다는 점은 알아 둘 만하다. 원본을 내주면 누군가 바꿀 수 있기 때문인데, 그래서 반복문 조건에서 매번 부르면 배열이 매번 만들어진다. `java.time`의 `Month`와 `DayOfWeek`도 이런 열거형이다.
+네 줄이 모두 컴파일된다. `size`의 타입이 `int`이므로 컴파일러는 `int` 값이면 받아들인다. 크기는 셋 가운데 하나라는 것, 크기와 색은 견줄 수 없다는 것은 프로그래머만 아는 사실이다.
 
-### 2.3 필드, 생성자, 상수별 동작
+### 열거형의 선언
 
-인스턴스이므로 필드와 메서드를 가질 수 있다. 상수 뒤의 괄호가 생성자 인자이고, 상수 목록 뒤에 필드나 메서드가 오면 목록을 세미콜론으로 끝낸다.
+열거형은 가질 수 있는 값을 선언에 늘어놓은 타입이다. `enum`으로 선언한다.
 
 ```java
-enum Direction {
-    EAST(1, "→"), SOUTH(2, "↓"),
-    WEST(3, "←"), NORTH(4, "↑");
+enum Size {
+  SMALL, MEDIUM, LARGE
+}
 
-    private final int value;
-    private final String symbol;
-
-    Direction(int value, String sym) {
-        // 접근 제어자가 없어도 private
-        this.value = value;
-        this.symbol = sym;
-    }
-    public int getValue() {
-        return value;
-    }
-    public String getSymbol() {
-        return symbol;
-    }
-
-    public Direction turnRight() {
-        // NORTH → EAST
-        Direction[] all = values();
-        return all[(ordinal() + 1)
-                   % all.length];
-    }
+enum Color {
+  RED, GREEN
 }
 ```
 
-상수마다 동작이 달라야 하면 추상 메서드를 두고 상수마다 몸체를 붙인다. 이때 컴파일러는 상수마다 **익명 자손 클래스**를 만든다. `Op.PLUS.getClass()`가 `Op$1`인 이유이고, 그래서 이런 열거형은 `final`이 아니다(Java 17부터는 그 익명 클래스들만 자손으로 허락하는 `sealed` 클래스다). 상수가 속한 열거형 타입이 필요하면 `getClass()` 대신 `getDeclaringClass()`를 쓴다.
+```java
+Size s = Size.SMALL;
+s = 7;
+// 오류: int는 Size가 아니다
+s = Color.GREEN;
+// 오류: Color는 Size가 아니다
+boolean b = Size.SMALL == Color.RED;
+// 오류: 견줄 수 없는 타입이다
+```
+
+`Size` 타입의 변수에는 `Size`의 상수와 `null`만 들어간다. 크기는 정해진 셋 가운데 하나라는 사실을 선언에 적었고, 컴파일러가 그 사실로 검사한다. 첫째 원리다.
+
+### 상수는 객체다
+
+`enum`으로 선언한 `Size`는 클래스다. `SMALL`, `MEDIUM`, `LARGE`는 `Size` 타입의 `public static final` 변수이고, 저마다 `Size` 객체 하나를 가리킨다. 이 객체들은 `Size` 클래스가 초기화될 때 선언에 적힌 차례로 한 번씩 만들어진다. 셋째 원리다.
+
+```text
+┌───── Size 클래스의 변수와 객체 ──────┐
+│ SMALL  ──▶ 객체(이름 SMALL, 순서 0)  │
+│ MEDIUM ──▶ 객체(이름 MEDIUM, 순서 1) │
+│ LARGE  ──▶ 객체(이름 LARGE, 순서 2)  │
+└──────────────────────────────────────┘
+```
+
+객체를 더 만들 수는 없다. `new Size()`는 컴파일되지 않는다. 그래서 상수마다 객체는 하나뿐이고, 두 변수가 같은 상수를 담았는지는 `==`로 견준다. 같은 상수이면 같은 객체다.
+
+```java
+Size s = Size.SMALL;
+Size t = Size.SMALL;
+boolean same = s == t;
+// same은 true
+boolean isSize =
+    s.getClass() == Size.class;
+// isSize는 true
+Size u = new Size();
+// 오류: 객체를 더 만들 수 없다
+```
+
+열거형은 `Enum` 클래스의 자손이다. 열거형의 선언에는 `extends`를 적을 수 없고, 열거형을 조상으로 적은 클래스 선언도 컴파일되지 않는다. 인터페이스는 구현할 수 있다. 상수가 객체이므로 `Enum`에서 물려받은 메서드를 부를 수 있다.
+
+```java
+Size s = Size.LARGE;
+String name = s.name();
+// name은 "LARGE"
+int order = s.ordinal();
+// order는 2
+String text = "" + s;
+// text는 "LARGE"
+boolean after =
+    s.compareTo(Size.SMALL) > 0;
+// after는 true
+Size[] all = Size.values();
+// all은 [SMALL, MEDIUM, LARGE]
+Size m = Size.valueOf("MEDIUM");
+boolean same = m == Size.MEDIUM;
+// same은 true
+```
+
+| 메서드 | 돌려주는 것 | 왜 |
+|:----|:----|:---|
+| `name()` | 선언에 적은 상수의 이름 | 객체마다 이름을 가지고 있다 |
+| `ordinal()` | 선언에 적힌 차례. 0부터 센다 | 객체마다 순서 값을 가지고 있다 |
+| `toString()` | 오버라이딩하지 않았으면 상수의 이름 | 문자열과 `+`로 이을 때 쓰인다 |
+| `compareTo(other)` | 선언에서 앞에 적힌 상수가 앞서는 순서 | `Enum`이 `Comparable`을 구현한다. 그래서 비교자를 따로 주지 않고 정렬하거나 `TreeSet`에 넣으면 선언의 차례로 놓인다 |
+| `Size.values()` | 모든 상수를 선언의 차례로 담은 배열 | 컴파일러가 열거형마다 넣어 주는 클래스 메서드다 |
+| `Size.valueOf(name)` | 그 이름의 상수 | 컴파일러가 열거형마다 넣어 주는 클래스 메서드다 |
+
+`valueOf`는 이름이 선언에 적힌 것과 글자 그대로 같아야 상수를 돌려준다. 그런 상수가 없으면 예외를 던진다.
+
+```java
+Size s = Size.valueOf("small");
+// 실행하면 IllegalArgumentException
+```
+
+### switch와 열거형
+
+`switch`는 열거형의 값으로 고를 수 있다. `case`에는 상수의 이름을 적는다.
+
+```java
+class Order {
+  static int limit(Size s) {
+    return switch (s) {
+      case SMALL -> 3;
+      case MEDIUM -> 5;
+      case LARGE -> 10;
+    };
+  }
+}
+```
+
+```java
+int kg = Order.limit(Size.MEDIUM);
+// kg는 5
+```
+
+`switch` 식에는 빠진 경우가 없어야 한다. `int` 값으로 고르는 `switch` 식에는 `default`가 있어야 하지만, 열거형으로 고르는 `switch` 식은 상수를 모두 적으면 `default` 없이 컴파일된다. 컴파일러가 `Size`의 상수가 셋뿐이라는 것을 알기 때문이다. `case`를 하나 빼면 컴파일되지 않는다.
+
+```java
+class Order2 {
+  static int limit(Size s) {
+    return switch (s) {
+      case SMALL -> 3;
+      case LARGE -> 10;
+    };
+    // 오류: MEDIUM이 빠졌다
+  }
+}
+```
+
+`Size`에 상수를 하나 더하면, `default` 없이 적은 `switch` 식 가운데 그 상수를 다루지 않는 것은 다시 컴파일할 때 오류가 된다. 가질 수 있는 값을 선언에 적었으므로, 빠진 경우를 컴파일러가 찾는다. 첫째 원리다.
+
+열거형 타입의 변수도 참조형 변수여서 `null`을 담을 수 있다. 위의 `limit`에 `null`을 넘기면 `switch`에서 `NullPointerException`이 난다.
+
+---
+
+## 7. 열거형의 필드와 메서드
+
+### 상수마다 딸린 값
+
+열거형은 클래스이므로 필드와 생성자와 메서드를 가진다. 상수의 목록 끝에 세미콜론을 적고 그 아래에 선언한다.
+
+```java
+enum Size {
+  SMALL(3), MEDIUM(5), LARGE(10);
+
+  private final int kg;
+
+  Size(int kg) {
+    this.kg = kg;
+  }
+
+  int kg() {
+    return kg;
+  }
+}
+```
+
+```java
+int kg = Size.MEDIUM.kg();
+// kg는 5
+int sum = 0;
+for (Size s : Size.values()) {
+  sum += s.kg();
+}
+// sum은 18
+```
+
+상수 이름 뒤의 괄호 안은 그 상수의 객체를 만들 때 생성자에 넘기는 인자다. `SMALL(3)`이라고 적으면 `SMALL`이 가리키는 객체의 `kg`는 3이다. 열거형의 생성자는 상수의 객체를 만들 때에만 불린다. 접근 제어자를 적지 않아도 `private`이고, `public`은 적을 수 없다. 1절의 주문서에서 크기마다 딸려 있던 무게가 이 필드다. 6절의 `limit`처럼 `switch`로 값을 고르는 대신, 값을 상수의 객체에 담아 두었다.
+
+### 상수마다 다른 메서드 본문
+
+상수 뒤에 중괄호를 붙여 그 상수만의 메서드 본문을 적을 수 있다.
 
 ```java
 enum Op {
-    PLUS("+") {
-        int apply(int x, int y) {
-            return x + y;
-        }
-    },
-    MINUS("-") {
-        int apply(int x, int y) {
-            return x - y;
-        }
-    };
-
-    private final String symbol;
-    Op(String s) { symbol = s; }
-    abstract int apply(int x, int y);
-}
-Op.PLUS.apply(10, 3);   // 13
-```
-
-다형성이 그대로 쓰인다. `switch`로 상수를 분기하는 대신 상수가 자기 동작을 들고 있다. 상수를 추가하면서 몸체를 빠뜨리면 추상 메서드를 구현하지 않았으니 컴파일 오류가 나고, 고칠 `switch`를 찾아다닐 필요도 없다.
-
-### 2.4 ordinal에 기대지 말라
-
-`ordinal()`은 선언 순서일 뿐이다. 편해 보여서 의미를 실어 쓰기 쉽다. 주문 상태의 전이를 순번으로 판정해 보자.
-
-```java
-enum OrderStatus {
-    PENDING, CONFIRMED, SHIPPED,
-    DELIVERED, CANCELLED;
-
-    // 순번이 커지면 진행이라고 본다
-    boolean canGoTo(OrderStatus next) {
-        return next.ordinal()
-               > ordinal();
+  PLUS {
+    @Override
+    int apply(int a, int b) {
+      return a + b;
     }
-}
-```
-
-이 규칙은 배송이 끝난 `DELIVERED`(3)에서 `CANCELLED`(4)로 가는 것을 허락한다. 반품 상태 `RETURNED`를 `DELIVERED`와 `CANCELLED` 사이에 넣으면 아무도 정하지 않은 전이가 생긴다. 끼워 넣은 자리 때문에 `PENDING`에서 곧장 `RETURNED`로 가는 것도, `RETURNED`에서 `CANCELLED`로 가는 것도 허용된다. 규칙이 상수의 뜻이 아니라 선언 위치에서 나오기 때문이다. 전이는 순번이 아니라 상수 자신이 말하게 한다.
-
-```java
-enum OrderStatus {
-    PENDING, CONFIRMED, SHIPPED,
-    DELIVERED, CANCELLED;
-
-    boolean canGoTo(OrderStatus next) {
-        return switch (this) {
-            case PENDING ->
-                next == CONFIRMED
-                || next == CANCELLED;
-            case CONFIRMED ->
-                next == SHIPPED
-                || next == CANCELLED;
-            case SHIPPED ->
-                next == DELIVERED;
-            case DELIVERED, CANCELLED ->
-                false;   // 최종 상태
-        };
+  },
+  MINUS {
+    @Override
+    int apply(int a, int b) {
+      return a - b;
     }
+  };
+
+  abstract int apply(int a, int b);
 }
-OrderStatus p = OrderStatus.PENDING;
-p.canGoTo(OrderStatus.CONFIRMED);
-// true
-OrderStatus d = OrderStatus.DELIVERED;
-d.canGoTo(OrderStatus.CANCELLED);
-// false. 최종 상태에서는 못 나간다
 ```
-
-`switch` 식이라 상수를 추가하면 컴파일러가 이 메서드를 고치라고 알려 준다. 순번을 저장하는 것은 더 위험하다. JPA의 `@Enumerated`는 기본값이 `EnumType.ORDINAL`이라 순번이 DB에 저장되는데, 그 뒤 상수 순서가 바뀌면 이미 저장된 데이터의 뜻이 바뀐다. 저장하고 전송할 때는 `name()`을 쓰고, 이름마저 바뀔 수 있다면 상수마다 따로 코드 값을 필드로 둔다.
-
-### 2.5 EnumSet과 EnumMap
-
-열거형은 상수가 몇 개인지, 각각이 몇 번째인지가 정해져 있다. 이 사실을 이용하면 해시보다 훨씬 싼 컬렉션을 만들 수 있다.
-
-```text
-EnumSet.of(MON, WED, FRI)
-
-상수     SUN SAT FRI THU WED TUE MON
-ordinal   6   5   4   3   2   1   0
-비트      0   0   1   0   1   0   1
-
-비트 하나가 상수 하나
-```
-
-OpenJDK의 `EnumSet`은 상수가 64개 이하면 `long` 하나의 비트로(`RegularEnumSet`), 그보다 많으면 `long` 배열로(`JumboEnumSet`) 집합을 표현한다. 포함 여부는 비트 검사이고 합집합은 비트 OR다. `long` 하나면 OR 한 번으로 끝난다. `EnumMap`은 `ordinal()`을 인덱스로 쓰는 배열이라 해시 계산도 충돌도 없다. 둘 다 순회 순서가 선언 순서로 고정된다. 반면 열거형의 `hashCode()`는 객체마다 JVM이 정하는 identity 해시코드라서, `HashMap`에 열거형을 키로 넣으면 순회 순서가 실행마다 달라질 수 있다.
 
 ```java
-enum Day {
-    MON, TUE, WED, THU, FRI, SAT, SUN
-}
-
-EnumSet<Day> weekdays =
-    EnumSet.range(Day.MON, Day.FRI);
-// [MON, TUE, WED, THU, FRI]
-EnumSet<Day> weekend =
-    EnumSet.complementOf(weekdays);
-// [SAT, SUN]
-EnumSet<Day> all =
-    EnumSet.allOf(Day.class);
-
-EnumMap<Day, String> schedule =
-    new EnumMap<>(Day.class);
-schedule.put(Day.FRI, "코드 리뷰");
-schedule.put(Day.MON, "회의");
-System.out.println(schedule);
-// {MON=회의, FRI=코드 리뷰}. 선언 순서
+int sum = Op.PLUS.apply(10, 3);
+// sum은 13
+int diff = Op.MINUS.apply(10, 3);
+// diff는 7
+boolean isOp = Op.PLUS instanceof Op;
+// isOp는 true
+boolean own =
+    Op.PLUS.getClass() == Op.class;
+// own은 false
 ```
 
-2.4절에서 순번에 기대지 말라고 했는데 `EnumSet`과 `EnumMap`은 순번을 쓴다. 모순이 아니다. 순번을 실행 중에만 쓰고 저장하지 않는다. 직렬화할 때도 순번이 아니라 상수 자체를 쓰고, 상수는 이름으로 직렬화된다. 그래서 상수 순서가 바뀌어도 다음 실행에서 다시 계산된다. 위험한 것은 순번이 **프로세스 밖으로** 나가는 것이다.
+중괄호를 붙인 상수는 `Op`의 자손인 익명 클래스의 객체다. `PLUS`와 `MINUS`는 저마다 `apply`를 오버라이딩한 클래스의 객체를 가리킨다. 그래서 `Op.PLUS.getClass()`는 `Op.class`와 같지 않고, `Op.PLUS instanceof Op`는 참이다. `Op` 타입의 변수로 `apply`를 부르면 그 변수가 가리키는 객체의 클래스에 있는 본문이 실행된다. `apply`를 추상 메서드로 선언했으므로, 본문을 적지 않은 상수가 있으면 컴파일되지 않는다.
+
+### 순서 값과 필드
+
+`ordinal()`이 돌려주는 값은 선언에 적힌 차례에서 나온다. 상수의 차례를 바꾸면 자리가 바뀐 상수의 순서 값이 달라진다. 사이에 상수를 하나 넣으면 그 뒤에 있는 상수의 순서 값이 하나씩 커진다. 이 절의 `kg`는 상수마다 생성자에 넘긴 인자로 정해진다. 인자를 그대로 두고 상수의 차례만 바꾸면 `kg`의 값은 달라지지 않는다.
+
+| 상수에 딸린 것 | 정해지는 곳 | 선언의 차례를 바꾸면 | 왜 |
+|:----|:----|:----|:---|
+| 이름 `name()` | 상수의 이름 | 그대로다 | 선언에 적은 이름이다 |
+| 순서 값 `ordinal()` | 선언에 적힌 차례 | 자리가 바뀐 상수의 값이 달라진다 | 차례에서 나오는 값이다 |
+| 필드의 값 `kg()` | 생성자에 넘긴 인자 | 인자를 그대로 두면 그대로다 | 상수마다 적어 준 값이다 |
+
+### EnumSet과 EnumMap
+
+열거형의 상수는 수가 정해져 있고 순서 값이 0부터 차례로 붙어 있다. `EnumSet`과 `EnumMap`은 이 사실을 쓰는 컬렉션이다. `EnumSet`은 열거형의 상수만 요소로 담는 `Set`이고, `EnumMap`은 열거형의 상수만 키로 쓰는 `Map`이다.
+
+```java
+Set<Size> stock =
+    EnumSet.of(Size.LARGE, Size.SMALL);
+// stock은 [SMALL, LARGE]
+boolean has =
+    stock.contains(Size.MEDIUM);
+// has는 false
+Set<Size> none =
+    EnumSet.noneOf(Size.class);
+// none은 []
+Map<Size, String> tags =
+    new EnumMap<>(Size.class);
+tags.put(Size.LARGE, "L");
+tags.put(Size.SMALL, "S");
+// tags는 {SMALL=S, LARGE=L}
+```
+
+`EnumSet`의 반복자는 요소를 선언의 차례로 돌려주고, `EnumMap`은 키를 선언의 차례로 둔다. 넣은 차례와는 관계가 없다. `EnumSet.noneOf(Size.class)`와 `new EnumMap<>(Size.class)`는 `Class` 객체를 받는다. 꺾쇠 안에 적은 타입 인자는 객체에 적히지 않으므로, 어느 열거형의 상수를 담을지를 `Class` 객체로 따로 넘겨준다. 컬렉션 객체는 넘겨받은 `Class` 객체로 그것을 안다. 둘째 원리다.
+
+열거형 타입의 변수에는 `null`도 들어가므로, `EnumSet`에 `null`을 넣거나 `EnumMap`에 `null`을 키로 넣는 코드는 컴파일된다. 실행하면 `NullPointerException`이 난다. `EnumMap`의 값으로는 `null`을 넣을 수 있다.
+
+| 컬렉션 | 담는 것 | 도는 차례 | 왜 |
+|:----|:----|:----|:---|
+| `EnumSet` | 한 열거형의 상수 | 선언의 차례 | 상수마다 순서 값으로 자리가 정해져 있다 |
+| `EnumMap` | 한 열거형의 상수를 키로 하는 쌍 | 키의 선언의 차례 | 상수마다 순서 값으로 자리가 정해져 있다 |
+| `HashSet<Size>` | 상수와 `null` | 정해져 있지 않다 | 해시코드로 칸을 고른다 |
+| 비교자를 주지 않은 `TreeSet<Size>` | 상수 | 선언의 차례 | `compareTo`가 선언의 차례를 따른다 |
 
 ---
 
-## 3. 애너테이션: 코드에 붙이는 메타데이터
+## 8. 애너테이션: 읽는 쪽이 있어야 뜻이 생긴다
 
-### 3.1 왜 필요한가
+### 선언에 붙이는 표시
 
-애너테이션이 없을 때도 "이 코드에 대한 정보"를 적는 방법은 있었다. Javadoc 주석의 `@deprecated` 태그를 보고 컴파일러가 경고를 냈는데, 컴파일러가 **주석을 읽어야** 하는 셈이었다. `Serializable`, `Cloneable`처럼 메서드가 없는 마커 인터페이스로 "이 클래스는 이렇다"를 표시하기도 했다. 마커 인터페이스는 타입이라 검사에 쓸 수 있다는 장점이 있지만, 타입의 상속 관계로 표시하는 것이라 메서드나 필드에는 붙일 수 없고 값을 실을 수도 없다. 프레임워크 설정은 XML 파일에 따로 적어서 클래스 이름 오타를 실행해 봐야 알았고, 이름이 `test`로 시작하는 메서드를 테스트로 보는 명명 관례도 썼다. 방법은 달라도 문제는 같다. 정보가 코드 밖(주석, XML, 이름)에 있어서 컴파일러가 검사할 수 없고, 코드와 따로 놀다 어긋난다.
+애너테이션은 선언에 붙이는 표시다. `@` 뒤에 이름을 적어, 클래스나 메서드나 필드의 선언 앞에 둔다. 애너테이션은 스스로 아무 일도 하지 않는다. 붙은 선언의 코드가 하는 일은 그대로다. 일은 애너테이션을 읽는 쪽이 한다. 1절의 꼬리표와 같다.
 
-애너테이션은 그 정보를 선언 바로 옆에 **구조화된 형태**로 붙인다. 애너테이션 자체는 아무 일도 하지 않는다. 읽는 쪽이 있어야 의미가 생기고, 읽는 쪽은 셋이다.
+| 읽는 쪽 | 읽는 때 | 하는 일 | 왜 |
+|:----|:----|:----|:---|
+| 컴파일러 | 컴파일할 때 | 표시에 적힌 사실로 검사하거나 경고를 낸다 | 선언과 함께 소스에 적혀 있다 |
+| 클래스 파일을 읽는 도구 | 컴파일한 뒤 | 클래스 파일에 남은 표시를 찾는다 | 클래스 파일에 남기도록 선언한 애너테이션 타입이 있다 |
+| 실행 중인 프로그램 | 실행 중 | `Class` 객체에서 표시를 찾아 그에 따라 일한다 | 실행 중에 읽을 수 있게 선언한 애너테이션 타입이 있다 |
 
-| 읽는 쪽 | 예 | 언제 | 왜 그 시점인가 |
-|:--------|:---|:-----|:---------------|
-| 컴파일러 | `@Override`, `@SuppressWarnings` | 컴파일 중 검사, 경고 제어 | 소스만 보면 되는 검사라 실행까지 갈 이유가 없다 |
-| 애너테이션 프로세서(컴파일러에 끼우는 도구) | MapStruct, Lombok의 `@Getter` | 컴파일 중 코드 생성 | 생성된 코드도 함께 컴파일되어야 하므로 컴파일 안에서 끝낸다 |
-| 실행 중인 프레임워크(리플렉션) | JUnit의 `@Test`, JPA의 `@Entity`, 스프링의 `@Autowired` | 실행 중 동작 결정 | 어떤 클래스가 모였는지는 실행 환경이 정해져야 안다 |
+### 컴파일러가 읽는 애너테이션
 
-### 3.2 표준 애너테이션
+`@Override`는 바로 아래의 메서드가 조상의 메서드를 오버라이딩한 것이라고 적는 애너테이션이다. 3절의 `Fruit`를 상속하면서 메서드 이름을 잘못 적은 클래스를 보자.
 
 ```java
-class Parent { void method() {} }
-class Child extends Parent {
-    @Override void method() {}   // OK
-    @Override void methd() {}
-    // 컴파일 오류: method does not
-    //   override or implement a method
-    //   from a supertype
+class Pear extends Fruit {
+  String nmae() {
+    return "pear";
+  }
 }
-```
-
-`@Override`는 "재정의할 의도"를 컴파일러에게 알린다. 없어도 재정의는 되지만, 이름이나 매개변수를 잘못 적으면 재정의가 아니라 **새 메서드**가 되어 조용히 넘어간다. 재정의는 이름과 매개변수 목록이 맞아야 하는데, 그 실수를 컴파일러가 잡게 하는 것이 이 애너테이션의 전부다.
-
-`@Deprecated`는 쓰지 말라는 표시다. Java 9부터 언제부터인지(`since`)와 제거될 예정인지(`forRemoval`)를 적을 수 있고, `Thread.stop()`에는 `@Deprecated(since="1.2", forRemoval=true)`가 붙어 있다. `@SuppressWarnings`는 컴파일러 경고를 끈다. 1.4절의 타입 토큰 예처럼 작성자가 안전을 확인한 자리에 범위를 최소로 붙인다.
-
-| 경고 이름 | 뜻 | 왜 경고인가 |
-|:----------|:---|:------------|
-| `unchecked` | 검사되지 않은 형변환과 호출. 지네릭스 | 소거 때문에 컴파일러가 안전을 확인할 수 없다 |
-| `rawtypes` | 원시 타입 사용 | 힙 오염의 통로다(1.4절) |
-| `deprecation` | `@Deprecated` 요소 사용 | 쓰지 말라고 표시된 API에 기대고 있다 |
-| `removal` | 제거 예정(`forRemoval=true`) 요소 사용 | 이후 버전에서 컴파일이 깨질 수 있다 |
-
-`@FunctionalInterface`는 이 인터페이스의 추상 메서드가 하나로 모여 람다식 하나로 구현할 수 있음을 컴파일러에게 검사받는다. `equals()`처럼 `Object`의 `public` 메서드를 다시 선언한 것은 세지 않는다. 별개의 추상 메서드를 하나 더 추가하면 "multiple non-overriding abstract methods found"로 컴파일이 실패하므로, 람다식이 들어갈 자리를 누군가 실수로 깨는 일을 막는다. `@SafeVarargs`는 1.4절의 지네릭 가변 인자 경고를 작성자 책임으로 끄는 것이다. 가변 인자 생성자와, 재정의될 수 없는 `static`, `final`, `private`(Java 9) 가변 인자 메서드에만 붙일 수 있다. 자손이 안전하지 않은 구현으로 바꿀 수 있으면 보증이 무의미하기 때문이다.
-
-### 3.3 애너테이션의 정체와 메타 애너테이션
-
-```java
-@Target(ElementType.METHOD)
-@Retention(RetentionPolicy.RUNTIME)
-@interface TestInfo {
-    String author() default "unknown";
-    String date();   // 없으면 필수
-    int version() default 1;
-    String[] tags() default {};
-}
-
-@TestInfo(author = "홍길동",
-          date = "2024-01-15",
-          tags = {"service", "api"})
-public void testMethod() {}
-```
-
-`@interface`로 선언하는 애너테이션은 실제로 `java.lang.annotation.Annotation`을 상속한 **인터페이스**다. 셋째 원리의 뒷반쪽이다. 요소는 매개변수 없는 추상 메서드이고, 기본값이 없는 요소는 붙일 때 반드시 채워야 한다. 실행 중에 `getAnnotation()`으로 받는 객체는 이 인터페이스의 구현 객체이고(OpenJDK는 `java.lang.reflect.Proxy`로 만든 동적 프록시를 쓴다), 요소 메서드를 부르면 붙일 때 적은 값이나 기본값을 돌려준다.
-
-요소 타입은 기본형, `String`, `Class`, 열거형, 다른 애너테이션, 그리고 이들의 1차원 배열로 제한된다. `Integer`나 `List<String>`은 "invalid type for annotation interface element"로 막힌다. 값이 컴파일 시점에 정해져 클래스 파일에 기록되어야 하기 때문이다. 그래서 요소 타입마다 쓸 수 있는 값의 형식도 정해져 있다. 기본형과 `String`은 상수식, `Class`는 `String.class` 같은 클래스 리터럴, 열거형은 상수 이름이다. `null`은 어느 형식에도 해당하지 않아 값이 될 수 없다(`default null`은 "element value must be a constant expression"). 이름이 `value`인 요소 하나만 채울 때는(나머지 요소에는 기본값이 있어야 한다) `@Test("이름")`처럼 요소 이름을 생략할 수 있다.
-
-애너테이션을 정의할 때 붙이는 애너테이션을 메타 애너테이션이라 한다. 둘이 중요하다.
-
-`@Target`은 붙일 수 있는 자리다. `TYPE`(클래스, 인터페이스, 열거형), `FIELD`, `METHOD`, `PARAMETER`, `CONSTRUCTOR`, `LOCAL_VARIABLE`, `ANNOTATION_TYPE`, `PACKAGE`가 있고, Java 8이 `TYPE_PARAMETER`와 `TYPE_USE`를 더해 `List<@NonNull String>`처럼 타입이 쓰이는 자리에도 붙일 수 있게 했다. 모듈(`MODULE`)과 레코드 구성 요소(`RECORD_COMPONENT`)도 있다. `@Target`을 생략하면 모든 선언에 붙일 수 있지만, 타입이 쓰이는 자리에는 붙일 수 없다.
-
-`@Retention`은 애너테이션이 **어디까지 살아남는가**다.
-
-```text
-SOURCE   소스에만
-  │      @Override
-  ▼
-CLASS    클래스 파일까지 (기본값)
-  │      바이트코드 도구용
-  ▼
-RUNTIME  실행 중에도
-         리플렉션으로 읽힌다
-         @Deprecated
-```
-
-| 정책 | 남는 곳 | 예 | 왜 |
-|:-----|:--------|:---|:---|
-| `SOURCE` | 소스에만. 컴파일러가 읽고 버린다 | `@Override`, `@SuppressWarnings` | 컴파일러가 쓰고 나면 더 필요한 곳이 없다 |
-| `CLASS` | 클래스 파일까지. 리플렉션으로는 보이지 않는다. **기본값** | 바이트코드 도구용 | 파일을 읽는 도구에는 보이되 실행 중에는 내놓지 않는 절충이다 |
-| `RUNTIME` | 클래스 파일에 남고, 실행 중 리플렉션으로도 읽힌다 | `@Deprecated`, `@FunctionalInterface`, 프레임워크 애너테이션 | 프레임워크는 실행 중에 읽어야 동작을 정한다 |
-
-이 표는 클래스, 필드, 메서드 같은 선언에 붙인 경우다. 지역 변수 선언에 붙인 애너테이션은 보존 정책과 상관없이 클래스 파일에 남지 않는다. `@Override`가 실행 중에 남아 있을 이유가 없고, 프레임워크가 읽어야 하는 것은 남아 있어야 한다. 직접 만든 애너테이션에서 가장 흔한 실수가 `@Retention`을 빼먹는 것이다. 기본값이 `CLASS`라서 클래스 파일에는 들어가지만 `isAnnotationPresent()`는 `false`를 돌려주고, 프레임워크는 아무 일도 하지 않는다. 컴파일 오류도 실행 오류도 없다.
-
-나머지 셋은 쓰임이 좁다. `@Documented`는 Javadoc에 포함시킨다. `@Inherited`는 클래스에 붙인 애너테이션을 자손 클래스가 물려받게 하는데, 클래스끼리의 상속에만 적용된다. 메서드에 붙은 것이나 구현한 인터페이스에 붙은 것은 물려받지 않는다. `@Repeatable`(Java 8)은 같은 애너테이션을 여러 번 붙일 수 있게 하는데, 실제로는 컴파일러가 배열을 가진 컨테이너 애너테이션 하나로 감싸므로 컨테이너 타입을 함께 정의해야 한다. 컨테이너의 `value()`는 반복할 애너테이션의 배열이어야 하고, 컨테이너의 보존 기간은 반복할 애너테이션보다 짧으면 안 된다.
-
-```java
-@Repeatable(ToDos.class)
-@Retention(RetentionPolicy.RUNTIME)
-@interface ToDo { String value(); }
-
-@Retention(RetentionPolicy.RUNTIME)
-@interface ToDos { ToDo[] value(); }
-// 컨테이너
-
-@ToDo("기능 구현")
-@ToDo("테스트 작성")
-class MyClass {}
-// 실제로는 @ToDos({@ToDo("기능 구현"),
-//               @ToDo("테스트 작성")})
-
-MyClass.class
-    .getAnnotationsByType(ToDo.class);
-// ToDo 둘
-MyClass.class
-    .getAnnotation(ToDo.class);
-// null. 컨테이너에 싸여 있다
-```
-
-### 3.4 직접 만들고 리플렉션으로 읽기
-
-```text
-소스의 @Test
-   │ RUNTIME이면 실행 중에도 남는다
-   ▼
-Class 객체
-   │ getDeclaredMethods()
-   │ getAnnotation(Test.class)
-   ▼
-invoke()  ← 애너테이션이 붙은 것만 실행
 ```
 
 ```java
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-@interface Test {
-    String value() default "";
-}
-
-class TestRunner {
-    @Test("첫 번째")
-    public void t1() {
-        System.out.println("t1 실행");
-    }
-    @Test
-    public void t2() {
-        System.out.println("t2 실행");
-    }
-    public void normal() {
-        System.out.println("일반");
-    }
-}
-
-static void run(Object target)
-        throws Exception {
-    Method[] ms = target.getClass()
-        .getDeclaredMethods();
-    for (Method m : ms) {
-        Test t =
-            m.getAnnotation(Test.class);
-        if (t == null) continue;
-        System.out.println(
-            "실행: " + m.getName()
-            + " " + t.value());
-        m.invoke(target);
-    }
-}
-run(new TestRunner());
-// 실행: t1 첫 번째
-// t1 실행
-// 실행: t2
-// t2 실행
-// (메서드 순서는 보장되지 않는다)
+Fruit f = new Pear();
+String n = f.name();
+// n은 "fruit"
 ```
 
-이 구조가 테스트 프레임워크의 뼈대다. `Class` 객체로 메서드 목록을 얻고, 애너테이션이 붙은 것만 골라 부른다. `getDeclaredMethods()`가 돌려주는 순서는 명세가 정하지 않으므로 실행 순서에 기대면 안 된다. JPA가 `@Entity`와 `@Id`를 보고 테이블 매핑을 만드는 것도, 스프링이 `@Component`가 붙은 클래스를 찾아 빈으로 등록하는 것도 같은 생각이다. 프레임워크가 "설정 없이" 동작하는 것처럼 보이는 이유는 설정이 없어서가 아니라 설정이 코드 옆에 애너테이션으로 붙어 있고, 프레임워크가 시작할 때 그것을 읽기 때문이다.
+`Pear`는 컴파일된다. `nmae()`는 오버라이딩이 아니라 새 메서드의 선언이기 때문이다. `name()`은 `Fruit`의 것이 그대로 불린다. 오버라이딩하려 했다는 것은 프로그래머만 아는 사실이다. `@Override`를 붙이면 그 사실이 선언에 적힌다.
 
-리플렉션은 공짜가 아니다. 메서드 목록을 복사해 받고, 접근 검사를 거쳐 간접적으로 호출하므로 일반 호출보다 비용이 든다. 그래서 프레임워크는 대개 시작할 때 한 번 읽어 결과를 캐시해 둔다. 아예 컴파일 시점에 처리하는 쪽이 애너테이션 프로세서다. MapStruct는 컴파일 중에 매퍼 구현 클래스를 새 소스 파일로 만든다. Lombok의 `@Getter`는 이미 있는 클래스에 getter를 넣는데, 표준 프로세서 API는 새 파일을 만드는 것만 허락하므로 컴파일러 내부 API를 건드려 이 일을 한다. 어느 쪽이든 실행 중에는 애너테이션이 필요 없어서 Lombok의 `@Getter`는 `SOURCE`다.
+```java
+class Plum extends Fruit {
+  @Override
+  // 오류: 조상에 nmae()가 없다
+  String nmae() {
+    return "plum";
+  }
+}
+```
+
+컴파일러는 `@Override`가 붙은 `nmae()`가 조상의 메서드를 오버라이딩하는지 검사한다. `Fruit`에 그런 메서드가 없으므로 오류로 다룬다. 첫째 원리다. `@Override`는 실행되는 코드를 바꾸지 않는다. 이름을 바르게 적은 메서드는 `@Override`가 있든 없든 똑같이 오버라이딩한다.
+
+`@Deprecated`는 붙은 것을 쓰지 말라고 알리는 표시다. 아래의 `OldBox.size()`를 다른 클래스에서 부르는 코드는 컴파일되고 실행된다. 컴파일러는 그 호출에 경고를 낸다.
+
+```java
+class OldBox {
+  @Deprecated
+  static int size() {
+    return 3;
+  }
+}
+```
+
+```java
+int n = OldBox.size();
+// n은 3
+```
+
+`@SuppressWarnings`는 붙은 선언 안에서 난 경고 가운데 괄호 안에 적은 종류의 것을 내지 않게 한다. 4절의 `Loose`에 붙이면 형변환의 경고가 나오지 않는다.
+
+```java
+class Loose {
+  @SuppressWarnings("unchecked")
+  static <T> T as(Object o) {
+    return (T) o;
+  }
+}
+```
+
+경고가 나오지 않을 뿐 컴파일러가 검사하지 못했다는 사실은 그대로다. `Integer n = Loose.as("kim")`은 이 애너테이션을 붙인 뒤에도 실행하면 `ClassCastException`이 난다.
+
+| 애너테이션 | 붙이는 곳 | 컴파일러가 하는 일 | 왜 |
+|:----|:----|:----|:---|
+| `@Override` | 메서드 | 붙은 메서드가 조상의 메서드를 오버라이딩하는지 검사한다 | 오버라이딩하려 했다는 사실을 선언에 적었다 |
+| `@Deprecated` | 클래스, 메서드, 필드 같은 선언 | 붙은 것을 쓰는 코드에 경고를 낸다. 같은 클래스 안에서 쓰는 자리처럼 경고가 없는 자리도 있다 | 쓰지 말라는 것을 쓰는 쪽에 알린다 |
+| `@SuppressWarnings` | 클래스, 메서드, 변수 같은 선언 | 그 선언 안에서 적어 준 종류의 경고를 내지 않는다 | 어느 종류의 경고를 내지 않을지를 선언에 적는다. 코드가 하는 일은 달라지지 않는다 |
+
+세 애너테이션은 `java.lang` 패키지에 있어서 `import` 없이 쓴다.
 
 ---
 
-## 4. 실전 예제
+## 9. 애너테이션 타입을 선언하고 읽기
 
-### 4.1 지네릭 유틸리티
+### 애너테이션 타입의 선언
 
-```java
-class GenericUtils {
-    static <T> T orElse(T v, T def) {
-        return v != null ? v : def;
-    }
-
-    static <T> List<T> filter(
-            List<T> list,
-            Predicate<? super T> test) {
-        List<T> out = new ArrayList<>();
-        for (T item : list) {
-            if (test.test(item)) {
-                out.add(item);
-            }
-        }
-        return out;
-    }
-}
-
-GenericUtils.orElse(null, "기본값");
-// "기본값"
-GenericUtils.filter(List.of(1, 2, 3, 4),
-                    n -> n % 2 == 0);
-// [2, 4]
-
-Predicate<Object> notNull =
-    Objects::nonNull;
-List<String> ss =
-    Arrays.asList("a", null, "b");
-GenericUtils.filter(ss, notNull);
-// [a, b]. super 덕분
-```
-
-`filter`의 `Predicate<? super T>`가 PECS의 Consumer다. `T`를 받아 소비하는 자리이므로 `Predicate<Object>`처럼 더 넓은 것을 넘겨도 된다. Producer 쪽 예는 1.5절의 `sum`이다.
-
-### 4.2 열거형으로 상태 관리
-
-2.4절의 두 번째 `OrderStatus`, 즉 `switch` 식으로 전이를 판정하는 열거형에 설명과 최종 상태 판정을 더한다. `canGoTo()`는 그대로 두고 지면에서만 생략한다.
+애너테이션을 붙이려면 그 타입이 선언되어 있어야 한다. 애너테이션 타입은 `@interface`로 선언한다. `@Retention`과 `RetentionPolicy`는 `java.lang.annotation` 패키지에 있다. 이 절의 선언은 `import java.lang.annotation.*;`가 있다고 본다.
 
 ```java
-enum OrderStatus {
-    PENDING("주문 접수"),
-    CONFIRMED("주문 확인"),
-    SHIPPED("배송 중"),
-    DELIVERED("배송 완료"),
-    CANCELLED("주문 취소");
+import java.lang.annotation.*;
 
-    private final String desc;
-    OrderStatus(String desc) {
-        this.desc = desc;
-    }
-    public String getDesc() {
-        return desc;
-    }
-
-    public boolean isFinal() {
-        return this == DELIVERED
-            || this == CANCELLED;
-    }
-
-    // canGoTo()는 2.4절의
-    // switch 식 버전 그대로(생략)
+@Retention(RetentionPolicy.RUNTIME)
+@interface Cold {
+  int max() default 5;
 }
-
-OrderStatus s = OrderStatus.SHIPPED;
-s.getDesc();   // 배송 중
-s.isFinal();   // false
-s.canGoTo(OrderStatus.CANCELLED);
-// false. 배송 중엔 취소 불가
 ```
 
-상태의 이름, 설명, 전이 규칙이 한 타입 안에 있고, 잘못된 상태는 컴파일 오류이며, 상태를 추가하면 `switch` 식이 빠진 자리를 알려 준다. 이 장의 첫째 원리 그대로다.
+```java
+@Cold(max = 2)
+class Crate {
+}
+
+@Cold
+class Pack {
+}
+
+class Tray {
+}
+```
+
+`Cold`는 애너테이션 타입이고, `Crate` 위의 `@Cold(max = 2)`는 그 타입의 애너테이션이다. `Cold`의 본문에 적은 `max()`를 요소라 한다. 요소는 매개변수가 없는 메서드의 모습으로 선언한다. 붙일 때에는 괄호 안에 `max = 2`처럼 요소의 이름과 값을 적는다. `default`로 기본값을 둔 요소는 적지 않아도 되고, 적을 요소가 없으면 괄호도 뺀다. `Cold`의 선언 위에 붙인 `@Retention(RetentionPolicy.RUNTIME)`은 `Cold` 타입의 애너테이션을 실행 중에 읽을 수 있게 남겨 두라는 뜻이다.
+
+### 실행 중에 읽기
+
+`Class` 객체의 `getAnnotation`은 그 클래스에 붙은 애너테이션을 찾는다. 찾을 애너테이션의 타입은 `Cold.class`처럼 `Class` 객체로 넘긴다.
+
+```java
+Cold c = Crate.class
+    .getAnnotation(Cold.class);
+int max = c.max();
+// max는 2
+Cold d = Pack.class
+    .getAnnotation(Cold.class);
+int def = d.max();
+// def는 5
+Cold e = Tray.class
+    .getAnnotation(Cold.class);
+boolean none = e == null;
+// none은 true
+boolean isCold = c instanceof Cold;
+// isCold는 true
+boolean itf = Cold.class.isInterface();
+// itf는 true
+```
+
+`@interface`로 선언한 `Cold`는 인터페이스다. `Class` 객체의 `isInterface()`는 그 객체가 나타내는 타입이 인터페이스인지를 알려 주는데, `Cold.class`에서는 참이다. 애너테이션 타입은 모두 `java.lang.annotation.Annotation` 인터페이스의 자손이고, 선언에 `extends`는 적지 않는다.
+
+`getAnnotation`이 돌려주는 것은 `Cold`를 구현한 객체의 참조이고, `max()`를 부르면 붙일 때 적은 값이나 기본값을 돌려준다. 그 클래스에 `Cold` 타입의 애너테이션이 붙어 있지 않으면 `null`을 돌려준다. 셋째 원리다.
+
+`@Cold(max = 2)`를 붙였다고 `Crate`가 하는 일이 달라지지는 않는다. 이 프로그램에서 일이 일어나는 것은 `getAnnotation`으로 읽어서 `max()`의 값에 따라 무엇인가를 하는 코드가 있을 때다. 메서드나 필드의 선언에 붙은 애너테이션도, 그 선언을 나타내는 객체에서 같은 이름의 메서드로 찾는다.
+
+### 요소의 타입과 값
+
+요소의 타입으로 쓸 수 있는 것은 기본형, `String`, `Class`, 열거형, 다른 애너테이션 타입, 그리고 이들을 요소로 하는 1차원 배열이다. 기본형과 `String`인 요소의 값에는 컴파일할 때 값이 정해지는 상수식을 적는다. `Class`인 요소에는 `Crate.class`처럼 적고, 열거형인 요소에는 그 열거형의 상수를 적는다. 메서드를 불러서 얻은 값과 `null`은 적을 수 없다. 애너테이션은 컴파일러가 읽거나 클래스 파일에 적어 두는 것이어서, 값이 컴파일할 때 정해져 있어야 한다.
+
+요소의 이름이 `value`이고 그 요소의 값 하나만 적을 때에는 이름을 빼고 값만 적을 수 있다.
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@interface Label {
+  String value();
+}
+
+@Label("gift")
+class Gift {
+}
+```
+
+```java
+Label l = Gift.class
+    .getAnnotation(Label.class);
+String v = l.value();
+// v는 "gift"
+```
+
+`@Label("gift")`는 `@Label(value = "gift")`와 같다. `@Retention(RetentionPolicy.RUNTIME)`도 이 방식으로 적은 것이다. `Retention`의 `value` 요소의 타입이 열거형 `RetentionPolicy`이고, `RUNTIME`은 그 상수다. 기본값이 없는 요소를 빠뜨리거나, 없는 요소의 이름을 적거나, 타입이 맞지 않는 값을 적으면 컴파일되지 않는다.
+
+```java
+@Label
+// 오류: value의 값이 없다
+class Wrap {
+}
+```
+
+```java
+@Cold(max = "two")
+// 오류: String은 int가 아니다
+class Bin {
+}
+```
+
+애너테이션의 요소에도 첫째 원리가 닿는다. 요소의 이름과 타입을 선언에 적었으므로, 붙이는 자리에서 컴파일러가 검사한다.
+
+### 어디까지 남는가
+
+애너테이션 타입의 선언에 붙이는 애너테이션이 있다. `@Retention`은 그 타입의 애너테이션이 어디까지 남는지를 정한다. 클래스나 메서드나 필드의 선언에 붙인 애너테이션은 다음과 같이 남는다.
+
+| `RetentionPolicy`의 상수 | 남는 곳 | 읽을 수 있는 쪽 | 왜 |
+|:----|:----|:----|:---|
+| `SOURCE` | 소스까지. 클래스 파일에 적히지 않는다 | 컴파일러 | 컴파일할 때에만 쓰는 표시다. `@Override`가 이렇게 선언되어 있다 |
+| `CLASS` | 클래스 파일까지 | 컴파일러, 클래스 파일을 읽는 도구 | `@Retention`을 붙이지 않은 애너테이션 타입이 이렇게 다루어진다 |
+| `RUNTIME` | 클래스 파일에 적히고 실행 중에도 읽힌다 | 컴파일러, 클래스 파일을 읽는 도구, 실행 중인 프로그램 | `getAnnotation`이 찾는 것은 이렇게 선언한 타입의 애너테이션이다 |
+
+`@Retention`을 붙이지 않고 선언한 타입의 애너테이션은 실행 중에 찾을 수 없다.
+
+```java
+@interface Plain {
+}
+
+@Plain
+class Sack {
+}
+```
+
+```java
+Plain p = Sack.class
+    .getAnnotation(Plain.class);
+boolean none = p == null;
+// none은 true
+```
+
+`Sack`에 `@Plain`을 붙였고 컴파일도 되었는데, `getAnnotation`은 `null`을 돌려준다. `Plain`이 실행 중에 읽을 수 있게 남도록 선언되지 않았기 때문이다. 오류도 경고도 없다. 붙어 있지 않은 것과 같은 답이 나올 뿐이다. 1절에서 배달원이 읽어야 하는 꼬리표를 입구에서 떼도록 정해 둔 것과 같다. 애너테이션은 읽는 쪽에 닿을 때까지 남아 있어야 읽힌다. 셋째 원리다.
+
+### 어디에 붙일 수 있는가
+
+`@Target`은 그 타입의 애너테이션을 어느 선언에 붙일 수 있는지를 정한다. 괄호 안에는 열거형 `ElementType`의 상수를 적는다.
+
+```java
+@Target(ElementType.METHOD)
+@interface Slow {
+}
+
+class Cart {
+  @Slow
+  void move() {
+  }
+}
+```
+
+```java
+@Slow
+// 오류: 메서드에만 붙일 수 있다
+class Truck {
+}
+```
+
+| `ElementType`의 상수 | 붙일 수 있는 곳 | 왜 |
+|:----|:----|:---|
+| `TYPE` | 클래스, 인터페이스, 열거형, 애너테이션 타입의 선언 | 타입을 선언하는 자리다 |
+| `FIELD` | 필드의 선언. 열거형의 상수도 든다 | 열거형의 상수는 그 클래스의 변수다 |
+| `METHOD` | 메서드의 선언 | `@Override`가 이렇게 선언되어 있다 |
+| `PARAMETER` | 매개변수의 선언 | 매개변수마다 표시를 달리할 수 있다 |
+| `CONSTRUCTOR` | 생성자의 선언 | 생성자는 메서드와 따로 센다 |
+| `LOCAL_VARIABLE` | 지역 변수의 선언 | 메서드 안의 선언에도 붙인다. 지역 변수에 붙인 것은 클래스 파일에 남지 않는다 |
+
+여러 곳에 붙일 수 있게 하려면 `@Target({ElementType.TYPE, ElementType.METHOD})`처럼 중괄호 안에 상수를 늘어놓는다. `Target`의 `value` 요소의 타입이 `ElementType`의 배열이기 때문이다. 값이 하나일 때에는 중괄호를 뺄 수 있다. 붙일 수 없는 곳에 붙인 애너테이션은 컴파일러가 오류로 다룬다. 붙일 곳을 선언에 적었으므로 컴파일러가 검사한다. 첫째 원리다.
+
+`getAnnotation`은 클래스에 붙은 애너테이션을 그 클래스의 자손 클래스에서는 찾아 주지 않는다. 실행 중에 읽을 수 있는 애너테이션 타입의 선언에 `@Inherited`를 붙이면, 찾는 클래스에 그 타입의 애너테이션이 없을 때 조상 클래스를 따라 올라가며 찾는다. 구현한 인터페이스에 붙은 것은 찾지 않는다.
+
+```java
+class SubCrate extends Crate {
+}
+```
+
+```java
+Cold c = SubCrate.class
+    .getAnnotation(Cold.class);
+boolean none = c == null;
+// none은 true
+```
+
+| 애너테이션 타입의 선언에 붙이는 것 | 정하는 것 | 붙이지 않으면 | 왜 |
+|:----|:----|:----|:---|
+| `@Retention` | 어디까지 남는지 | 클래스 파일까지 남고 실행 중에는 찾을 수 없다 | 읽는 쪽에 닿을 때까지 남아 있어야 읽힌다 |
+| `@Target` | 어느 선언에 붙일 수 있는지 | 클래스, 필드, 메서드, 매개변수 같은 선언에 붙일 수 있다 | 붙일 곳을 적어 두면 컴파일러가 검사한다 |
+| `@Inherited` | 클래스에 붙인 것을 자손 클래스에서도 찾는지 | 붙인 그 클래스에서만 찾는다 | 애너테이션은 붙인 선언의 것이다 |
+
+---
+
+## 10. 실행을 따라가기
+
+과일 상자와 크기와 꼬리표를 한 프로그램에 모았다.
+
+```java
+// Shop.java
+import java.lang.annotation.*;
+import java.util.*;
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface Cold {
+  int max() default 5;
+}
+
+enum Size {
+  SMALL(3), LARGE(10);
+
+  private final int kg;
+
+  Size(int kg) {
+    this.kg = kg;
+  }
+
+  int kg() {
+    return kg;
+  }
+}
+
+class Fruit {
+  String name() {
+    return "fruit";
+  }
+}
+
+@Cold(max = 2)
+class Apple extends Fruit {
+  @Override
+  String name() {
+    return "apple";
+  }
+}
+
+class Box<T> {
+  private T item;
+
+  void put(T x) {
+    item = x;
+  }
+
+  T take() {
+    return item;
+  }
+}
+
+public class Shop {
+  static String label(
+      Box<? extends Fruit> box) {
+    return box.take().name();
+  }
+
+  public static void main(
+      String[] args) {
+    Box<Apple> apples = new Box<>();
+    apples.put(new Apple());
+    String label = label(apples);
+    Box<String> notes = new Box<>();
+    boolean same = apples.getClass()
+        == notes.getClass();
+    Map<Size, Integer> stock =
+        new EnumMap<>(Size.class);
+    stock.put(Size.LARGE, 1);
+    stock.put(Size.SMALL, 4);
+    int kg = 0;
+    for (Size s : stock.keySet()) {
+      kg += s.kg() * stock.get(s);
+    }
+    Cold cold = Apple.class
+        .getAnnotation(Cold.class);
+    String line = label
+        + " " + same
+        + " " + stock
+        + " " + kg
+        + " " + cold.max();
+    System.out.println(line);
+  }
+}
+```
+
+`main`이 하는 일을 차례대로 따라가면 이렇다.
+
+| 차례 | 식 | 하는 일 | 그 뒤의 모습 | 왜 |
+|:----|:----|:----|:----|:---|
+| 1 | `apples.put(new Apple())` | `Apple` 객체의 참조를 상자에 넣는다 | 상자의 `item`이 그 객체를 가리킨다 | 컴파일러는 `Box<Apple>`의 `put`이 `Apple`을 받는 것으로 검사한다 |
+| 2 | `label(apples)` | `Box<Apple>`을 `Box<? extends Fruit>` 타입의 매개변수로 넘긴다. 꺼낸 것을 `Fruit`로 다루어 `name()`을 부른다 | `label`은 `"apple"`이다 | `label`은 꺼내기만 한다. 불리는 `name()`은 객체의 클래스인 `Apple`의 것이다 |
+| 3 | `apples.getClass() == notes.getClass()` | 두 상자 객체의 클래스를 견준다 | `same`은 `true`다 | 두 객체는 같은 `Box` 클래스의 객체이고, 타입 인자는 객체에 없다 |
+| 4 | `new EnumMap<>(Size.class)` | `Size`의 상수를 키로 쓰는 맵을 만든다 | `stock`은 비어 있다 | 타입 인자는 객체에 적히지 않으므로 키의 열거형을 `Class` 객체로 따로 받는다 |
+| 5 | `stock.put(Size.LARGE, 1)`, `stock.put(Size.SMALL, 4)` | 상수를 키로, 박싱한 정수를 값으로 넣는다 | `stock`은 `{SMALL=4, LARGE=1}`이다 | `EnumMap`은 키를 넣은 차례가 아니라 선언의 차례로 둔다 |
+| 6 | `kg += s.kg() * stock.get(s)` | 키마다 그 상수의 `kg` 필드의 값과 맵의 값을 곱해 더한다 | `kg`는 3 곱하기 4에 10 곱하기 1을 더한 22다 | 상수는 객체이고 저마다 필드의 값을 가진다 |
+| 7 | `Apple.class.getAnnotation(Cold.class)` | `Apple` 클래스에 붙은 `Cold`를 찾는다 | `cold.max()`는 2다 | `Cold`는 실행 중에 읽을 수 있게 선언되어 있고, 돌려받은 것은 `Cold`를 구현한 객체다 |
+| 8 | `label + " " + same + ...` | 다섯 값을 빈칸으로 잇는다 | `line`은 `"apple true {SMALL=4, LARGE=1} 22 2"`이다 | 맵은 `toString()`이 돌려준 문자열로 이어진다 |
+
+세 원리가 이 프로그램에 모두 들어 있다. `apples`의 타입을 `Box<Apple>`이라고 적었으므로 `apples.put("kim")`은 컴파일되지 않고, `stock`의 키의 타입을 `Size`라고 적었으므로 문자열이나 정수를 키로 넣는 코드도 컴파일되지 않는다. 아는 사실을 선언에 적어서 컴파일러가 검사하게 했다. `apples`와 `notes`가 가리키는 두 객체의 클래스가 같은 것과, `EnumMap`을 만들 때 `Size.class`를 넘기는 것은 타입 인자가 객체에 적히지 않기 때문이다. `Size.SMALL`이 `kg()`로 3을 돌려주는 것은 상수가 `Size` 클래스의 객체이기 때문이고, `cold.max()`를 부를 수 있는 것은 `Cold`가 인터페이스이고 `getAnnotation`이 그것을 구현한 객체를 돌려주기 때문이다. `Cold`의 선언에서 `@Retention(RetentionPolicy.RUNTIME)`을 빼면 `getAnnotation`은 `null`을 돌려주고, `cold.max()`에서 `NullPointerException`이 난다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| 세 기능의 공통점 | 아는 것을 코드에 적고 컴파일러가 검사 | 실행 시점 오류를 컴파일 시점으로 |
-| 지네릭스 | 타입을 매개변수로 | 형변환과 그 실수를 컴파일러에게 넘긴다 |
-| 타입 소거 | JVM은 지네릭스를 모른다 | 기존 클래스 파일, 라이브러리, JVM과의 호환 |
-| 컴파일러의 일 | 검사, 소거, 형변환 삽입. 필요하면 브리지 메서드 | 실행되는 코드는 지네릭스 이전과 같은 모양이다 |
-| 제약들 | `List<int>`, `new T[]`, `T.class`, `static T` 불가 | 대부분 지워진 뒤에 말이 되지 않는다. `static`은 타입 인자와 무관하게 하나뿐이다 |
-| 원시 타입 | 힙 오염. 꺼내는 자리에서 예외 | 넣는 자리에는 검사할 정보가 없다 |
-| 타입 토큰 | `Class<T>`를 인자로 | 지워진 요소 타입을 실행 시점까지 들고 간다 |
-| 불공변 | `List<Integer>`는 `List<Number>`가 아니다 | 배열과 달리 실행 중 검사가 불가능하다 |
-| 와일드카드 | `? extends`는 읽기, `? super`는 쓰기 | 무엇이 들었는지 모르는 채로 안전한 연산만 |
-| `List<?>` | 요소 타입을 모르는 리스트. 원시 타입 대신 쓴다 | 검사를 끄지 않는다 |
-| PECS | Producer extends, Consumer super | 꺼내면 상한, 넣으면 하한 |
-| `Comparable<? super T>` | `T`가 정해진 자리에서 조상의 `compareTo`를 쓴다 | 자손은 `Comparable<자손>`이 아니다 |
-| 열거형 | `Enum`의 자손 클래스, 상수는 인스턴스 | 타입 안전, 이름, 인라이닝 없음 |
-| `==` 비교 | 안전하다 | 생성자, 리플렉션, `clone()`, 직렬화 모두 인스턴스를 늘리지 못한다 |
-| `ordinal()` | 저장·전송에 쓰지 않는다 | 상수를 끼워 넣으면 뒤가 밀린다. `name()`을 쓴다 |
-| `EnumSet` / `EnumMap` | 비트 벡터 / 배열 | 상수 개수와 순번이 정해져 있다 |
-| 상수별 몸체 | 익명 자손 클래스 | `switch` 대신 다형성. 몸체를 빠뜨리면 컴파일 오류 |
-| 애너테이션 | 선언 옆의 구조화된 메타데이터 | 주석, XML, 명명 관례는 컴파일러가 검사 못 한다 |
-| 애너테이션의 정체 | `Annotation`을 상속한 인터페이스. OpenJDK에서 실행 중 객체는 동적 프록시 | 요소 값은 컴파일 시점에 정해지는 형식만 쓸 수 있다 |
-| 읽는 쪽 셋 | 컴파일러, 프로세서, 리플렉션 | 애너테이션 자체는 아무 일도 하지 않는다 |
-| `@Retention` | 기본 `CLASS`. 프레임워크용은 `RUNTIME` | 빼먹으면 조용히 무시된다 |
-| `@Override` | 재정의 의도를 검사 | 시그니처 오타는 새 메서드가 되어 조용히 넘어간다 |
-| 리플렉션 처리 | `getDeclaredMethods` → `getAnnotation` → `invoke` | 테스트 프레임워크의 뼈대. 순서는 보장되지 않는다 |
+|:----|:----|:---|
+| 지네릭 클래스 | 타입 매개변수를 두고 선언한 클래스다. 쓰는 쪽이 타입 인자를 적는다 | 담을 것의 타입을 선언에 적으면 컴파일러가 넣는 것을 검사하고 꺼낸 것을 그 타입으로 다룬다 |
+| 타입 인자 | 기본형은 적을 수 없다. 타입 인자가 다르면 컴파일러에게는 다른 타입이다 | `T`를 쓴 필드와 매개변수는 타입을 지우면 참조를 담는 변수가 된다. 기본형 값은 래퍼 객체로 박싱해서 담는다. 컴파일러는 적어 둔 타입 인자로 검사한다 |
+| 상한 | `<T extends Fruit>`는 `T` 자리에 `Fruit`와 그 자손만 받는다 | 선언 안에서 `T` 타입의 변수를 `Fruit`로 다룰 수 있다 |
+| 지네릭 메서드 | 반환 타입 앞에 타입 매개변수를 적는다. 타입 인자는 호출마다 정해진다 | 컴파일러가 넘긴 인자의 타입과 결과를 받는 자리의 타입을 보고 타입 인자를 정한다 |
+| 타입 소거 | 컴파일러는 검사를 마치고 타입 인자를 지운다. 타입 매개변수는 맨 앞의 상한에서 타입 인자를 지운 타입으로 바뀌고, 형변환이 필요한 자리에는 컴파일러가 형변환을 넣는다 | 타입 인자는 객체에 적히지 않는다. `Box<String>`과 `Box<Integer>`의 객체는 같은 클래스의 객체다 |
+| 적을 수 없는 코드 | `new T()`, `new T[3]`, `Object` 타입의 `o`에 대한 `o instanceof T`, `static T` | 타입 매개변수만으로는 실행 중에 그 자리에 온 타입을 알아낼 수 없다. `static T`는 클래스에 하나뿐인 것에 쓰는 쪽마다 다른 타입을 쓰려 한다 |
+| 원시 타입 | 지네릭 클래스나 지네릭 인터페이스의 이름에 타입 인자를 붙이지 않고 쓴 타입이다. 이 타입의 변수로는 타입을 지운 뒤의 검사만 통과하면, 타입 인자에 맞지 않는 것을 넣는 코드도 경고와 함께 컴파일된다 | 타입 매개변수를 지운 타입으로만 검사한다. 잘못 넣은 것은 뒤에서 다른 타입으로 쓰는 자리의 형변환에서 드러날 수 있다 |
+| 배열과 지네릭 타입 | `Apple[]`은 `Fruit[]`로 다룰 수 있고, `Box<Apple>`은 `Box<Fruit>`로 다룰 수 없다 | 배열 객체는 요소의 타입을 알아서 넣을 때 스스로 검사한다. 상자 객체에는 타입 인자가 적혀 있지 않아 그러지 못하므로, 잘못 넣을 길이 생기는 대입을 컴파일러가 받아들이지 않는다 |
+| `Box<? extends Fruit>` | 타입 인자가 `Fruit`이거나 그 자손인 `Box`를 받는다. 꺼낸 것은 `Fruit`로 다루고, `null`이 아닌 것은 넣지 못한다 | 어느 과일의 상자인지 모른다 |
+| `Box<? super Apple>` | 타입 인자가 `Apple`이거나 그 조상인 `Box`를 받는다. `Apple`을 넣고, 꺼낸 것은 `Object`로 다룬다 | 어느 상자이든 `Apple`을 받지만 무엇이 나올지 모른다 |
+| `Box<?>` | 타입 인자가 무엇이든 받는다. 꺼낸 것은 `Object`로 다루고, `null`이 아닌 것은 넣지 못한다 | 원시 타입과 달리 `null`이 아닌 것을 넣는 코드가 컴파일되지 않는다 |
+| 열거형 | 가질 수 있는 값을 선언에 늘어놓은 타입이다. `enum`으로 선언한다 | 변수에는 그 열거형의 상수와 `null`만 들어간다 |
+| 열거형의 상수 | 열거형은 클래스이고 상수는 그 클래스의 객체를 가리키는 `public static final` 변수다 | 상수마다 객체가 하나뿐이어서 `==`로 견준다. 객체를 더 만들 수 없다 |
+| `name()`, `ordinal()` | 선언에 적은 이름과 선언에 적힌 차례를 돌려준다 | 순서 값은 상수의 자리가 바뀌면 달라진다 |
+| `values()`, `valueOf(name)` | 모든 상수의 배열과, 그 이름의 상수를 돌려준다 | 컴파일러가 열거형마다 넣어 주는 클래스 메서드다 |
+| `switch`와 열거형 | `switch` 식은 상수를 모두 적으면 `default` 없이 컴파일된다 | 가질 수 있는 값이 선언에 있어서 빠진 경우를 컴파일러가 찾는다 |
+| 열거형의 필드와 생성자 | 상수 뒤의 괄호 안은 생성자에 넘기는 인자다 | 상수는 객체여서 저마다 필드의 값을 가진다 |
+| 본문이 있는 상수 | 중괄호를 붙인 상수는 그 열거형의 자손인 익명 클래스의 객체다 | 상수마다 메서드의 본문을 달리한다 |
+| `EnumSet`, `EnumMap` | 한 열거형의 상수만 요소나 키로 담고, 선언의 차례로 돈다 | 상수는 수가 정해져 있고 순서 값이 붙어 있다 |
+| 애너테이션 | 선언에 붙이는 표시다. 스스로 아무 일도 하지 않는다 | 읽는 쪽이 일한다 |
+| `@Override` | 오버라이딩하려는 메서드에 붙인다. 이름이나 매개변수를 잘못 적어 오버라이딩이 되지 않으면 컴파일러가 오류로 다룬다 | 오버라이딩하려 했다는 사실을 선언에 적었다 |
+| `@interface` | 애너테이션 타입을 선언한다. 요소는 매개변수가 없는 메서드의 모습이다 | 애너테이션 타입은 인터페이스이고, 실행 중에 애너테이션을 찾으면 그것을 구현한 객체를 얻는다 |
+| `@Retention` | 클래스나 메서드나 필드의 선언에 붙인 애너테이션이 소스까지, 클래스 파일까지, 실행 중까지 가운데 어디까지 남는지를 정한다 | 읽는 쪽에 닿을 때까지 남아 있어야 읽힌다. 붙이지 않으면 실행 중에 찾을 수 없다 |
+| `@Target` | 애너테이션을 붙일 수 있는 선언의 종류를 정한다 | 붙일 수 없는 곳에 붙이면 컴파일되지 않는다 |
+| `getAnnotation` | `Class` 객체에서 그 클래스에 붙은 애너테이션을 찾는다. 없으면 `null`을 돌려준다 | 실행 중에 읽을 수 있게 선언한 타입의 것만 찾는다. `@Inherited`를 붙여 선언한 타입의 것은 조상 클래스에서도 찾는다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **타입 매개변수 / 타입 인자**: `Box<T>`의 `T` / `Box<String>`의 `String`. 자리와 그 자리를 채운 것
-- **지네릭 타입 호출**: 타입 인자를 채워 `Box<String>`처럼 쓰는 것
-- **상한**: `<T extends Fruit>`. 타입 인자가 될 수 있는 범위의 위쪽 경계. 인터페이스도 `extends`로 쓴다
-- **원시 타입(raw type)**: 타입 인자를 뺀 `List`. 지네릭스 이전 코드와의 호환용
-- **타입 소거**: 컴파일러가 타입 매개변수를 상한으로 바꿔 지우고 형변환을 끼워 넣는 것
-- **브리지 메서드**: 소거 뒤에도 인터페이스 약속을 지키려고 컴파일러가 만드는 `compareTo(Object)` 같은 메서드
-- **힙 오염**: 매개변수화된 타입의 변수가 그 타입이 아닌 객체를 가리키는 상태. 원시 타입과 지네릭 가변 인자가 통로
-- **타입 토큰**: 타입을 실행 시점까지 들고 가는 `Class<T>` 인자
-- **공변 / 불공변**: `String[]`을 `Object[]`로 볼 수 있다 / `List<String>`은 `List<Object>`가 아니다
-- **와일드카드**: `?`. 타입 인자를 모른 채 "어떤 타입 하나"를 뜻한다. `CAP#1`은 컴파일러가 그것에 붙인 이름
-- **PECS**: Producer extends, Consumer super. 꺼내는 쪽은 `? extends T`, 넣는 쪽은 `? super T`
-- **타입 안전 열거 패턴**: `private` 생성자와 `public static final` 인스턴스로 상수를 만드는 방법. `enum`의 전신
-- **순번(ordinal)**: 상수의 선언 순서 번호. 실행 중 계산에는 써도 저장과 전송에는 쓰지 않는다
-- **`EnumSet` / `EnumMap`**: 순번을 비트와 배열 인덱스로 쓰는 열거형 전용 컬렉션
-- **메타 애너테이션**: 애너테이션을 정의할 때 붙이는 애너테이션. `@Target`, `@Retention`, `@Repeatable`
-- **보존 정책(`@Retention`)**: 애너테이션이 소스에서만 쓰이는지, 클래스 파일에 남는지, 실행 중에도 읽히는지
-- **애너테이션 프로세서**: 컴파일 중에 애너테이션을 읽어 코드를 만드는 도구. MapStruct, Lombok
-- **리플렉션**: 실행 중에 `Class` 객체로 메서드와 애너테이션을 조사하고 호출하는 것
-- **동적 프록시**: 실행 중에 만들어지는 인터페이스 구현 객체. OpenJDK에서 `getAnnotation()`이 돌려주는 것이 이것이다
-- **마커 인터페이스**: `Serializable`처럼 메서드 없이 표시만 하는 인터페이스. 애너테이션 이전의 방법
+- **지네릭스**: 타입을 비워 두고 클래스와 인터페이스와 메서드를 선언하고, 쓰는 쪽에서 타입을 채우는 기능
+- **지네릭 클래스**: 타입 매개변수가 있는 클래스
+- **지네릭 메서드**: 자기만의 타입 매개변수가 있는 메서드
+- **타입 매개변수**: 지네릭 선언에서 쓰는 쪽이 정할 타입의 자리에 붙인 이름. `Box<T>`의 `T`
+- **타입 인자**: 타입 매개변수의 자리에 적는 타입이나 와일드카드. `Box<String>`의 `String`
+- **타입 추론**: 적지 않은 타입 인자를 컴파일러가 정하는 일
+- **상한**: 타입 매개변수나 와일드카드가 나타내는 타입을 어느 타입으로 다룰 수 있는지 정한 것. `extends` 뒤에 적는다. 타입 매개변수를 선언할 때 상한을 적지 않으면 `Object`가 상한이다
+- **타입 소거**: 컴파일러가 검사를 마친 뒤 타입 인자를 지우는 일
+- **원시 타입**: 지네릭 클래스나 지네릭 인터페이스의 이름에 타입 인자를 붙이지 않고 쓴 타입. 기본형을 가리키는 말이 아니다
+- **힙 오염**: 타입 인자를 적은 타입의 변수가 그 타입에 맞지 않는 객체를 가리키는 상태
+- **와일드카드**: 타입 인자의 자리에 적는 `?`. 타입 인자가 다른 여러 타입을 함께 받는다
+- **열거형**: 가질 수 있는 값을 선언에 늘어놓은 타입. 클래스의 한 종류다
+- **열거형의 상수**: 열거형의 선언에 늘어놓은 이름. 그 열거형의 객체를 가리킨다
+- **순서 값**: 열거형의 상수가 선언에 적힌 차례. `ordinal()`이 돌려준다
+- **`EnumSet`**: 한 열거형의 상수만 요소로 담는 `Set`
+- **`EnumMap`**: 한 열거형의 상수만 키로 쓰는 `Map`
+- **애너테이션**: 선언에 붙이는 표시. 컴파일러나 실행 중인 프로그램이 읽는다
+- **애너테이션 타입**: `@interface`로 선언한 인터페이스. 그 이름 앞에 `@`를 붙여 애너테이션을 적는다
+- **요소**: 애너테이션 타입의 선언에 적은, 매개변수가 없는 메서드 모습의 멤버. 애너테이션을 붙일 때 값을 적는다
+- **`@Retention`**: 애너테이션이 어디까지 남는지를 정하는 애너테이션
+- **`@Target`**: 애너테이션을 붙일 수 있는 선언의 종류를 정하는 애너테이션
 {{< /callout >}}
