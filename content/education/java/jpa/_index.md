@@ -14,7 +14,7 @@ ORM과 영속성 컨텍스트를 다룹니다.
 |:-----|:-----|
 | [JPA 소개](01-jpa-intro) | 옮겨 적는 코드, 매핑, 영속성 컨텍스트 |
 | [JPA 시작](02-jpa-start) | 엔티티 매핑, 엔티티 매니저, 트랜잭션, JPQL |
-| [영속성 컨텍스트](03-persistence-context) | 엔티티 매니저 |
+| [영속성 컨텍스트](03-persistence-context) | 같은 엔티티에 같은 객체, 변경 감지, 플러시, 범위 |
 | [엔티티 생명주기](04-entity-lifecycle) | 비영속, 영속, 준영속 |
 | [영속성 특징](05-persistence-features) | 1차 캐시, 쓰기 지연 |
 | [플러시](06-flush-and-detached) | 플러시, 병합 |
