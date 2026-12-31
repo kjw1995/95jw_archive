@@ -17,7 +17,7 @@ ORM과 영속성 컨텍스트를 다룹니다.
 | [영속성 컨텍스트](03-persistence-context) | 같은 엔티티에 같은 객체, 변경 감지, 플러시, 범위 |
 | [엔티티 생명주기](04-entity-lifecycle) | 비영속, 영속, 준영속, 삭제와 persist, merge, remove, detach |
 | [영속성 특징](05-persistence-features) | find와 쿼리가 돌려주는 객체, 쓰기 지연, SQL의 순서, 변경 감지 |
-| [플러시](06-flush-and-detached) | 플러시, 병합 |
+| [플러시](06-flush-and-detached) | 플러시가 하는 일과 일어나는 때, 플러시 모드, 떼어 내기, 병합 |
 | [엔티티 매핑](07-entity-mapping) | @Entity, 키 전략 |
 | [연관관계](08-various-relationships) | 다대일, 일대다, 다대다 |
 | [고급 매핑](09-advanced-mapping) | 상속, 복합 키 |
