@@ -12,7 +12,7 @@ ORM과 영속성 컨텍스트를 다룹니다.
 
 | 주제 | 설명 |
 |:-----|:-----|
-| [JPA 소개](01-jpa-intro) | ORM과 패러다임 불일치 |
+| [JPA 소개](01-jpa-intro) | 옮겨 적는 코드, 매핑, 영속성 컨텍스트 |
 | [JPA 시작](02-jpa-start) | 엔티티 매핑, CRUD |
 | [영속성 컨텍스트](03-persistence-context) | 엔티티 매니저 |
 | [엔티티 생명주기](04-entity-lifecycle) | 비영속, 영속, 준영속 |
