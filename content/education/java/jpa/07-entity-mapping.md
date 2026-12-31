@@ -1,641 +1,564 @@
 ---
 title: "Chapter 07. 엔티티 매핑"
+description: "필드 접근에서 엔티티의 인스턴스 필드는 빼겠다고 적지 않으면 저장 대상이고 적지 않은 이름과 저장 형식은 기본값으로 정해진다는 것, 기본 키의 값을 만드는 방법에 따라 행을 넣기 전에 값을 얻기도 하고 행을 넣어야 값을 얻기도 한다는 것, 매핑을 적는다고 테이블이 만들어지거나 바뀌지 않는다는 것을 바탕으로 엔티티 클래스의 조건, 필드와 컬럼의 매핑, enum을 저장하는 형식, 기본 키를 만드는 전략, 스키마 생성을 정리한다"
+summary: "매핑의 기본값, 엔티티 클래스의 조건, 필드와 컬럼, 기본 키를 만드는 전략, 스키마 생성"
 date: 2025-12-19
 weight: 7
 ---
 
-[Chapter 02](../02-jpa-start)에서 `@Entity`, `@Table`, `@Id`, `@Column`을 처음 봤다. 이 장은 그 매핑 어노테이션을 제대로 파고든다. 매핑이란 "객체 세계의 무엇을 테이블 세계의 무엇에 대응시킬지"를 JPA에게 알려 주는 선언이고, 그 선언에는 기본값과 함정이 있다. 어노테이션을 하나씩 외우는 대신 원리를 잡고 가면 기본값이 왜 그런지, 어떤 선택이 왜 위험한지가 보인다. 원리는 셋이다. 첫째, **어노테이션은 매핑을 켜는 스위치가 아니라 기본값을 바꾸는 수단이다.** 엔티티의 모든 필드는 아무 표시가 없어도 매핑되고, 빼고 싶을 때 오히려 `@Transient`가 필요하다. 기본값 중에는 `ORDINAL`이나 `AUTO`처럼 그대로 두면 위험한 것이 있어서, 이 장의 상당 부분은 "기본값이 무엇이고 왜 바꿔야 하는가"다. 둘째, **기본 키는 영속 상태의 열쇠다.** 1차 캐시의 키이자 동일성의 기준이므로 바뀌지 않는 값이어야 하고, 그 값을 **언제 아는가**가 쓰기 지연과 배치의 운명을 가른다. 기본 키 전략을 가장 길게 다루는 이유다. 셋째, **매핑 정보는 실행 중의 SQL과 DDL 생성, 두 곳에서 쓰이는데 속성마다 쓰이는 곳이 다르다.** `name`과 `updatable`은 SQL을 바꾸지만 `nullable`, `length`, `unique`는 DDL을 만들 때만 쓰인다. 어느 속성이 어느 쪽인지 알아야 "붙였는데 왜 안 되지"가 사라진다.
+엔티티 클래스에 `@Entity`와 `@Id`만 붙여도 객체가 테이블에 저장된다. 테이블의 이름도, 컬럼의 이름도, 어느 필드를 저장할지도 적지 않았는데 그렇다. 이 장의 예에서는 이런 일이 일어난다. 애노테이션을 붙이지 않은 enum 필드가 상수의 이름이 아니라 숫자로 저장된다. `persist`를 부른 자리에서 INSERT가 나가는 엔티티가 있고 커밋할 때 나가는 엔티티가 있다. 길이를 10으로 적은 필드에 그보다 긴 값이 그대로 저장된다. 세 일을 이해하려면 매핑에 적은 것과 적지 않아 기본값으로 정해진 것, 구현체가 정하는 것, 테이블에 실제로 있는 것을 나누어 보아야 한다. 매핑은 클래스와 테이블이 어떻게 대응하는지를 적은 정보다. JPA는 객체와 테이블 사이의 매핑을 적어 두면 그에 따라 객체를 테이블에 저장하고 꺼내 주는 자바의 표준이고, 명세대로 일하는 라이브러리를 구현체라 한다. 이 장은 매핑에 적는 것과 적지 않았을 때 정해지는 것, 기본 키의 값을 만드는 방법, 매핑에서 테이블을 만드는 일을 다룬다. 다른 엔티티를 가리키는 필드의 매핑은 다루지 않는다. 자바 예는 `import`와 접근 제어자를 줄였다. 원리는 셋이다.
+
+첫째, **필드 접근에서 엔티티의 인스턴스 필드는 빼겠다고 적지 않으면 저장 대상이고, 적지 않은 이름과 저장 형식은 기본값으로 정해진다.** 필드 접근은 구현체가 엔티티의 필드를 바로 읽고 쓰는 방식이고, 이 장의 예가 그 방식이다. `@Table`, `@Column`, `@Enumerated`는 없던 매핑을 만드는 것이 아니라 정해져 있던 기본값을 바꾼다. 기본값이 없어 적어야 하는 것은 따로 있고, 기본 키가 그렇다.
+
+둘째, **기본 키의 값은 코드가 넣을 수도 있고 만들어 받을 수도 있다. 값을 만드는 방법에 따라, 행을 넣기 전에 값을 얻기도 하고 행을 넣어야 값을 얻기도 한다.** 이 차이에 따라 등록의 SQL이 나가는 때도 달라질 수 있다.
+
+셋째, **매핑을 적는다고 테이블이 만들어지거나 바뀌지 않는다. 컬럼의 길이와 제약은 매핑에서 테이블을 만들 때 쓰는 정보다.** 테이블을 그렇게 만들지 않았다면 매핑에 적은 것과 테이블에 있는 것이 다를 수 있다.
 
 ---
 
-## 1. 매핑의 세 축
+## 1. 매핑이 정하는 것
 
-```
-  Member 클래스           MEMBER 테이블
-  @Entity/@Table  ────▶  테이블 이름
-  @Id             ────▶  기본 키
-  @Column 등      ────▶  컬럼 이름·타입
-```
-
-| 축 | 어노테이션 | 정하는 것 | 왜 |
-|:---|:-----------|:----------|:---|
-| 객체 ↔ 테이블 | `@Entity`, `@Table` | 이 클래스가 어느 테이블인가 | 클래스 하나가 테이블 하나에 대응하는 것이 매핑의 기본 단위다 |
-| 기본 키 | `@Id`, `@GeneratedValue` | 행을 무엇으로 식별하고 그 값은 누가 만드는가 | 식별자 없는 엔티티는 컨텍스트가 관리할 수 없다 |
-| 필드 ↔ 컬럼 | `@Column`, `@Enumerated`, `@Lob`, `@Transient` | 각 필드가 어느 컬럼에 어떤 형태로 들어가는가 | 자바 타입과 DB 타입은 일대일이 아니라서 선택이 필요하다 |
-
-시작하기 전에 알아 둘 원칙이 하나 있다. JPA는 엔티티의 **모든 필드를 기본적으로 매핑한다.** `@Column`을 붙이지 않은 필드도 필드 이름을 컬럼 이름 삼아 매핑된다. 어노테이션은 매핑을 켜는 스위치가 아니라 기본 동작을 **바꾸는** 수단이고, 매핑에서 빼고 싶을 때 오히려 `@Transient`라는 어노테이션이 필요하다. 첫째 원리다. 이 원칙을 알면 "어노테이션이 없는데 왜 컬럼이 생기지?"라는 의문이 사라진다.
-
----
-
-## 2. @Entity와 @Table
-
-### 2.1 @Entity: JPA가 관리하는 클래스라는 선언
-
-```java
-@Entity(name = "Member")
-// name은 JPQL에서 쓰는 이름.
-// 기본값은 클래스 이름
-public class Member {
-    @Id
-    private Long id;
-    private String username;
-}
+```text
+┌─────────── 매핑이 잇는 것 ───────────┐
+│ 클래스 Member    ◀─▶  테이블 MEMBER  │
+│ 필드 name        ◀─▶  컬럼 NAME      │
+│ @Id 필드 id      ◀─▶  기본 키 ID     │
+│ 객체 하나        ◀─▶  행 하나        │
+└──────────────────────────────────────┘
 ```
 
-`@Entity`는 "이 클래스는 테이블에 대응된다"는 선언이다. 이 어노테이션이 붙은 클래스만 엔티티 매니저가 다룰 수 있고, 2장에서 본 것처럼 애플리케이션이 시작될 때 전부 읽혀 매핑 모델이 된다.
+**매핑**은 클래스와 테이블이 어떻게 대응하는지를 적은 정보다. 클래스는 테이블에, 필드는 컬럼에, 객체 하나는 행 하나에 대응한다. 행을 구별하는 기본 키에는 `@Id`로 지정한 필드가 대응한다. **엔티티**는 JPA가 테이블의 행으로 저장하도록 지정한 클래스, 또는 그 객체다. 매핑은 엔티티 클래스에 애노테이션으로 적는다. XML 파일에 적을 수도 있는데 이 장은 애노테이션만 쓴다. 구현체는 매핑을 읽어 SQL을 만든다.
 
-`name` 속성은 JPQL에서 부르는 이름이다. 테이블 이름이 아니다. 왜 이름이 둘로 나뉘어 있을까. JPQL은 객체를 대상으로 하는 언어이므로 객체 쪽 이름을 쓰고, 테이블 이름은 `@Table`이 따로 정한다. 덕분에 테이블 이름이 바뀌어도 JPQL은 한 줄도 고치지 않아도 된다. 명세가 JPQL에서 보장하는 이름은 이 엔티티 이름이다. Hibernate는 관대하게 클래스 이름도 받아 주지만, 그것은 구현체의 편의일 뿐이다. 같은 이름의 클래스가 다른 패키지에 둘 있을 때 충돌을 피하는 용도 말고는 `name`을 지정할 일이 거의 없다.
-
-### 2.2 왜 기본 생성자가 필요하고 final이면 안 되는가
-
-| 요구사항 | 왜 |
-|:---------|:---|
-| 기본 생성자 (public 또는 protected) | 조회 결과로 객체를 만들 때 리플렉션으로 이 생성자를 부른다 |
-| `final` 클래스 금지 | 지연 로딩 프록시는 엔티티를 상속한 하위 클래스다 |
-| 저장할 필드에 `final` 금지 | 조회한 값을 리플렉션으로 채워 넣어야 한다 |
-| enum, interface, inner 클래스 금지 | 인스턴스를 만들거나 상속할 수 없다 |
-
-JPA는 SELECT 결과를 객체로 조립할 때 개발자가 만든 생성자를 알지 못한다. 그래서 인자 없는 생성자를 리플렉션으로 호출한 뒤 필드에 값을 채운다. [Chapter 10](../10-proxy-loading)에서 볼 지연 로딩 프록시는 엔티티 클래스를 상속해 만드는데, `final` 클래스는 상속할 수 없다. 두 사실이 위 표의 요구사항 전부를 설명한다.
-
-```java
-@Entity
-public class Member {
-
-    protected Member() {}
-    // JPA용. new Member()를 막는다
-
-    public Member(String username) {
-        this.username = username;
-    }
-}
-```
-
-기본 생성자를 `protected`로 두는 것이 관례다. JPA와 프록시는 하위 클래스나 리플렉션으로 접근하므로 `protected`면 충분하고, 애플리케이션 코드에는 "이 생성자 말고 의도가 드러나는 생성자를 써라"는 신호가 된다.
-
-### 2.3 @Table: 테이블 쪽 정보
-
-```java
-@Entity
-@Table(
-    name = "MEMBER",
-    uniqueConstraints =
-        @UniqueConstraint(
-            name = "UK_MEMBER_EMAIL",
-            columnNames = {"email"}
-        ),
-    indexes = @Index(
-        name = "IDX_MEMBER_NAME",
-        columnList = "username"
-    )
-)
-public class Member { ... }
-```
-
-| 속성 | 정하는 것 | 기본값 | 왜 |
-|:-----|:----------|:-------|:---|
-| `name` | 테이블 이름 | 엔티티 이름 | 객체 이름과 테이블 이름을 따로 둘 수 있어야 한쪽만 바꿀 수 있다 |
-| `catalog`, `schema` | 카탈로그, 스키마 | DB 접속 기본값 | 접속 계정의 기본 스키마와 다른 곳에 있을 때만 필요하다 |
-| `uniqueConstraints` | 유니크 제약 (DDL 생성 시) | 없음 | 여러 컬럼을 묶고 이름을 붙이려면 테이블 수준이어야 한다 |
-| `indexes` | 인덱스 (DDL 생성 시) | 없음 | 인덱스도 컬럼이 아니라 테이블에 속하는 객체다 |
-
-유니크 제약을 `@Column(unique = true)`가 아니라 `@Table`에 두는 이유는 두 가지다. 여러 컬럼을 묶는 복합 제약은 컬럼 하나에 붙일 수 없고, 제약에 **이름**을 줄 수 있어야 위반 시 어떤 제약인지 로그에서 알아볼 수 있다. 다만 이 정보는 5절에서 볼 DDL 자동 생성 때만 쓰인다. 이미 있는 테이블에는 아무 영향이 없다. 셋째 원리가 처음 등장하는 자리다.
-
----
-
-## 3. 기본 키 매핑
-
-### 3.1 어떤 값을 기본 키로 쓸 것인가
-
-기본 키 전략을 고르기 전에 더 근본적인 선택이 있다. 주민번호나 이메일처럼 업무상 의미 있는 값을 키로 쓸 것인가(자연 키), 아니면 의미 없는 번호를 따로 둘 것인가(대리 키). JPA에서는 **`Long` 타입 대리 키에 자동 생성 전략**을 쓰는 것이 정답에 가깝다.
-
-이유는 JPA의 구조 자체에 있다. [Chapter 03](../03-persistence-context)에서 봤듯 1차 캐시는 기본키를 열쇠로 쓰는 맵이고, 동일성 보장도 기본키 위에서 성립한다. 영속 상태인 엔티티의 기본키는 바꿀 수 없다. 둘째 원리다. 그런데 업무 규칙은 바뀐다. 주민번호 수집이 금지되고, 이메일은 사용자가 바꾼다. 자연 키를 썼다면 이 변화가 곧 식별자 변경이고, 식별자 변경은 JPA가 가장 다루기 어려운 일이다. 의미 없는 번호는 바뀔 이유가 없다.
-
-```
-            @Id
-             │
-     ┌───────┴───────┐
-     │               │
- 직접 할당    @GeneratedValue
-              ┌──────┼──────┐
-              ▼      ▼      ▼
-          IDENTITY SEQUENCE TABLE
-          (DB 위임)(시퀀스) (키 테이블)
-```
-
-아래 코드는 `GenerationType`의 상수를 static import해서 `IDENTITY`, `SEQUENCE`처럼 짧게 쓴다.
-
-### 3.2 직접 할당
-
-```java
-@Entity
-public class Member {
-    @Id
-    private String id;
-    // 애플리케이션이 값을 넣는다
-}
-
-Member member = new Member();
-member.setId("user001");
-// 넣지 않으면 persist 때 예외
-em.persist(member);
-```
-
-`@GeneratedValue`가 없으면 키는 개발자 책임이다. 레거시 테이블의 코드 값처럼 키가 이미 정해져 있는 경우에 쓴다. 대신 [Chapter 04](../04-entity-lifecycle)에서 본 부작용이 따라온다. JPA는 식별자가 있는 객체를 보고 "새 것인지 이미 있던 것인지" 판단하는데, 직접 할당한 키는 항상 값이 있으니 이 판단이 흐려진다. 스프링 데이터 JPA의 `save()`가 이런 엔티티에 `merge()`를 골라 INSERT 앞에 SELECT를 붙이는 것이 대표적인 결과다.
-
-### 3.3 IDENTITY: 키 생성을 DB에 맡긴다
-
-```java
-@Entity
-public class Member {
-    @Id
-    @GeneratedValue(strategy = IDENTITY)
-    private Long id;
-}
-```
-
-MySQL의 `AUTO_INCREMENT`처럼 DB가 행을 넣을 때 키를 만들어 주는 기능에 기댄다. 애플리케이션은 키를 모른 채 INSERT를 보내고, DB가 만든 값을 돌려받는다.
-
-```
-em.persist(member)
-      │  키 없이는 영속이 될 수 없다
-      ▼
-INSERT 즉시 실행
-      │  DB가 키를 만든다
-      ▼
-생성된 키를 받아 1차 캐시에 등록
-```
-
-여기서 앞 장들의 원칙과 충돌이 생긴다. 영속 상태가 되려면 키가 있어야 하는데(1차 캐시의 열쇠니까), 이 전략에서 키는 INSERT를 해 봐야 안다. 그래서 IDENTITY에서는 `persist()` 시점에 INSERT가 **즉시** 나간다. 쓰기 지연이 이 전략에서만 동작하지 않는 이유가 최적화 포기가 아니라 영속 상태의 정의 때문이라는 것은 [Chapter 04](../04-entity-lifecycle)에서 본 그대로다.
-
-| 항목 | 내용 | 왜 |
-|:-----|:-----|:---|
-| INSERT 시점 | `persist()` 즉시 | 키 없이는 1차 캐시에 넣을 수 없다 |
-| 쓰기 지연 | INSERT에는 없음. UPDATE와 DELETE는 여전히 커밋 때 | 키가 필요한 순간은 등록 때뿐이다 |
-| JDBC 배치 | INSERT는 묶이지 않음 | 한 건씩 실행해 키를 받아야 한다 |
-| 어울리는 DB | MySQL, MariaDB, SQL Server | 시퀀스가 없거나 auto increment가 관례인 DB다 |
-
-### 3.4 SEQUENCE: 키를 먼저 받아 온다
-
-```java
-@Entity
-@SequenceGenerator(
-    name = "MEMBER_SEQ_GEN",
-    // JPA 쪽 별칭
-    sequenceName = "MEMBER_SEQ",
-    // DB 시퀀스 이름
-    initialValue = 1,
-    allocationSize = 50
-)
-public class Member {
-    @Id
-    @GeneratedValue(
-        strategy = SEQUENCE,
-        generator = "MEMBER_SEQ_GEN"
-    )
-    private Long id;
-}
-```
-
-```
-em.persist(member)
-      │
-      ▼
-시퀀스에서 키를 받는다
-  (allocationSize만큼 미리)
-      │
-      ▼
-키를 가진 채 1차 캐시에 등록
-      │  INSERT는 아직
-      ▼
-커밋(플러시) 때 INSERT
-```
-
-시퀀스는 DB가 관리하는 번호표 기계다. INSERT와 무관하게 "다음 번호"를 물어볼 수 있으므로, JPA는 `persist()` 때 번호만 받아 두고 INSERT는 커밋까지 미룰 수 있다. IDENTITY가 잃었던 쓰기 지연과 배치가 여기서는 살아난다. 시퀀스를 지원하는 Oracle, PostgreSQL, H2에서 권장되는 이유다.
-
-**allocationSize는 왜 50인가.** 번호를 매번 DB에 물어보면 `persist()`마다 왕복이 생겨 IDENTITY와 다를 게 없어진다. 그래서 JPA는 한 번에 50개 범위를 받아 메모리에서 나눠 쓴다. DB 시퀀스는 50씩 건너뛰며 증가하고, 애플리케이션은 그 사이 번호를 왕복 없이 사용한다. 회원 50명을 한 트랜잭션에서 저장하면 시퀀스 호출은 처음 몇 번뿐이고 나머지 `persist()`는 DB에 가지 않는다.
-
-```
-DB 시퀀스: 1 ──▶ 51 ──▶ 101
-            (50씩 증가)
-메모리:   그 사이 번호 50개를
-          왕복 없이 나눠 쓴다
-```
-
-이 설계에는 지켜야 할 조건과 감수할 대가가 있다. 조건은 **DB 시퀀스의 증가값이 allocationSize와 같아야 한다**는 것이다. 시퀀스가 1씩 증가하는데 애플리케이션이 50개씩 쓴다고 가정하면 번호가 겹친다. Hibernate는 시작할 때 DB의 시퀀스 정보를 읽어 둘을 비교하고, 다르면 기본 설정(`hibernate.id.sequence.increment_size_mismatch_strategy`)에서는 예외를 던져 애플리케이션을 띄우지 않는다. 대가는 번호의 **빈틈**이다. 애플리케이션이 재시작하면 메모리에 남아 있던 범위는 버려지고, 인스턴스가 여럿이면 각자 다른 범위를 쓰므로 번호가 시간 순서와 어긋난다. 기본 키는 식별만 하면 되는 값이니 문제는 아니지만, 번호가 연속되리라 기대하는 코드가 있다면 그 기대가 틀린 것이다.
-
-{{< callout type="info" >}}
-`@SequenceGenerator`를 생략하고 `@GeneratedValue(strategy = SEQUENCE)`만 쓰면 Hibernate 6는 **엔티티마다 `엔티티명_SEQ`**라는 시퀀스를 기대한다. Hibernate 5까지는 모든 엔티티가 `hibernate_sequence` 하나를 공유했다. 5에서 6으로 올리면 이 차이 때문에 "시퀀스가 없다"는 오류가 나는데, `hibernate.id.db_structure_naming_strategy=legacy`로 예전 방식을 되돌릴 수 있다. 어느 쪽이든 시퀀스 이름을 명시하는 편이 안전하다.
-{{< /callout >}}
-
-### 3.5 TABLE: 시퀀스를 테이블로 흉내 낸다
-
-```java
-@Entity
-@TableGenerator(
-    name = "MEMBER_SEQ_GEN",
-    table = "MY_SEQUENCES",
-    pkColumnName = "sequence_name",
-    valueColumnName = "next_val",
-    pkColumnValue = "MEMBER_SEQ",
-    allocationSize = 50
-)
-public class Member {
-    @Id
-    @GeneratedValue(
-        strategy = TABLE,
-        generator = "MEMBER_SEQ_GEN"
-    )
-    private Long id;
-}
-```
+이 장의 예는 회원 테이블 하나와 그 엔티티에서 시작한다. 테이블은 DDL을 직접 적어 만든 것이다.
 
 ```sql
-CREATE TABLE MY_SEQUENCES (
-    sequence_name VARCHAR(255) NOT NULL,
-    next_val      BIGINT,
-    PRIMARY KEY (sequence_name)
+CREATE TABLE MEMBER (
+  ID BIGINT PRIMARY KEY,
+  LOGIN_ID VARCHAR(100),
+  NAME VARCHAR(100),
+  GRADE INT
 );
 ```
 
-시퀀스가 없는 DB에서도 SEQUENCE처럼 동작하게 하려고 만든 전략이다. 키 전용 테이블에 "다음 번호"를 저장해 두고, 번호가 필요할 때 그 행을 읽고 갱신한다. 모든 DB에서 동작한다는 것이 유일한 장점이다.
-
-거의 쓰이지 않는 이유는 그 "읽고 갱신"에 있다. 번호를 받으려면 행을 잠그는 SELECT와 UPDATE가 나가고, 여러 트랜잭션이 같은 행을 갱신하려 들면 행 잠금을 두고 줄을 선다. DB가 최적화해 둔 시퀀스나 auto increment에 비해 느리고, 부하가 몰리면 키 테이블 자체가 병목이 된다. 이식성이 정말로 중요한 상황이 아니라면 고를 이유가 없다.
-
-### 3.6 AUTO: 방언이 고른다, 그런데 무엇을
-
 ```java
-@Id
-@GeneratedValue  // 생략하면 AUTO
-private Long id;
+enum Grade {
+  BASIC, VIP
+}
 ```
 
-AUTO는 "DB에 맞는 전략을 Hibernate가 골라라"는 뜻이다. 편해 보이지만 무엇을 고르는지 알고 써야 한다. Hibernate 6는 AUTO를 **시퀀스 기반**으로 해석한다. 시퀀스가 있는 DB에서는 SEQUENCE로 동작하고, 시퀀스가 없는 MySQL에서는 IDENTITY가 아니라 **TABLE로 대체**한다. 그 결과 `member_seq` 같은 키 테이블을 찾으며, 테이블이 없으면 실행 시점에 실패한다.
+```java
+@Entity
+class Member {
+  @Id
+  private Long id;
+  @Column(name = "LOGIN_ID",
+      length = 10, updatable = false)
+  private String loginId;
+  private String name;
+  private Grade grade;
+  @Transient
+  private String memo;
 
-스프링 부트 3으로 올린 뒤 MySQL에서 "Table 'member_seq' doesn't exist"를 만났다면 원인이 바로 이것이다. 부트 2까지는 `spring.jpa.hibernate.use-new-id-generator-mappings=false`로 예전 방식, 즉 MySQL에서 AUTO를 IDENTITY로 푸는 동작을 되살릴 수 있었지만, Hibernate 6를 쓰는 부트 3에서는 그 설정 자체가 사라졌다. Hibernate가 시퀀스를 선호하는 이유는 배치 INSERT가 가능해서인데, MySQL에서는 그 선호가 키 테이블이라는 최악의 선택으로 이어진다. 결론은 단순하다. **전략은 명시한다.** MySQL이면 IDENTITY, 시퀀스가 있는 DB면 SEQUENCE다.
+  protected Member() {
+  }
 
-### 3.7 전략 비교
+  Member(Long id, String loginId,
+      String name, Grade grade) {
+    this.id = id;
+    this.loginId = loginId;
+    this.name = name;
+    this.grade = grade;
+  }
 
-| 전략 | 키를 아는 시점 | 쓰기 지연·배치 | 어울리는 곳 | 왜 |
-|:-----|:---------------|:---------------|:------------|:---|
-| 직접 할당 | 코드에서 | O | 키가 이미 정해진 레거시 | 키를 아는 데 DB가 필요 없다 |
-| IDENTITY | INSERT 후 | INSERT만 X | MySQL, SQL Server | 키를 받으려면 INSERT를 실행해야 한다 |
-| SEQUENCE | `persist()` 때 | O | Oracle, PostgreSQL, H2 | 번호표를 INSERT와 무관하게 받는다 |
-| TABLE | `persist()` 때 | O | 사실상 없음 | 시퀀스 흉내는 되지만 키 테이블이 병목이다 |
-| AUTO | 방언에 따라 | 방언에 따라 | 쓰지 않는 편이 낫다 | MySQL에서 키 테이블로 빠진다 |
+  String getLoginId() {
+    return loginId;
+  }
+
+  void setLoginId(String loginId) {
+    this.loginId = loginId;
+  }
+
+  String getMemo() {
+    return memo;
+  }
+
+  void setMemo(String memo) {
+    this.memo = memo;
+  }
+}
+```
+
+`Grade`는 회원의 등급이다. `loginId`는 로그인할 때 쓰는 아이디이고, `memo`는 저장하지 않고 일하는 동안에만 쓰는 값이다.
+
+엔티티를 저장하고 찾는 창구가 **엔티티 매니저**이고, 엔티티 매니저는 **엔티티 매니저 팩토리**에서 만든다. 엔티티 매니저가 맡아 둔 엔티티 객체의 모음을 **영속성 컨텍스트**라 한다. 등록과 수정과 삭제를 데이터베이스에 보내는 일을 **플러시**라 한다. 플러시는 커밋할 때와 `flush()`를 부를 때 일어나고, 구현체는 그 밖의 때에도 변경을 보낼 수 있다. 이 장의 예는 애플리케이션이 엔티티 매니저를 직접 만들고, 엔티티 매니저에서 얻은 `EntityTransaction`으로 트랜잭션도 직접 시작하고 끝내는 방식이다. 이 장의 조각에서 `emf`는 엔티티 매니저 팩토리다. `em`과 `tx`를 선언 없이 쓰는 조각에서 `em`은 `emf.createEntityManager()`로 새로 만든 엔티티 매니저이고, `tx`는 `em.getTransaction()`으로 얻은 `EntityTransaction`이다. 그런 조각은 `tx.begin()`을 불러 둔 데서 시작한다. 조각이 예외 없이 끝났는데 트랜잭션이 진행 중이면 조각 뒤에 커밋한다고 본다. 조각마다 테이블과 시퀀스를 새로 만들고, 새 엔티티 매니저 팩토리와 새 엔티티 매니저로 시작한다.
+
+`// SQL:` 주석은 바로 위 문장을 실행하는 동안 데이터베이스로 나가는 SQL의 종류와 테이블을 적은 것이고, `없음`은 나가는 SQL이 없다는 뜻이다. 이 주석은 한 구현체가 보내는 SQL을 적은 것이다. SQL의 수와 모양, 나가는 때와 순서는 구현체에 따라 다를 수 있다. 트랜잭션을 커밋하거나 롤백하는 일 자체는 이 주석에 적지 않는다.
 
 ```java
-// MySQL
-@Id
-@GeneratedValue(strategy = IDENTITY)
-private Long id;
-
-// Oracle, PostgreSQL
-@Id
-@GeneratedValue(
-    strategy = SEQUENCE,
-    generator = "MEMBER_SEQ_GEN"
-)
-@SequenceGenerator(
-    name = "MEMBER_SEQ_GEN",
-    sequenceName = "MEMBER_SEQ",
-    allocationSize = 50
-)
-private Long id;
+Member kim = new Member(
+    1L, "kim", "김", Grade.VIP);
+em.persist(kim);
+// SQL: 없음
+tx.commit();
+// SQL: INSERT MEMBER
 ```
+
+클래스에 SQL은 없다. 구현체가 매핑을 읽어 `MEMBER` 테이블에 행을 넣는 INSERT를 만든다. 예의 매핑에서 정해진 것을 적은 것과 적지 않은 것으로 나누면 이렇다.
+
+| 정해진 것 | 예에서 | 적었는가 | 왜 |
+|:----|:----|:----|:---|
+| 저장할 클래스 | `Member` | `@Entity`를 적었다 | JPA는 엔티티로 지정한 클래스만 맡는다 |
+| 테이블 | `MEMBER` | 적지 않았다 | 테이블 이름의 기본값은 엔티티의 이름이다 |
+| 기본 키 | `id` 필드, `ID` 컬럼 | `@Id`를 적었다 | 기본 키에는 기본값이 없다 |
+| 저장하는 필드 | `id`, `loginId`, `name`, `grade` | 적지 않았다 | 필드 접근에서 엔티티의 인스턴스 필드는 빼겠다고 적지 않으면 저장 대상이다 |
+| 저장하지 않는 필드 | `memo` | `@Transient`를 적었다 | 저장 대상에서 빼는 표시다 |
+| 컬럼의 이름 | `ID`, `NAME`, `GRADE` | 적지 않았다 | 컬럼 이름의 기본값은 필드의 이름이다 |
+| 컬럼의 이름 | `LOGIN_ID` | `@Column(name = ...)`을 적었다 | 필드의 이름 `loginId`와 컬럼의 이름이 다르다 |
+| `grade`를 저장하는 형식 | 상수의 순서 번호 | 적지 않았다 | enum을 저장하는 형식의 기본값이다 |
+
+저장되는 필드와 테이블의 이름, `id`와 `name`과 `grade`의 컬럼 이름, enum을 저장하는 형식은 적지 않았는데 정해져 있다. 첫째 원리다. `@Column`에 함께 적은 `length`와 `updatable`은 5절에서 다룬다.
 
 ---
 
-## 4. 필드와 컬럼 매핑
+## 2. 엔티티 클래스
 
-### 4.1 @Column
+### 엔티티의 이름과 테이블의 이름
 
-```java
-@Entity
-public class Member {
-    @Id
-    private Long id;
+`@Entity`는 이 클래스가 엔티티라는 표시다. 엔티티에는 이름이 있다. 엔티티의 이름은 쿼리에서 엔티티를 가리키는 이름이고, 테이블의 이름과는 다른 것이다. 다만 한쪽이 다른 쪽의 기본값이어서, 아무것도 적지 않으면 클래스의 이름이 엔티티의 이름이 되고 그것이 테이블의 이름이 된다.
 
-    @Column(
-        name = "username",
-        nullable = false,
-        length = 50
-    )
-    private String username;
+| 이름 | 기본값 | 바꾸는 곳 | 왜 |
+|:----|:----|:----|:---|
+| 엔티티의 이름 | 패키지를 뺀 클래스의 이름 | `@Entity(name = ...)` | 쿼리에서 엔티티를 가리키는 이름이다 |
+| 테이블의 이름 | 엔티티의 이름 | `@Table(name = ...)` | SQL에 쓰는 이름이다 |
+| 컬럼의 이름 | 필드의 이름 | `@Column(name = ...)` | SQL에 쓰는 이름이다 |
 
-    @Column(precision = 10, scale = 2)
-    private BigDecimal salary;
-    // DECIMAL(10, 2)
+따로 지정하지 않으면 매핑의 이름은 따옴표로 감싸지 않은 이름으로 데이터베이스에 간다. 적은 이름도 기본값으로 정해진 이름도 그렇다. SQL 표준에서 따옴표로 감싸지 않은 이름은 대문자와 소문자를 가리지 않는다. 그래서 이 규칙을 따르는 데이터베이스에서 `Member`와 `MEMBER`, `name`과 `NAME`은 같은 이름이다. 낱말을 잇는 방식까지 맞추어 주지는 않는다. 필드 `loginId`의 컬럼 이름 기본값은 `loginId`이고, 밑줄이 든 `LOGIN_ID`와는 다른 이름이다. 예가 `@Column(name = "LOGIN_ID")`를 적은 까닭이다. 엔티티와 테이블과 컬럼의 이름은 적지 않으면 기본값으로 정해지고, 애노테이션은 그 기본값을 바꾼다. 첫째 원리다.
 
-    @Column(updatable = false)
-    private LocalDateTime createdAt;
-    // UPDATE 문에서 빠진다
-}
-```
+### 엔티티 클래스의 조건
 
-| 속성 | 정하는 것 | 기본값 | 어디에 쓰이나 | 왜 |
-|:-----|:----------|:-------|:--------------|:---|
-| `name` | 컬럼 이름 | 필드 이름 | SQL 전체 | 모든 SQL이 이 이름으로 컬럼을 가리킨다 |
-| `insertable`, `updatable` | INSERT·UPDATE 문에 포함할지 | true | SQL 생성 | 문장에서 컬럼을 빼는 것이라 실행 중에 효과가 난다 |
-| `nullable` | NOT NULL 제약 | true | DDL | 제약은 테이블의 속성이라 DDL에만 반영된다 |
-| `unique` | 단일 컬럼 유니크 제약 | false | DDL | 같은 이유. 이름을 못 붙이니 `@Table` 쪽이 낫다 |
-| `length` | 문자열 길이 | 255 | DDL | 컬럼 타입의 일부다 |
-| `precision`, `scale` | 소수 자릿수 | 방언 기본값 | DDL | 컬럼 타입의 일부다 |
-| `columnDefinition` | 컬럼 정의를 통째로 지정 | 없음 | DDL | 방언이 만들어 주지 않는 타입을 직접 쓸 때 |
+| 조건 | 왜 |
+|:----|:---|
+| 인자 없는 생성자가 있어야 한다. `public`이나 `protected`여야 한다 | 구현체는 행을 읽을 때 엔티티의 객체를 만들어야 한다. 예의 구현체는 이 생성자로 객체를 만들고 값을 채운다 |
+| 클래스가 `final`이어서는 안 된다. 메서드와 저장하는 필드도 `final`이어서는 안 된다 | 구현체는 엔티티 클래스를 물려받은 클래스를 만들어 쓸 수 있다. 저장하는 필드에는 구현체가 값을 넣는다 |
+| 기본 키가 있어야 한다 | 엔티티는 종류와 기본 키의 값으로 구별한다 |
 
-표의 넷째 열이 중요하다. `nullable`, `unique`, `length` 같은 속성은 **DDL을 생성할 때만** 쓰인다. 셋째 원리다. `nullable = false`를 붙였다고 그 조건이 SQL에 들어가는 것은 아니다. Hibernate는 Bean Validation이 클래스패스에 없을 때만 `persist()` 시점에 자체적으로 null을 검사해 `PropertyValueException`을 내고(`hibernate.check_nullability`), Bean Validation이 있으면 그 검사를 끄고 그쪽에 맡긴다. 실행 중의 검증은 DB 제약이나 Bean Validation의 몫이고, 이 속성들은 5절의 자동 생성이 만드는 DDL에 반영될 뿐이다. 반면 `name`과 `insertable`, `updatable`은 실제 SQL을 바꾼다. 생성일처럼 한 번 쓰고 바꾸지 않을 컬럼에 `updatable = false`를 붙이면 변경 감지가 그 컬럼을 UPDATE 문에서 아예 빼 버린다. 그 필드만 바뀌었다면 UPDATE 자체가 나가지 않는다.
+표의 조건은 명세가 정한 것이다. "왜"는 구현체가 엔티티의 객체를 만들고 값을 읽고 쓰는 일에 비추어 그 조건을 풀이한 것이다. 그 밖에 엔티티 클래스는 다른 클래스 안에 든 클래스가 아니어야 하고, enum이나 인터페이스는 엔티티로 지정할 수 없다. 예의 `Member`가 인자 없는 생성자를 `protected`로 둔 것은 첫 조건 때문이다. 애플리케이션 코드는 값을 받는 생성자를 쓴다.
 
-`@Column`을 생략하면 필드 이름이 컬럼 이름이 되고, 타입은 자바 타입에서 유추된다. 기본형과 참조형의 차이 하나만 기억하면 된다.
+### 접근 방식
+
+구현체가 엔티티의 값을 읽고 쓰는 길은 둘이다. 필드를 바로 읽고 쓰는 **필드 접근**과 게터와 세터를 부르는 **프로퍼티 접근**이다. 어느 쪽인지는 매핑 애노테이션을 붙인 자리로 정해진다. 필드에 붙이면 필드 접근이고 게터에 붙이면 프로퍼티 접근이다. 따로 지정하지 않고 두 자리에 섞어 붙였을 때의 동작은 명세가 정하지 않는다.
+
+이 장의 예는 `@Id`를 비롯한 매핑 애노테이션을 필드에 붙였으므로 필드 접근이다. 게터와 세터는 구현체가 아니라 애플리케이션 코드가 쓴다. 어느 방식에서나 엔티티의 인스턴스 필드는 `public`으로 두지 않는다. 프로퍼티 접근에서는 저장 대상이 필드가 아니라 게터와 세터로 드러나는 프로퍼티이고, 그 게터와 세터는 `public`이나 `protected`여야 한다. 프로퍼티를 저장 대상에서 빼려면 게터에 `@Transient`를 붙인다.
+
+---
+
+## 3. 필드와 컬럼
+
+### 저장되는 필드
 
 ```java
-int age;
-// age integer NOT NULL
-// 기본형은 null을 담을 수 없다
-Integer age;
-// age integer (null 허용)
+Member kim = new Member(
+    1L, "kim", "김", Grade.VIP);
+kim.setMemo("전화로 가입");
+em.persist(kim);
+tx.commit();
+// SQL: INSERT MEMBER
+em.clear();
+Member again =
+    em.find(Member.class, 1L);
+// SQL: SELECT MEMBER
+// again.getMemo()는 null
 ```
 
-`int` 필드에 DDL이 `NOT NULL`을 붙이는 이유는 DB의 null을 `int`에 담을 방법이 없기 때문이다. null이 들어올 수 있는 컬럼이라면 처음부터 래퍼 타입을 써야 조회 때 터지지 않는다.
+`name`과 `grade`에는 애노테이션이 없다. 그래도 저장된다. 필드 접근에서 엔티티의 인스턴스 필드는 빼겠다고 적지 않으면 모두 저장 대상이다. 첫째 원리다. 빼는 표시가 `@Transient`다. `memo`는 INSERT에 들어가지 않는다. `clear()`는 영속성 컨텍스트를 비우는 메서드다. 비우지 않으면 `find`는 앞에서 등록한 그 객체를 돌려준다. 비운 뒤에 데이터베이스에서 다시 읽은 객체의 `memo`는 `null`이다. 자바의 `transient`를 붙인 필드도 저장 대상이 아니다. 객체마다 있는 필드가 아닌 `static` 필드도 그렇다.
 
-{{< callout type="info" >}}
-컬럼 이름의 기본값이 "필드 이름"이라고 했지만, 스프링 부트는 그 이름을 다시 snake_case로 바꾼다. `createdAt` 필드는 순수 Hibernate에서 `createdAt` 컬럼, 스프링 부트에서 `created_at` 컬럼이 된다. 5.3절의 네이밍 전략 이야기다. 기존 테이블에 맞춰야 한다면 전략을 확인하고 `name`을 명시하는 것이 가장 확실하다.
-{{< /callout >}}
+기본 매핑으로 컬럼 하나에 저장할 수 있는 타입은 명세가 정해 두었다. 기본형과 그 래퍼, `String`, `BigDecimal`과 `BigInteger`, `UUID`, `java.time`의 `LocalDate`와 `LocalTime`과 `LocalDateTime`과 `OffsetTime`과 `OffsetDateTime`, `byte[]`와 `char[]`, enum, `Serializable`을 구현한 타입이 여기에 든다. 이런 타입의 필드에 매핑 애노테이션을 적지 않으면 `@Basic`을 붙인 것처럼 매핑한다. `@Basic`은 필드 하나의 값을 컬럼 하나에 저장하는 매핑이다. 저장하는 방법이 정해지지 않은 타입의 필드를 애노테이션 없이 두면 잘못된 매핑이다. 자바의 타입이 데이터베이스의 어느 타입에 대응하는지는 명세가 정하지 않는다. 데이터베이스마다 가진 타입이 다르기 때문이다.
 
-### 4.2 @Enumerated
+`java.util.Date`와 `java.util.Calendar`도 이 타입에 든다. 다만 이 둘은 타입만으로는 날짜를 담는지 시간을 담는지 둘 다를 담는지 알 수 없어, `@Temporal`로 그것을 적어야 한다. 기본값이 없어 적어야 하는 것이다.
+
+`@Lob`은 값을 큰 객체를 담는 컬럼에 저장한다는 표시다. 문자열과 문자 계열 타입은 문자를 담는 큰 객체(`CLOB`)로, 그 밖의 타입은 기본으로 바이트를 담는 큰 객체(`BLOB`)로 매핑한다.
+
+컬럼의 NULL은 필드의 `null`에 대응한다. `int` 같은 기본형 필드는 `null`을 담지 못한다. NULL이 들어갈 수 있는 컬럼에 대응하는 필드는 `Integer` 같은 래퍼 타입이어야 그 값을 담는다. 예의 구현체는 NULL인 컬럼을 기본형 필드로 읽을 때 예외를 던진다.
+
+### enum을 저장하는 형식
 
 ```java
-enum RoleType { ADMIN, USER, GUEST }
-
-@Entity
-public class Member {
-    @Enumerated(EnumType.STRING)
-    // 반드시 STRING
-    private RoleType roleType;
-}
+Member kim = new Member(
+    1L, "kim", "김", Grade.VIP);
+em.persist(kim);
+em.flush();
+// SQL: INSERT MEMBER
+Object stored = em
+    .createNativeQuery(
+        "SELECT GRADE FROM MEMBER")
+    .getSingleResult();
+// SQL: SELECT MEMBER
+// stored는 1
 ```
 
-| 타입 | 저장되는 값 | 상수 순서가 바뀌면 | 왜 |
-|:-----|:------------|:-------------------|:---|
-| `ORDINAL` (기본값) | 선언 순서 (0, 1, 2) | 기존 데이터의 뜻이 바뀐다 | 저장된 값은 "몇 번째"라는 사실만 담고 이름은 담지 않는다 |
-| `STRING` | 상수 이름 ("ADMIN") | 영향 없다 | 이름이 저장되므로 순서와 무관하다. 저장 공간을 조금 더 쓴다 |
+`createNativeQuery`는 직접 적은 SQL을 실행할 쿼리 객체를 만든다. `getSingleResult()`를 부르면 그 SQL을 실행하고 결과 하나를 돌려준다. 여기서는 엔티티의 enum으로 바꾸기 전의, 컬럼에 든 값을 보려고 쓴다. `grade` 필드에는 애노테이션이 없다. 그래도 저장되고, 저장된 값은 `VIP`라는 이름이 아니라 1이다. `Grade`에서 `VIP`는 둘째 상수이고 순서 번호는 0부터 센다. enum을 저장하는 형식의 기본값이 순서 번호다. 적지 않았다고 정해지지 않은 것이 아니다. 첫째 원리다. 형식은 `@Enumerated`로 바꾼다.
 
-기본값이 왜 하필 위험한 `ORDINAL`일까. JPA 명세가 저장 공간이 작은 쪽을 기본으로 골랐기 때문이다. 정수 하나가 문자열보다 작은 것은 사실이지만, 그 절약이 만드는 위험에 비하면 아무것도 아니다.
-
-```java
-enum RoleType { ADMIN, USER }
-// ADMIN = 0, USER = 1 로 저장된다
-
-enum RoleType { GUEST, ADMIN, USER }
-// 나중에 GUEST를 앞에 추가하면
-// DB의 0은 이제 GUEST로 읽힌다.
-// ADMIN이던 사용자가 전부 GUEST가 된다
-```
-
-`ORDINAL`은 enum 상수 하나를 중간에 끼워 넣는 평범한 리팩토링 한 번으로 운영 데이터의 의미를 뒤바꾼다. 컴파일 오류도, 실행 오류도 없이 조용히 틀린 값이 읽힌다. `STRING`이면 이름이 저장되므로 순서는 아무 영향이 없다. 상수 이름을 바꾸는 경우만 마이그레이션이 필요한데, 그것은 눈에 보이는 변경이다.
-
-최신 Hibernate 6는 컬럼 타입도 다르게 만든다. `STRING`은 MySQL과 H2에서 네이티브 `enum` 컬럼 타입이 되고(`enum ('ADMIN','GUEST','USER')`처럼 상수 이름을 알파벳순으로 나열한다), `ORDINAL`은 `tinyint`가 된다. 어느 쪽이든 저장되는 값의 뜻은 위 표와 같다. `varchar` 컬럼을 원하면 `@Column(columnDefinition = ...)`으로 타입을 직접 지정한다.
-
-{{< callout type="info" >}}
-"A", "U"처럼 짧은 코드를 저장해야 하는 레거시 테이블이라면 `STRING`도 맞지 않는다. 이때는 enum과 DB 값 사이의 변환 규칙을 직접 정의하는 `AttributeConverter`를 쓴다. 순서에 의존하지 않으면서 저장 형식도 마음대로 정할 수 있어, 셋 중 가장 안전한 방법이다.
-{{< /callout >}}
-
-### 4.3 날짜와 시간
-
-```java
-@Entity
-public class Member {
-    private LocalDate birthDate;
-    private LocalTime wakeUpTime;
-    private LocalDateTime createdAt;
-}
-```
-
-| 자바 타입 | 컬럼 타입 | 왜 |
-|:----------|:----------|:---|
-| `LocalDate` | DATE | 타입 이름이 날짜만 담는다고 말한다 |
-| `LocalTime` | TIME | 시간만 담는다 |
-| `LocalDateTime` | TIMESTAMP | 둘 다 담는다 |
-
-`java.time` 타입은 어노테이션 없이 매핑된다. 타입 이름이 이미 날짜인지 시간인지 둘 다인지를 말해 주기 때문이다. 옛날 코드에서 보이는 `@Temporal`은 `java.util.Date` 때문에 필요했다. `Date`는 이름과 달리 날짜와 시간을 함께 담고 있어서, DB의 `DATE`, `TIME`, `TIMESTAMP` 중 어디에 넣을지를 개발자가 따로 알려 줘야 했다.
-
-```java
-@Temporal(TemporalType.DATE)
-// 이렇게 알려 줘야 했다
-private Date birthDate;
-```
-
-새 코드에서 `Date`를 쓸 이유는 없다. 시간대가 문제되는 서비스라면 `LocalDateTime` 대신 `Instant`나 `OffsetDateTime`을 고려한다. `LocalDateTime`은 시간대 정보가 없어서 서버와 DB의 시간대가 다를 때 값이 어긋날 수 있다.
-
-### 4.4 @Lob
-
-```java
-@Entity
-public class Article {
-    @Id
-    private Long id;
-
-    @Lob
-    private String content;
-    // 문자 → CLOB
-
-    @Lob
-    private byte[] thumbnail;
-    // 바이너리 → BLOB
-}
-```
-
-DB는 큰 값을 일반 컬럼과 다르게 저장한다. `VARCHAR`에는 길이 상한이 있고, 그 이상은 `CLOB`이나 `BLOB` 같은 대형 객체 타입에 넣어야 한다. `@Lob`은 "이 필드는 그런 타입이다"라는 선언이고, 문자 타입이면 CLOB, 바이너리면 BLOB으로 자바 타입을 보고 갈린다. MySQL에서는 각각 `LONGTEXT`, `LONGBLOB`이 된다.
+| 형식 | 저장하는 값 | 상수를 고칠 때 | 왜 |
+|:----|:----|:----|:---|
+| `EnumType.ORDINAL` (기본값) | 상수의 순서 번호 | 순서를 바꾸거나 있던 상수의 앞에 상수를 넣으면 자리가 달라진 상수의 번호가 달라진다. 달라지기 전의 번호로 저장해 둔 값은 다른 상수로 읽힐 수 있다. 이름을 바꾸는 것은 저장해 둔 값과 관계없다 | 저장된 것은 번호이고, 번호의 뜻은 enum에 상수를 적은 순서가 정한다 |
+| `EnumType.STRING` | 상수의 이름 | 이름을 바꾸면 저장해 둔 이름과 맞지 않는다. 순서를 바꾸거나 상수를 넣는 것은 저장해 둔 값과 관계없다 | 저장된 것은 이름이다 |
 
 {{< callout type="warning" >}}
-PostgreSQL에서 `@Lob String`은 `TEXT`가 아니라 대형 객체(OID)로 매핑되어 조회 때마다 별도 처리가 필요하고 트랜잭션 밖에서 읽으면 오류가 난다. PostgreSQL의 `TEXT`는 길이 제한이 없으므로 `@Lob` 대신 `@Column(columnDefinition = "TEXT")`를 쓰는 편이 낫다.
+순서 번호로 저장한 enum에서 상수의 순서를 바꾸거나 있던 상수의 앞에 상수를 넣으면, 자리가 달라진 상수의 번호가 달라져 저장해 둔 번호가 다른 상수로 읽힐 수 있다. 예에서 `BASIC`과 `VIP` 사이에 상수를 하나 넣으면, 1로 저장해 둔 `VIP` 회원이 새 상수의 회원으로 읽힌다. 이때 예외는 나지 않고 값의 뜻이 바뀐다. 이름으로 저장하려면 `@Enumerated(EnumType.STRING)`을 적는다.
 {{< /callout >}}
-
-### 4.5 @Transient
-
-```java
-@Entity
-public class Member {
-    @Id
-    private Long id;
-
-    @Transient
-    private int loginAttempts;
-    // 컬럼 없음. 메모리에서만 쓴다
-}
-```
-
-1절의 원칙, "모든 필드는 기본적으로 매핑된다" 때문에 존재하는 어노테이션이다. 계산 결과나 화면용 임시 값처럼 저장할 필요가 없는 필드를 매핑에서 뺀다. 자바의 `transient` 키워드로도 같은 효과가 나지만, 그 키워드는 직렬화까지 막으므로 의도를 분명히 하려면 `@Transient`를 쓴다. 당연히 이 필드는 조회로 복원되지 않는다. `find()`로 가져온 객체에서는 기본값이다.
 
 ---
 
-## 5. 데이터베이스 스키마 자동 생성
+## 4. 기본 키
 
-### 5.1 매핑 정보로 DDL을 만든다
+### 기본 키의 조건
 
-```properties
-spring.jpa.hibernate.ddl-auto=create
-# persistence.xml 쪽 이름은
-# hibernate.hbm2ddl.auto
-```
+엔티티에는 기본 키가 있어야 한다. 영속성 컨텍스트는 같은 엔티티인지를 종류와 기본 키의 값으로 가리고, 데이터베이스는 행을 기본 키로 구별한다. 기본 키가 필드 하나이면 `@Id`로 지정한다. 필드 여럿으로 이루어진 기본 키는 이 장에서 다루지 않는다. 명세가 기본 키의 타입으로 드는 것은 기본형과 그 래퍼, `String`, `UUID`, `BigDecimal`, `BigInteger`, `java.util.Date`, `java.sql.Date`다. `float`과 `double`처럼 근삿값을 담는 타입은 기본 키로 쓰지 말라고 적는다. 엔티티에 한 번 정한 기본 키의 값을 바꾸어서는 안 된다.
 
-[Chapter 01](../01-jpa-intro)에서 JPA는 매핑 정보에서 SQL을 생성한다고 했다. 그 매핑 정보에는 테이블 이름, 컬럼 이름, 타입, 길이, 제약이 전부 들어 있으니 DDL도 만들 수 있다. 이 장에서 본 `nullable`, `length`, `uniqueConstraints`가 쓰이는 곳이 여기다.
+기본 키로 삼는 값은 둘로 나눌 수 있다. 로그인 아이디나 이메일 주소처럼 업무에서 뜻을 가진 값을 **자연 키**라 하고, 뜻 없이 구별만 하려고 만든 값을 **대리 키**라 한다. 뜻을 가진 값은 업무의 규칙이 달라지면 바꾸어야 할 수 있다. 그런데 저장한 엔티티의 기본 키 값은 바꾸어서는 안 된다. 업무의 뜻을 담지 않은 대리 키는 그런 변경의 영향을 받지 않는다. 예의 `Member`가 `loginId`를 기본 키로 삼지 않고 `id`를 따로 둔 까닭이다.
 
-| 옵션 | 동작 | 쓰는 곳 | 왜 |
-|:-----|:-----|:--------|:---|
-| `create` | 기존 테이블 DROP 후 CREATE | 개발 초기 | 매핑을 바꿀 때마다 깨끗한 테이블이 필요하다 |
-| `create-drop` | `create` + 종료 시 DROP | 테스트 | 테스트가 남긴 테이블을 치운다 |
-| `update` | 달라진 부분만 반영. 추가만 하고 삭제는 안 한다 | 개발 중 | 데이터를 지우지 않고 컬럼을 늘릴 수 있다 |
-| `validate` | 매핑과 테이블이 맞는지 확인만. 다르면 시작 실패 | 운영 | 어긋남을 요청 처리 중이 아니라 시작 시점에 드러낸다 |
-| `none` | 아무것도 안 한다 | 운영 | 스키마는 마이그레이션 도구가 책임진다 |
+기본 키의 값을 정하는 길은 둘이다. 코드가 값을 넣는 길과, 만든 값을 받는 길이다. `@Id`만 적으면 앞의 것이다. 1절의 `Member`가 그렇다. 이 길에서는 `persist`를 부르기 전에 값이 들어 있어야 한다. 예의 구현체는 기본 키가 `null`인 객체를 `persist`에 넘기면 예외를 던진다. 만든 값을 받으려면 `@GeneratedValue`를 함께 적고, 값을 만드는 방법을 `strategy`로 고른다.
 
-스프링 부트는 H2 같은 내장 DB를 쓰면 `create-drop`, 외부 DB를 쓰면 `none`을 기본값으로 고른다. 2장에서 H2로 예제를 돌릴 때 테이블을 만든 적이 없는데도 동작했다면 이 기본값 덕분이다.
-
-### 5.2 왜 운영에서는 쓰지 않는가
-
-`create`가 위험한 이유는 설명이 필요 없다. 애플리케이션이 재시작할 때마다 테이블이 지워진다. 문제는 `update`다. "달라진 것만 반영"이라는 말이 안전하게 들리지만, `update`는 **추가만 할 줄 안다.** 컬럼 이름을 바꾸면 새 컬럼이 추가되고 옛 컬럼은 데이터와 함께 남는다. 타입을 줄이거나 제약을 바꾸는 변경은 반영되지 않거나 실패한다. 매핑과 테이블이 조금씩 어긋난 채로 굴러가다가 어느 날 알 수 없는 오류로 드러난다.
-
-더 근본적인 문제는 DDL이 코드 리뷰와 배포 절차 밖에서 실행된다는 점이다. 누가 언제 어떤 DDL을 실행했는지 기록이 없고, 되돌릴 방법도 없다. 운영 스키마는 Flyway나 Liquibase 같은 마이그레이션 도구로 버전을 관리하고, JPA에는 `validate`를 줘서 매핑과 실제 테이블이 어긋나면 시작 단계에서 실패하게 만드는 것이 정석이다. 자동 생성은 개발 초기에 테이블을 빠르게 잡거나, 생성된 DDL을 참고해 마이그레이션 스크립트를 쓰는 용도로만 쓴다.
-
-{{< callout type="warning" >}}
-운영 환경의 `ddl-auto`는 `validate` 또는 `none`이어야 한다. `create`는 데이터를 지우고, `update`는 스키마를 조용히 어긋나게 한다. 둘 다 장애의 원인으로 여러 번 회자된 설정이다.
-{{< /callout >}}
-
-### 5.3 네이밍 전략
-
-같은 엔티티가 환경에 따라 다른 컬럼 이름을 만드는 이유는 **네이밍 전략**이 다르기 때문이다. Hibernate는 매핑 정보의 이름을 그대로 쓰지만, 스프링 부트는 자기만의 전략을 기본으로 끼워 넣는다.
-
-| 환경 | 기본 전략 | `createdAt` 필드는 | 왜 |
-|:-----|:----------|:-------------------|:---|
-| 순수 Hibernate | `PhysicalNamingStrategyStandardImpl` | `createdAt` | 매핑에 적힌 이름이 곧 물리 이름이다 |
-| 스프링 부트 | `CamelCaseToUnderscoresNamingStrategy` | `created_at` | DB 관례인 snake_case를 자동으로 따르게 한다 |
-
-스프링 부트가 이렇게 하는 이유는 DB 세계의 관례가 snake_case이기 때문이다. 자바 관례(camelCase)와 DB 관례를 각자 지키면서 둘을 자동으로 잇는 것이다. 다만 이 변환은 `@Column(name = ...)`으로 지정한 이름에도 적용된다. `name = "createdAt"`이라고 명시해도 `created_at`이 된다. 이름을 그대로 쓰고 싶다면 전략을 바꿔야 한다.
-
-| 설정 | 값 | 왜 |
-|:-----|:---|:---|
-| `spring.jpa.hibernate.naming.physical-strategy` | `org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl` | Hibernate 기본 전략으로 되돌려 이름을 변환 없이 그대로 쓴다 |
-
----
-
-## 6. 실전 예제
-
-지금까지의 결정을 한 엔티티에 모으면 이렇다. MySQL을 가정한다.
-
-```java
-@Entity
-@Table(
-    name = "member",
-    uniqueConstraints =
-        @UniqueConstraint(
-            name = "UK_MEMBER_EMAIL",
-            columnNames = "email"
-        )
-)
-public class Member {
-
-    @Id
-    @GeneratedValue(strategy = IDENTITY)
-    // MySQL이므로 IDENTITY를 명시
-    @Column(name = "member_id")
-    private Long id;
-
-    @Column(nullable = false,
-            length = 50)
-    private String username;
-
-    @Column(nullable = false,
-            length = 100)
-    private String email;
-
-    private Integer age;
-    // null 허용이므로 래퍼 타입
-
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private RoleType roleType;
-
-    @Lob
-    private String description;
-
-    @Column(updatable = false)
-    private LocalDateTime createdAt;
-
-    private LocalDateTime modifiedAt;
-
-    @Transient
-    private int loginAttempts;
-
-    protected Member() {}
-
-    public Member(String username,
-                  String email,
-                  RoleType roleType) {
-        this.username = username;
-        this.email = email;
-        this.roleType = roleType;
-        this.createdAt =
-            LocalDateTime.now();
-        this.modifiedAt = createdAt;
-    }
-}
-
-enum RoleType { ADMIN, USER, GUEST }
-```
-
-스프링 부트의 네이밍 전략을 거쳐 생성되는 DDL이다. 컬럼 순서만 읽기 좋게 정리했다.
+### 데이터베이스가 행을 넣을 때 만드는 값
 
 ```sql
-create table member (
-    member_id bigint not null
-        auto_increment,
-    username varchar(50) not null,
-    email varchar(100) not null,
-    age integer,
-    role_type
-        enum ('ADMIN','GUEST','USER')
-        not null,
-    description longtext,
-    created_at datetime(6),
-    modified_at datetime(6),
-    primary key (member_id)
-) engine=InnoDB;
-
-alter table member
-    add constraint UK_MEMBER_EMAIL
-    unique (email);
+CREATE TABLE NOTE (
+  ID BIGINT GENERATED BY DEFAULT
+    AS IDENTITY PRIMARY KEY,
+  TITLE VARCHAR(100)
+);
 ```
 
-`loginAttempts`는 `@Transient`라 컬럼이 없고, `roleType`은 snake_case 전략으로 `role_type`이 됐으며 MySQL에서는 네이티브 `enum` 타입이 됐다. `int`가 아닌 `Integer age`에는 `not null`이 붙지 않았고, `@Lob String`은 `longtext`가 됐다. 유니크 제약은 `create table` 뒤에 별도 `alter table`로 붙는다. 각 줄이 이 장의 어느 절에서 온 결정인지 짚어 보면 복습이 된다.
+```java
+@Entity
+class Note {
+  @Id
+  @GeneratedValue(strategy =
+      GenerationType.IDENTITY)
+  private Long id;
+  private String title;
+
+  protected Note() {
+  }
+
+  Note(String title) {
+    this.title = title;
+  }
+
+  Long getId() {
+    return id;
+  }
+}
+```
+
+```java
+Note a = new Note("가");
+// a.getId()는 null
+em.persist(a);
+// SQL: INSERT NOTE
+// a.getId()는 1
+Note b = new Note("나");
+em.persist(b);
+// SQL: INSERT NOTE
+// b.getId()는 2
+tx.commit();
+// SQL: 없음
+```
+
+`NOTE`의 `ID`는 행을 넣을 때 데이터베이스가 값을 채우는 컬럼이다. 이런 컬럼을 식별 컬럼이라 하고, `GenerationType.IDENTITY`는 기본 키의 값을 식별 컬럼에서 받는 전략이다. 예의 식별 컬럼은 1부터 값을 채운다. 이 전략에서 기본 키의 값은 행을 넣어야 얻는다. 예의 구현체는 `persist`가 끝나기 전에 기본 키의 값을 객체에 넣는다. 식별 컬럼에서 값을 받으려면 그때까지 행을 넣어야 하므로 `persist`에서 INSERT를 보낸다. 커밋할 때는 보낼 것이 남아 있지 않다. 코드가 값을 넣는 1절의 회원은 행을 넣기 전부터 기본 키가 있어, 예에서 INSERT가 커밋할 때 나간다. 값을 만드는 방법에 따라 등록의 SQL이 나가는 때가 달라진다. 둘째 원리다.
+
+### 시퀀스에서 받는 값
+
+```sql
+CREATE SEQUENCE TICKET_SEQ
+  START WITH 1 INCREMENT BY 50;
+CREATE TABLE TICKET (
+  ID BIGINT PRIMARY KEY,
+  TITLE VARCHAR(100)
+);
+```
+
+```java
+@Entity
+class Ticket {
+  @Id
+  @GeneratedValue(strategy =
+      GenerationType.SEQUENCE,
+      generator = "ticketGen")
+  @SequenceGenerator(
+      name = "ticketGen",
+      sequenceName = "TICKET_SEQ",
+      allocationSize = 50)
+  private Long id;
+  private String title;
+
+  protected Ticket() {
+  }
+
+  Ticket(String title) {
+    this.title = title;
+  }
+
+  Long getId() {
+    return id;
+  }
+}
+```
+
+```java
+Ticket a = new Ticket("가");
+em.persist(a);
+// SQL: 시퀀스 TICKET_SEQ
+// a.getId()는 1
+Ticket b = new Ticket("나");
+em.persist(b);
+// SQL: 시퀀스 TICKET_SEQ
+// b.getId()는 2
+Ticket c = new Ticket("다");
+em.persist(c);
+// SQL: 없음
+// c.getId()는 3
+tx.commit();
+// SQL: INSERT TICKET, INSERT TICKET,
+//      INSERT TICKET
+```
+
+**시퀀스**는 부를 때마다 다음 번호를 주는 데이터베이스의 객체다. `// SQL: 시퀀스 TICKET_SEQ`는 그 시퀀스에서 다음 번호를 받아 오는 SQL이 나간다는 뜻이다. `GenerationType.SEQUENCE`에서는 행을 넣기 전에 기본 키의 값을 얻을 수 있다. 예의 구현체는 `persist`를 부를 때 값을 정해 객체에 넣고, INSERT는 커밋할 때 보낸다. 값을 먼저 얻을 수 있으니 등록의 SQL을 미룰 수 있다. 둘째 원리다.
+
+`@SequenceGenerator`는 쓸 시퀀스를 적는 자리다. `name`으로 생성기에 이름을 붙이고, `@GeneratedValue`의 `generator`가 그 이름을 가리킨다. `sequenceName`은 데이터베이스에 있는 시퀀스의 이름이고, 적지 않으면 구현체가 정한 이름이다. `initialValue`는 시퀀스가 시작하는 값이고 기본값은 1이다. `allocationSize`는 시퀀스에서 번호를 할당할 때 한 번에 올리는 크기이고 기본값은 50이다. 예의 구현체가 번호를 할당하는 방법에서는 이 크기와 시퀀스의 증가 폭이 같아야 한다. 예의 DDL이 `INCREMENT BY 50`으로 적은 까닭이다.
+
+예의 시퀀스가 처음 두 번 내주는 값은 1과 51이다. 구현체는 시퀀스에서 받은 값을 바탕으로 여러 기본 키에 쓸 번호를 확보한다. 그래서 엔티티에 들어가는 값은 1, 2, 3이고, 셋째 `persist`에서는 시퀀스를 부르지 않는다. 번호를 한 번에 여럿 확보하면 엔티티를 등록할 때마다 시퀀스를 부르지 않아도 된다. 확보하고 쓰지 않은 번호는 버려질 수 있다. 만든 값은 서로 겹치지 않을 뿐, 빈 번호 없이 이어진다는 약속은 없다.
+
+### 전략을 견주기
+
+| 전략 | 값을 만드는 곳 | 예의 구현체가 `persist`에서 하는 일 | 왜 |
+|:----|:----|:----|:---|
+| `IDENTITY` | 데이터베이스의 식별 컬럼 | INSERT를 보내고 값을 받는다 | 행을 넣어야 값을 얻는다 |
+| `SEQUENCE` | 데이터베이스의 시퀀스 | 시퀀스를 불러 번호를 확보한다. 확보해 둔 번호가 있으면 그것을 쓴다. INSERT는 미룬다 | 행을 넣기 전에 값을 얻을 수 있다 |
+| `TABLE` | 번호를 적어 두는 테이블 | 그 테이블을 읽고 고쳐 값을 얻는다. INSERT는 미룬다 | 번호를 적어 두는 테이블에서 값을 얻으므로 엔티티의 행을 넣기 전에 기본 키를 정할 수 있다 |
+| `UUID` | 구현체 | SQL 없이 값을 만든다. INSERT는 미룬다 | 엔티티의 행을 넣기 전에 값을 만들 수 있다 |
+| `AUTO` (기본값) | 구현체가 데이터베이스에 맞추어 고른 방법 | 고른 방법을 따른다 | 데이터베이스마다 쓸 수 있는 방법이 달라 고르는 일을 구현체에 맡긴다. `strategy`를 적지 않으면 이것이다 |
+
+`UUID`는 구현체가 범용 고유 식별자를 만들어 넣는 전략이다. 기본 키 필드의 타입이 `java.util.UUID`이면 `AUTO`는 `UUID`와 같다. 명세는 전략마다 값을 어디서 얻는지를 적을 뿐, 정확한 동작은 정하지 않는다. 표의 셋째 열은 예의 구현체가 하는 일이다. 명세는 행을 넣은 뒤에 불리는 콜백 메서드(`@PostPersist`)에서 만든 기본 키의 값을 쓸 수 있다고 정한다. `persist`가 돌아올 때 값이 들어 있다고 정하지는 않는다. 예의 구현체는 트랜잭션 안에서 부른 `persist`가 돌아올 때 어느 전략에서나 값을 객체에 넣어 둔다.
+
+---
+
+## 5. 매핑과 테이블
+
+### 매핑은 테이블을 고치지 않는다
+
+```java
+Member park = new Member(3L,
+    "park-the-third-member",
+    "박", Grade.BASIC);
+em.persist(park);
+tx.commit();
+// SQL: INSERT MEMBER
+```
+
+`loginId`에는 `length = 10`을 적었는데, 스물한 자인 값이 그대로 저장된다. 예의 `MEMBER` 테이블은 DDL을 직접 적어 만든 것이고, 그 DDL에서 `LOGIN_ID`의 길이는 100이다. 매핑에 적은 길이 10은 이 테이블에 없다. 매핑을 적는다고 테이블이 만들어지거나 바뀌지 않는다. 셋째 원리다.
+
+### 스키마 생성
+
+테이블과 시퀀스 같은 데이터베이스의 객체를 구현체가 만들거나 지우는 일을 **스키마 생성**이라 한다. 이 장에서는 구현체가 매핑을 읽어 테이블을 만드는 경우를 다룬다. 스키마 생성은 설정으로 켠다. 설정하지 않으면 구현체는 데이터베이스에 테이블을 만들지도 지우지도 않는다.
+
+```java
+Map<String, String> props = Map.of(
+    "jakarta.persistence"
+        + ".schema-generation"
+        + ".database.action",
+    "drop-and-create");
+Persistence.generateSchema(
+    "shop", props);
+
+EntityManager em =
+    emf.createEntityManager();
+EntityTransaction tx =
+    em.getTransaction();
+tx.begin();
+Member park = new Member(3L,
+    "park-the-third-member",
+    "박", Grade.BASIC);
+try {
+  em.persist(park);
+  em.flush();
+} catch (PersistenceException e) {
+  // tx.getRollbackOnly()는 true
+}
+tx.rollback();
+em.close();
+```
+
+`Persistence.generateSchema`는 영속성 유닛의 이름과 설정을 받아 스키마 생성을 실행하는 메서드다. **영속성 유닛**은 한 데이터베이스에 저장하는 엔티티 클래스의 묶음과 그 데이터베이스에 연결하는 설정이고, `"shop"`은 이 예의 영속성 유닛에 붙인 이름이다. 설정의 이름은 길어서 문자열 셋을 이어 적었다. 값 `drop-and-create`는 있던 테이블을 지우고 매핑에서 새로 만들라는 뜻이다. 그 밖의 값은 만들기만 하는 `create`, 지우기만 하는 `drop`, 아무것도 하지 않는 `none`이다. 같은 설정을 엔티티 매니저 팩토리를 만들 때 주면 팩토리를 만들면서 스키마 생성이 일어난다. 조각은 스키마 생성을 마친 뒤에 엔티티 매니저를 만들고 트랜잭션을 시작한다.
+
+앞의 예와 같은 회원을 등록하는데 결과가 다르다. 매핑에서 만든 `MEMBER` 테이블에는 `LOGIN_ID`의 길이 10이 들어 있다. 예의 구현체는 플러시할 때 INSERT를 보내고, 데이터베이스가 스물한 자인 값을 받지 않아 `PersistenceException`이 난다. 명세는 몇 가지를 뺀 `PersistenceException`이 나면 영속성 컨텍스트가 참여한 트랜잭션을 롤백으로만 끝날 수 있는 상태로 표시하게 한다. `getRollbackOnly()`가 `true`라는 것이 그 뜻이고, 예외를 잡아도 이 상태는 풀리지 않는다. 값을 막은 것은 매핑이 아니라 매핑에서 만든 테이블이다. 셋째 원리다.
+
+### `@Column`의 요소가 쓰이는 곳
+
+| 요소 | 기본값 | 명세가 정한 쓰임 | 왜 |
+|:----|:----|:----|:---|
+| `name` | 필드의 이름 | SQL을 만들 때와 테이블을 만들 때 | 컬럼을 가리키는 이름이다 |
+| `insertable`, `updatable` | `true` | SQL을 만들 때 | 구현체가 만드는 INSERT와 UPDATE에 그 컬럼을 넣을지를 정한다 |
+| `nullable` | `true` | 테이블을 만들 때 | 컬럼이 NULL을 받는지는 테이블의 제약이다 |
+| `unique` | `false` | 테이블을 만들 때 | 값이 겹치지 않게 하는 것은 테이블의 제약이다 |
+| `length` | 255 | 테이블을 만들 때. 문자열 컬럼에 쓴다 | 컬럼의 길이는 테이블의 정의에 든다 |
+| `precision`, `scale` | 둘 다 0 | 테이블을 만들 때. 정확한 십진수를 담는 컬럼에 쓴다 | `precision`은 전체 자릿수이고 `scale`은 소수점 아래 자릿수다. 테이블에 넣을 전체 자릿수는 직접 적어야 한다 |
+| `columnDefinition` | 구현체가 만든 것 | 테이블을 만들 때 | 컬럼을 정의하는 DDL의 조각이다 |
+
+`@Table`의 `uniqueConstraints`와 `indexes`도 테이블을 만들 때에만 쓰인다. 명세는 `nullable`과 `unique`와 `length`를 스키마 생성에 쓰는 요소로 든다. 실행 중에 값을 이 요소에 비추어 검사하라고 정하지는 않는다. 예의 구현체는 `nullable = false`로 적은 필드가 `null`이면 SQL을 보내기 전에 예외를 던지고, `length`와 `unique`는 검사하지 않는다.
+
+`updatable`은 SQL을 만들 때 쓰이는 요소다.
+
+```java
+Member kim = new Member(
+    1L, "kim", "김", Grade.VIP);
+em.persist(kim);
+em.flush();
+// SQL: INSERT MEMBER
+kim.setLoginId("kim2");
+tx.commit();
+// SQL: 없음
+em.clear();
+Member again =
+    em.find(Member.class, 1L);
+// SQL: SELECT MEMBER
+// again.getLoginId()는 kim
+```
+
+`updatable = false`로 적은 컬럼은 구현체가 만드는 UPDATE의 변경 대상에서 빠진다. 예의 구현체는 바꾼 필드가 이것뿐이면 UPDATE를 보내지 않는다. 객체의 `loginId`는 `kim2`로 바뀌지만 데이터베이스에는 `kim`이 남는다. 예외는 나지 않는다.
+
+### 테이블을 만드는 두 길
+
+| 테이블을 만드는 길 | 매핑에 적은 길이와 제약 | 테이블의 정의를 정하는 것 | 왜 |
+|:----|:----|:----|:---|
+| 매핑을 바탕으로 한 스키마 생성 | 테이블에 들어간다 | 매핑과 그 기본값, 구현체가 고른 타입 | 구현체가 매핑을 읽어 DDL을 만든다 |
+| 직접 적어 실행한 DDL | DDL에 적은 것만 테이블에 있다 | DDL | 매핑은 테이블을 만들지도 고치지도 않는다 |
+
+매핑을 바탕으로 한 스키마 생성으로 만든 테이블은 매핑에 적은 것과, 적지 않은 것의 기본값을 따른다. 길이를 적지 않은 문자열 컬럼의 길이는 255다. 명세가 정하지 않은 것도 있다. 자바의 타입이 데이터베이스의 어느 타입이 되는지와 컬럼의 순서다. 그래서 같은 매핑에서 만든 테이블이 구현체와 데이터베이스에 따라 다를 수 있다. 테이블의 정의를 하나로 정해 두려면 DDL을 직접 적는다. 그때 매핑과 DDL은 따로 적은 두 정보여서, 한쪽을 고쳐도 다른 쪽은 그대로다.
+
+---
+
+## 6. 회원 하나를 따라가기
+
+기본 키를 데이터베이스가 만들고, 등급을 이름으로 저장하도록 회원의 매핑을 고친다. 테이블도 그에 맞추어 DDL을 다시 적는다.
+
+```sql
+CREATE TABLE MEMBER (
+  ID BIGINT GENERATED BY DEFAULT
+    AS IDENTITY PRIMARY KEY,
+  LOGIN_ID VARCHAR(10),
+  NAME VARCHAR(100),
+  GRADE VARCHAR(10)
+);
+```
+
+```java
+@Entity
+class Member {
+  @Id
+  @GeneratedValue(strategy =
+      GenerationType.IDENTITY)
+  private Long id;
+  @Column(name = "LOGIN_ID",
+      length = 10)
+  private String loginId;
+  private String name;
+  @Enumerated(EnumType.STRING)
+  private Grade grade;
+
+  protected Member() {
+  }
+
+  Member(String loginId,
+      String name, Grade grade) {
+    this.loginId = loginId;
+    this.name = name;
+    this.grade = grade;
+  }
+
+  Long getId() {
+    return id;
+  }
+}
+```
+
+```java
+Member kim = new Member(
+    "kim", "김", Grade.VIP);
+// kim.getId()는 null
+em.persist(kim);
+// SQL: INSERT MEMBER
+// kim.getId()는 1
+Object stored = em
+    .createNativeQuery(
+        "SELECT GRADE FROM MEMBER")
+    .getSingleResult();
+// SQL: SELECT MEMBER
+// stored는 VIP
+tx.commit();
+// SQL: 없음
+```
+
+```java
+Member park = new Member(
+    "park-the-third-member",
+    "박", Grade.BASIC);
+try {
+  em.persist(park);
+  em.flush();
+} catch (PersistenceException e) {
+  // tx.getRollbackOnly()는 true
+}
+tx.rollback();
+```
+
+두 조각은 서로 다른 트랜잭션이다. 첫 조각은 등록을 커밋하고, 둘째 조각은 등록이 실패해 롤백한다.
+
+| 줄 | 일어나는 일 | 예에서 나가는 SQL | 왜 |
+|:----|:----|:----|:---|
+| `new Member(...)` | 기본 키가 `null`인 객체가 생긴다 | 없음 | 기본 키의 값을 코드가 넣지 않는다 |
+| `em.persist(kim)` | 행이 들어가고, 데이터베이스가 채운 기본 키 1이 객체에 들어온다 | INSERT | `IDENTITY`에서는 행을 넣어야 기본 키의 값을 얻는다. 예의 구현체는 `persist`가 끝나기 전에 그 값을 객체에 넣는다 |
+| `getSingleResult()` | `GRADE` 컬럼에 든 값을 그대로 읽는다. `VIP`다 | SELECT | `@Enumerated(EnumType.STRING)`이 저장 형식의 기본값을 바꾼다 |
+| `tx.commit()` | 보낼 변경이 없다. 넣은 행이 확정된다 | 없음 | 예에서 등록의 INSERT는 `persist`에서 나간다 |
+| `em.persist(park)` | 스물한 자인 `loginId`를 데이터베이스가 받지 않아 예외가 난다 | 실패하는 INSERT | 예의 구현체는 `persist`에서 INSERT를 보내므로 이 자리에서 예외가 난다. 테이블의 `LOGIN_ID`는 열 자다 |
+| `tx.rollback()` | 둘째 조각의 트랜잭션을 되돌린다 | 없음 | 예외가 난 트랜잭션은 롤백으로만 끝날 수 있다 |
+
+`name`은 애노테이션 없이 저장되고, `grade`는 `@Enumerated`로 기본값을 바꾸어 이름으로 저장된다. 첫째 원리다. `kim`의 기본 키는 행을 넣어야 얻는 값이다. 예의 구현체는 `persist`가 끝나기 전에 그 값을 객체에 넣으므로, INSERT가 커밋이 아니라 `persist`에서 나간다. 둘째 원리다. 긴 `loginId`를 막은 것은 매핑의 `length = 10`이 아니라 테이블의 `VARCHAR(10)`이다. 5절의 첫 예에서는 테이블에 그 길이가 없어서 같은 값이 저장된다. 셋째 원리다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| 매핑의 원칙 | 모든 필드가 기본 매핑. `@Transient`로 뺀다 | 어노테이션은 기본 동작을 바꾸는 수단이다 |
-| 엔티티 클래스 | `protected` 기본 생성자. 클래스와 저장 필드에 `final` 없음 | 리플렉션으로 만들고 채우며, 프록시가 상속한다 |
-| 엔티티 이름 | `@Entity(name)`은 JPQL 이름, 테이블 이름은 `@Table` | 객체 쪽과 테이블 쪽 이름을 따로 바꿀 수 있어야 한다 |
-| 기본 키 | `Long` 대리 키 + 명시한 전략 | 업무 값은 바뀌고, 영속 엔티티의 키는 바꿀 수 없다 |
-| IDENTITY | `persist()` 즉시 INSERT. MySQL | 키 없이는 영속 상태가 될 수 없다 |
-| SEQUENCE | 키를 먼저 받아 쓰기 지연 유지. `allocationSize` 50, DB 시퀀스도 50씩 | 왕복을 줄인다. 증가값이 다르면 시작 때 예외 |
-| AUTO | MySQL에서 키 테이블로 빠진다 | Hibernate 6는 시퀀스 기반. 전략은 명시한다 |
-| `@Column` 제약 속성 | `nullable`, `length`, `unique`는 DDL 생성에만 | 실행 중 SQL을 바꾸는 것은 `name`, `insertable`, `updatable`이다 |
-| 타입 | null이 올 수 있는 컬럼은 래퍼 타입. 바뀌지 않는 컬럼은 `updatable = false` | 기본형은 null을 못 담고, 빠진 컬럼은 UPDATE에서 제외된다 |
-| `@Enumerated` | 반드시 `STRING`. 코드 값은 `AttributeConverter` | `ORDINAL`은 순서 변경 한 번에 데이터가 오염된다 |
-| 날짜 | `java.time` 타입, 어노테이션 없이 | 타입 이름이 날짜·시간 구분을 담고 있다 |
-| `ddl-auto` | 운영은 `validate` 또는 `none`. 변경은 마이그레이션 도구로 | `update`는 추가만 하고 기록도 없다 |
-| 네이밍 | 스프링 부트는 snake_case 변환. 명시한 이름도 바꾼다 | DB 관례를 자동으로 따른다. 기존 테이블이면 전략을 바꾸거나 이름을 맞춘다 |
+|:----|:----|:---|
+| 매핑 | 클래스와 테이블이 어떻게 대응하는지를 적은 정보다. 구현체가 읽어 SQL을 만든다 | 클래스는 테이블에, 필드는 컬럼에, 객체는 행에 대응한다 |
+| 기본값 | 필드 접근에서 엔티티의 인스턴스 필드는 빼겠다고 적지 않으면 저장 대상이다. 테이블 이름의 기본값은 엔티티의 이름이고 컬럼 이름의 기본값은 필드의 이름이다 | 적지 않은 것은 기본값으로 정해진다 |
+| 엔티티마다 적어야 하는 것 | `@Entity`와 기본 키 | 기본값이 없다 |
+| 엔티티 클래스의 조건 | 인자 없는 `public`이나 `protected` 생성자가 있어야 하고, 클래스와 메서드와 저장하는 필드가 `final`이 아니어야 한다 | 구현체가 객체를 만들고 값을 채우며, 엔티티 클래스를 물려받은 클래스를 만들어 쓸 수 있다 |
+| 접근 방식 | 매핑 애노테이션을 필드에 붙이면 필드 접근, 게터에 붙이면 프로퍼티 접근이다 | 붙인 자리가 구현체가 값을 읽고 쓰는 길을 정한다 |
+| `@Transient` | 필드를 저장 대상에서 뺀다 | 빼겠다고 적지 않은 인스턴스 필드는 저장 대상이다 |
+| enum | 적지 않으면 순서 번호로 저장한다. `@Enumerated(EnumType.STRING)`은 이름으로 저장한다 | 저장 형식의 기본값이 `EnumType.ORDINAL`이다. 번호의 뜻은 상수를 적은 순서가 정한다 |
+| 기본 키 | 엔티티마다 있어야 하고, 한 번 정한 값을 바꾸어서는 안 된다. 코드가 넣거나 `@GeneratedValue`로 만든 값을 받는다 | 엔티티는 종류와 기본 키의 값으로 구별한다 |
+| `IDENTITY` | 행을 넣어야 값을 얻는다. 예의 구현체는 `persist`에서 INSERT를 보낸다 | 예의 구현체는 `persist`가 끝나기 전에 기본 키의 값을 객체에 넣는다 |
+| `SEQUENCE` | 행을 넣기 전에 시퀀스에서 값을 얻을 수 있다. 예의 구현체는 `persist`에서 값을 정하고 INSERT는 미룬다 | 값을 먼저 얻을 수 있으니 등록의 SQL을 미룰 수 있다 |
+| `allocationSize` | 시퀀스에서 번호를 할당할 때 한 번에 올리는 크기다. 기본값은 50이다. 예의 구현체에서는 시퀀스의 증가 폭과 같아야 한다 | 번호를 한 번에 여럿 확보하면 등록할 때마다 시퀀스를 부르지 않아도 된다 |
+| 매핑과 테이블 | 매핑을 적는다고 테이블이 만들어지거나 바뀌지 않는다 | 스키마 생성은 설정으로 켜는 일이고, 설정하지 않으면 일어나지 않는다 |
+| 스키마 생성 | 데이터베이스의 객체를 구현체가 만들거나 지우는 일이다. 매핑을 바탕으로 테이블을 만들면 매핑에 적은 길이와 제약이 테이블에 들어간다 | 구현체가 매핑을 읽어 DDL을 만든다 |
+| `@Column`의 요소 | `name`, `insertable`, `updatable`은 SQL을 만들 때 쓰인다. `nullable`, `unique`, `length`는 테이블을 만들 때 쓰인다 | 앞의 것은 SQL에 넣을 컬럼을 정하고, 뒤의 것은 테이블의 정의와 제약이다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **매핑**: 객체 세계의 요소를 테이블 세계의 요소에 대응시키는 선언
-- **엔티티 이름**: `@Entity(name)`. JPQL에서 쓰는 객체 쪽 이름. 기본은 클래스 이름
-- **자연 키 / 대리 키**: 업무상 의미가 있는 값 / 식별만을 위한 의미 없는 번호
-- **IDENTITY / SEQUENCE / TABLE / AUTO**: DB 위임 / 시퀀스 / 키 테이블 / 방언이 선택
-- **allocationSize**: 시퀀스에서 한 번에 받아 두는 번호 범위의 크기
-- **쓰기 지연**: INSERT를 커밋(플러시)까지 미루는 것. IDENTITY에서는 INSERT에 한해 불가능
-- **DDL 자동 생성(`ddl-auto`, `hbm2ddl.auto`)**: 매핑 정보로 테이블을 만들거나 검증하는 기능
-- **네이밍 전략**: 매핑 이름을 실제 테이블·컬럼 이름으로 바꾸는 규칙
-- **`@Transient`**: 필드를 매핑에서 제외하는 표시
-- **`AttributeConverter`**: 자바 값과 DB 값 사이의 변환 규칙을 직접 정하는 인터페이스
+- **구현체**: JPA 명세대로 일하는 라이브러리
+- **엔티티**: JPA가 테이블의 행으로 저장하도록 지정한 클래스, 또는 그 객체
+- **매핑**: 클래스와 테이블이 어떻게 대응하는지를 적은 정보
+- **엔티티의 이름**: 쿼리에서 엔티티를 가리키는 이름. 적지 않으면 패키지를 뺀 클래스의 이름
+- **필드 접근과 프로퍼티 접근**: 구현체가 엔티티의 값을 읽고 쓰는 두 길. 필드를 바로 읽고 쓰는 것과 게터와 세터를 부르는 것
+- **자연 키와 대리 키**: 업무에서 뜻을 가진 값으로 삼은 기본 키와, 뜻 없이 구별만 하려고 만든 값으로 삼은 기본 키
+- **식별 컬럼**: 행을 넣을 때 데이터베이스가 값을 채우는 컬럼
+- **시퀀스**: 부를 때마다 다음 번호를 주는 데이터베이스의 객체
+- **스키마 생성**: 테이블과 시퀀스 같은 데이터베이스의 객체를 구현체가 만들거나 지우는 일. 이 장에서는 매핑을 바탕으로 테이블을 만드는 경우를 다룬다
+- **영속성 유닛**: 한 데이터베이스에 저장하는 엔티티 클래스의 묶음과 그 데이터베이스에 연결하는 설정
+- **엔티티 매니저**: 엔티티를 저장하고 찾는 창구. `EntityManager`
+- **영속성 컨텍스트**: 엔티티 매니저가 맡아 둔 엔티티 객체의 모음
+- **플러시**: 등록과 수정과 삭제를 데이터베이스에 보내는 일
 {{< /callout >}}
