@@ -27,5 +27,5 @@ Java 프로그래밍의 기초 개념을 다룹니다.
 | [쓰레드 (Thread)](13-thread) | 가게의 칠판과 분필, start와 run, sleep과 join, interrupt, 데몬 스레드, synchronized, volatile, wait와 notifyAll, 교착 상태, Lock과 AtomicInteger, 스레드 풀과 Future |
 | [람다와 스트림](14-lambda-stream) | 조교에게 넘기는 쪽지, 람다식과 함수형 인터페이스, 목표 타입, 표준 함수형 인터페이스, 메서드 참조, 스트림의 지연과 쇼트서킷, 중간 연산과 최종 연산, reduce, Optional, Collector, 병렬 스트림 |
 | [입출력 (I/O)](15-io) | 숫자 카드만 지나가는 관, 바이트 스트림, 파일 스트림과 닫기, 스트림을 감싸는 스트림, 버퍼, 문자셋, Reader와 Writer, 표준 입출력, Path와 Files, RandomAccessFile, 직렬화 |
-| [네트워킹 (Networking)](16-networking) | IP 주소, 포트, URI, TCP/UDP 소켓, 연결당 스레드, HttpClient |
+| [네트워킹 (Networking)](16-networking) | 건물의 창구와 두 줄의 관, 주소와 포트, TCP 연결, 소켓의 스트림, 기다림과 기한, 메시지의 경계, 연결마다 스레드, UDP, URI, HTTP와 HttpClient |
 
