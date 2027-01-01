@@ -19,7 +19,7 @@ ORM과 영속성 컨텍스트를 다룹니다.
 | [영속성 특징](05-persistence-features) | find와 쿼리가 돌려주는 객체, 쓰기 지연, SQL의 순서, 변경 감지 |
 | [플러시](06-flush-and-detached) | 플러시가 하는 일과 일어나는 때, 플러시 모드, 떼어 내기, 병합 |
 | [엔티티 매핑](07-entity-mapping) | 매핑의 기본값, 엔티티 클래스의 조건, 필드와 컬럼, 기본 키 전략, 스키마 생성 |
-| [연관관계](08-various-relationships) | 다대일, 일대다, 다대다 |
+| [연관관계](08-various-relationships) | 참조와 외래 키, 단방향과 양방향, 관계의 주인, 일대일, 다대다와 조인 테이블 |
 | [고급 매핑](09-advanced-mapping) | 상속, 복합 키 |
 | [프록시](10-proxy-loading) | 지연 로딩, CASCADE |
 | [값 타입](11-value-types) | 임베디드 타입, 불변 객체 |
