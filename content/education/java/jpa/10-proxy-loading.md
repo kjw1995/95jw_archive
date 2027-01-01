@@ -1,459 +1,740 @@
 ---
 title: "Chapter 10. 프록시와 연관관계 관리"
+description: "엔티티 매니저가 돌려주는 엔티티 객체에는 읽지 않은 상태가 있을 수 있고 그 상태는 영속성 컨텍스트가 객체를 맡고 있는 동안에 읽어 올 수 있다는 것, 관계의 대상을 언제 읽을지는 매핑에 적고 EAGER는 요구이고 LAZY는 힌트라는 것, 엔티티 매니저의 연산은 넘긴 엔티티에 적용되고 관계의 cascade에 그 연산을 적으면 관계가 가리키는 엔티티에도 적용된다는 것을 바탕으로 프록시, 즉시 로딩과 지연 로딩, 떼어 낸 엔티티의 읽지 않은 상태, 영속성 전이, 고아 객체 제거를 정리한다"
+summary: "getReference와 프록시, 즉시 로딩과 지연 로딩, 떼어 낸 뒤의 읽지 않은 상태, 영속성 전이, 고아 객체 제거"
 date: 2025-12-25
 weight: 10
 ---
 
-[Chapter 01](../01-jpa-intro)에서 JPA는 연관된 객체를 "실제로 쓰는 순간" 가져오겠다고 약속했고, [Chapter 06](../06-flush-and-detached)에서 그 약속이 깨지는 순간인 `LazyInitializationException`을 봤다. 이 장은 그 약속을 실제로 지키는 장치인 **프록시**가 어떻게 생겼는지, 즉시 로딩과 지연 로딩 중 무엇을 언제 골라야 하는지, 그리고 연관된 엔티티의 생명을 부모가 함께 책임지는 **영속성 전이**와 **고아 객체 제거**를 다룬다. 셋을 관통하는 질문은 "연관된 객체를 언제 가져오고, 누가 그 생명을 책임지는가"이고, 답은 세 원리로 정리된다. 첫째, **프록시는 엔티티를 상속한 대역이고, 영속성 컨텍스트를 통해서만 초기화된다.** 상속이라서 타입 검사와 필드 접근에 함정이 있고, 컨텍스트가 없으면 초기화할 수 없으며, 식별자만은 초기화 없이 안다. 둘째, **페치 전략은 전역 설정이고, 쿼리는 그 설정을 모른다.** 즉시 로딩이 JPQL에서 N+1을 내는 이유가 이것이고, 그래서 전역은 전부 지연 로딩으로 두고 필요한 쿼리에서만 페치 조인으로 가져온다. 셋째, **영속성 전이와 고아 객체 제거는 "자식이 이 부모에게만 속한다"는 전제 위에서만 안전하다.** 전제가 성립하는 관계에서는 부모가 자식의 생명주기를 통째로 책임지고, 공유되는 상대에 걸면 다른 쪽을 무너뜨린다.
+회원을 찾을 때 회원이 속한 팀도 함께 읽어 와야 하는가. 팀을 쓰지 않는 코드에는 필요 없는 SQL이고, 그렇다고 읽지 않은 팀의 자리에 `null`을 두면 팀이 없는 회원과 구별할 수 없다. 게시글을 저장할 때 게시글에 붙인 사진을 하나씩 따로 저장해야 하는가. 이 장의 예에서는 이런 일이 일어난다. 회원을 찾은 뒤 팀의 이름을 처음 물을 때 팀을 읽는 SELECT가 나간다. 회원 셋을 찾는 쿼리 하나에 팀을 읽는 SELECT가 둘 따라 나간다. 게시글 하나만 `persist`하는데 사진의 INSERT도 나간다. 세 일을 이해하려면 엔티티 매니저가 읽지 않은 엔티티를 무엇으로 나타내는지, 관계의 대상을 읽는 때를 어디에 적는지, 엔티티 매니저의 연산이 어느 엔티티에까지 적용되는지 알아야 한다. JPA는 객체와 테이블 사이의 매핑을 적어 두면 그에 따라 객체를 테이블에 저장하고 꺼내 주는 자바의 표준이고, 명세대로 일하는 라이브러리를 구현체라 한다. 엔티티는 JPA가 테이블의 행으로 저장하도록 지정한 클래스와 그 객체다. 엔티티 사이의 관계는 객체에서는 참조로, 테이블에서는 다른 행의 기본 키를 담은 외래 키 컬럼으로 나타낸다. 이 장은 상태를 읽지 않은 엔티티 객체, 관계의 대상을 읽는 때, 영속성 컨텍스트에서 떼어 낸 뒤의 읽지 않은 상태, 엔티티 매니저의 연산을 관계를 따라 퍼뜨리는 설정을 다룬다. 쿼리 언어의 문법, `find`나 쿼리마다 함께 읽을 관계를 따로 지정하는 방법, 떼어 낸 엔티티를 영속성 컨텍스트에 다시 합치는 일은 다루지 않는다. 자바 예는 `import`를 줄였다. 원리는 셋이다.
+
+첫째, **엔티티 매니저가 돌려주는 엔티티 객체에는 읽지 않은 상태가 있을 수 있다. 영속성 컨텍스트가 그 객체를 맡고 있는 동안에는 읽지 않은 상태를 처음 쓸 때 읽어 올 수 있다.** 상태를 뒤에 읽을 수 있도록 엔티티의 자리를 대신하는 객체를 프록시라 부른다. 영속성 컨텍스트에서 떼어 낸 뒤에는 읽지 않은 상태를 쓸 수 있다는 보장이 없다.
+
+둘째, **관계의 대상을 언제 읽을지는 매핑에 적는다. `EAGER`는 엔티티를 읽을 때 대상도 읽어 두라는 요구이고, `LAZY`는 대상을 처음 쓸 때 읽어도 된다는 힌트다.** 매핑에 적은 설정은 엔티티를 `find`로 찾을 때도 쿼리로 찾을 때도 쓰인다.
+
+셋째, **`persist`나 `remove` 같은 엔티티 매니저의 연산은 넘긴 엔티티에 적용되고, 관계의 `cascade`에 그 연산을 적으면 그 관계가 가리키는 엔티티에도 적용된다.** 관계에서 빠진 엔티티를 지우게 하는 `orphanRemoval`도 관계에 적는 설정이다.
 
 ---
 
-## 1. 프록시
+## 1. 상태를 읽지 않은 엔티티 객체
 
-### 1.1 왜 가짜 객체가 필요한가
+```text
+┌────── 엔티티를 얻는 두 메서드 ───────┐
+│ find         엔티티를 찾아 돌려준다  │
+│              없으면 null이다         │
+├──────────────────────────────────────┤
+│ getReference 상태를 읽지 않은 객체를 │
+│              돌려줄 수 있다          │
+│              상태는 뒤에 읽어도 된다 │
+└──────────────────────────────────────┘
+```
 
-회원을 조회할 때 팀까지 항상 함께 읽어 오면 팀이 필요 없는 화면에서도 조인이 붙는다. 그렇다고 `member.getTeam()`에 `null`을 넣어 두면 1장에서 본 "엔티티를 믿을 수 없다"는 문제로 돌아간다. 필요한 것은 **`null`이 아니면서 아직 DB를 읽지 않은 무언가**다. 진짜 `Team`처럼 생겨서 어디든 넘길 수 있고, 값이 실제로 필요해지는 순간에만 DB를 읽는 대역. 그것이 프록시다.
+엔티티를 저장하고 찾는 창구가 **엔티티 매니저**다. 엔티티 매니저의 `find`는 엔티티 클래스와 기본 키를 받아 엔티티를 찾아 돌려준다. `getReference`도 같은 둘을 받지만, 명세는 이 메서드가 돌려주는 객체의 상태를 뒤에 읽어도 된다고 정한다. 첫째 원리다. 돌려받은 객체는 그 엔티티의 클래스로 다룰 수 있다. 상태를 뒤에 읽을 수 있도록 엔티티의 자리를 대신하는 객체를 **프록시**라 부른다. 상태를 어느 때에 어디에서 읽는지는 구현체가 정하고, `getReference`에서 곧바로 읽어도 된다. 예의 구현체는 상태를 처음 쓸 때 데이터베이스에서 읽는다.
+
+엔티티 매니저는 **엔티티 매니저 팩토리**에서 만든다. 엔티티 매니저가 맡아 둔 엔티티 객체의 모음을 **영속성 컨텍스트**라 한다. 영속성 컨텍스트에는 같은 엔티티를 나타내는 객체가 하나만 있고, 찾는 엔티티가 영속성 컨텍스트에 있으면 `find`는 그 객체를 돌려준다. `persist`는 넘긴 새 엔티티를 영속성 컨텍스트에 등록하고, `remove`는 넘긴 엔티티를 지울 것으로 표시한다. 영속성 컨텍스트에 든 엔티티 가운데 지울 것으로 표시하지 않은 것을 **관리되는 엔티티**라 한다. 등록과 수정과 삭제를 데이터베이스에 보내는 일을 **플러시**라 한다. 플러시는 커밋할 때와 `flush()`를 부를 때 일어나고, 구현체는 그 밖의 때에도 변경을 보낼 수 있다. 관리되는 엔티티의 이름 같은 값을 바꾸면 `persist`를 다시 부르지 않아도 플러시할 때 그 변경이 데이터베이스에 반영된다. `clear()`는 영속성 컨텍스트를 비운다. 이 장의 예는 애플리케이션이 엔티티 매니저를 직접 만들고, 엔티티 매니저에서 얻은 `EntityTransaction`으로 트랜잭션도 직접 시작하고 끝내는 방식이다. 이 방식에서는 커밋한 뒤에도 영속성 컨텍스트가 유지된다. 이 장의 조각에서 `emf`는 엔티티 매니저 팩토리이고, `em`은 `emf.createEntityManager()`로 새로 만든 엔티티 매니저이며, `tx`는 `em.getTransaction()`으로 얻은 `EntityTransaction`이다. `em`과 `tx`를 쓰는 조각은 `tx.begin()`을 불러 둔 데서 시작한다. 조각이 예외 없이 끝났는데 트랜잭션이 진행 중이면 조각 뒤에 커밋한다고 본다. 조각마다 테이블을 새로 만들어 본문의 INSERT가 넣는 행을 채우고, 새 엔티티 매니저 팩토리와 새 엔티티 매니저로 시작한다. 앞에서 정의한 클래스와 테이블과 행은 뒤의 예에서도 이어 쓰고, 같은 이름의 클래스를 다시 정의하면 그 뒤부터는 새 정의를 쓴다. 예의 엔티티는 기본 키의 값을 코드가 넣는다.
+
+`// SQL:` 주석은 바로 위 문장을 실행하는 동안 데이터베이스로 나가는 SQL의 종류와 테이블을 적은 것이다. 쉼표로 이은 것은 그 차례로 나가는 SQL이고, `없음`은 나가는 SQL이 없다는 뜻이다. SELECT 하나가 테이블 여럿을 읽으면 테이블 이름을 `JOIN`으로 이어 적는다. 주석의 `JOIN`은 테이블을 조인한다는 뜻으로만 쓰고, 조인의 종류는 나타내지 않는다. 이 주석은 한 구현체가 보내는 SQL을 적은 것이다. SQL의 수와 모양, 나가는 때와 순서는 구현체에 따라 다를 수 있다. 트랜잭션을 커밋하거나 롤백하는 일 자체는 이 주석에 적지 않는다.
+
+```sql
+CREATE TABLE TEAM (
+  ID BIGINT PRIMARY KEY,
+  NAME VARCHAR(100)
+);
+```
+
+```sql
+INSERT INTO TEAM VALUES (1, '개발');
+INSERT INTO TEAM VALUES (2, '운영');
+```
 
 ```java
-Member member =
-    em.find(Member.class, 1L);
-// SELECT 실행. 실제 엔티티
-Member member =
-    em.getReference(Member.class, 1L);
-// SQL 없음. 프록시
-```
+@Entity
+public class Team {
+  @Id
+  private Long id;
+  private String name;
 
-```
-em.find()             em.getReference()
-    │                         │
-    ▼                         ▼
-SELECT 실행            프록시 반환
-    │                    (SQL 없음)
-    ▼                         │
-실제 엔티티 반환     처음 사용하는 순간
-                              ▼
-                    SELECT 실행 후 채움
-```
+  protected Team() {}
 
-`find()`는 그 자리에서 SELECT를 실행해 실제 엔티티를 돌려준다. `getReference()`는 SQL 없이 프록시를 돌려주고, 프록시는 값이 처음 요구될 때 DB를 읽는다. 개발자가 `getReference()`를 직접 부를 일은 드물지만, 지연 로딩으로 설정된 연관관계 필드에 JPA가 넣어 주는 것이 바로 이 프록시다.
+  public Long getId() {
+    return id;
+  }
 
-### 1.2 프록시의 생김새
-
-```
-  ┌──────────────────┐
-  │      Member      │ 실제 엔티티
-  │ id, name         │
-  │ getId(), getName │
-  └────────▲─────────┘
-           │ extends
-  ┌────────┴─────────┐
-  │   Member$Proxy   │ 프록시
-  │ target ──▶ 실제  │
-  │ getName():       │
-  │   초기화 후 위임 │
-  └──────────────────┘
-```
-
-프록시가 진짜처럼 보이려면 타입이 같아야 한다. 그래서 Hibernate는 실행 중에 엔티티 클래스를 **상속한 하위 클래스**를 만들어 프록시로 쓴다. [Chapter 07](../07-entity-mapping)에서 엔티티를 `final`로 선언하면 안 된다고 한 이유가 이것이다. 프록시 안에는 실제 엔티티를 가리킬 `target` 참조가 비어 있고, 메서드를 부르면 먼저 `target`을 채운 뒤 그쪽으로 위임한다. 첫째 원리의 앞부분이다.
-
-```java
-class Member$Proxy extends Member {
-    Member target;   // 처음에는 null
-
-    public String getName() {
-        if (target == null) {
-            target = load();
-            // 컨텍스트를 통해 DB에서
-            // 실제 Member를 가져온다
-        }
-        return target.getName();
-        // 실제 엔티티에 위임
-    }
+  public String getName() {
+    return name;
+  }
 }
 ```
 
-"상속한 하위 클래스"라는 사실에서 주의점 셋이 나온다.
-
-| 상황 | 결과 | 왜 |
-|:-----|:-----|:---|
-| `member.getClass() == Member.class` | `false`일 수 있다 | 프록시는 하위 클래스다. `instanceof`를 쓴다 |
-| `equals()`에서 `other.id` 처럼 필드에 직접 접근 | `null`을 읽는다 | 프록시의 필드는 초기화 뒤에도 비어 있다. 값은 `target`에 있으므로 `other.getId()`처럼 getter를 거친다 |
-| `item instanceof Album` (`item`은 `Item` 프록시) | 실제로 앨범이어도 `false` | 프록시는 `Item`의 하위 클래스이지 `Album`의 하위 클래스가 아니다 |
-
-세 번째가 상속 관계 매핑과 지연 로딩이 만나는 지점의 함정이다. `Item` 타입으로 지연 로딩된 프록시는 실제 행이 앨범이라도 `Album`으로 캐스팅되지 않는다. `Hibernate.unproxy(item)`으로 실제 엔티티를 꺼내거나, 처음부터 조인해서 가져오는 것이 해법이다.
-
-### 1.3 초기화: 값을 처음 요구하는 순간
-
-```
-member.getName()
-     │
-     ▼
-프록시: target이 비어 있나?
-     │ 비어 있다
-     ▼
-영속성 컨텍스트에 조회 요청
-     │ 1차 캐시에 없으면
-     ▼
-SELECT ... FROM MEMBER
-     │
-     ▼
-target = 실제 엔티티
-     │
-     ▼
-target.getName() 위임
-```
-
-프록시가 `target`을 채우는 것을 **초기화**라 한다. 초기화는 프록시가 직접 DB에 가는 것이 아니라 **영속성 컨텍스트를 통해** 이루어진다. 첫째 원리의 뒷부분이고, 이 경로 때문에 앞 장들의 규칙이 그대로 적용된다.
-
-- **초기화는 한 번이다.** 채워진 `target`은 그대로 남고, 이후 호출은 전부 위임된다. 초기화됐다고 프록시 객체가 실제 엔티티로 바뀌지는 않는다. 참조를 들고 있는 쪽은 끝까지 프록시를 들고 있다.
-- **이미 1차 캐시에 있으면 프록시를 만들지 않는다.** `em.find()`로 읽어 둔 회원을 다시 `getReference()`하면 프록시가 아니라 실제 엔티티가 돌아온다. 반대로 프록시를 먼저 만들어 둔 뒤 `find()`를 부르면 초기화된 그 프록시가 돌아온다. [Chapter 03](../03-persistence-context)의 "식별자당 인스턴스 하나"를 지키기 위해서다. 같은 회원이 프록시와 실제 엔티티 두 인스턴스로 존재하면 동일성이 깨진다.
-- **영속성 컨텍스트가 없으면 초기화할 수 없다.** 트랜잭션이 끝나 컨텍스트가 닫힌 뒤 프록시를 건드리면 `LazyInitializationException`이다. 프록시가 조회를 부탁할 상대가 없기 때문이다. 6장에서 본 준영속 상태의 지연 로딩 예외가 정확히 이것이다.
+`@Entity`는 이 클래스를 엔티티로 지정하고, `@Id`는 기본 키가 되는 필드를 표시한다. 이 장의 예는 매핑을 필드에 적는다. 엔티티의 이름을 따로 적지 않으면 패키지 이름을 뺀 클래스 이름이 쓰인다. 테이블의 이름을 따로 적지 않으면 엔티티의 이름이, 컬럼의 이름을 따로 적지 않으면 필드의 이름이 쓰이고, 다른 이름은 `@Table`과 `@Column`의 `name`에 적는다. SQL 표준에서 따옴표로 감싸지 않은 이름은 대소문자를 가리지 않으므로, 이 규칙을 따르는 데이터베이스에서는 `Team`과 `TEAM`, `name`과 `NAME`이 저마다 같은 이름이다. 명세는 엔티티 클래스에 인자 없는 생성자를 두게 하고, 그 생성자가 `public`이나 `protected`여야 한다고 정한다. `Team`의 `protected Team() {}`이 그 생성자다.
 
 ```java
-Member member =
-    em.getReference(Member.class, 1L);
-tx.commit();
-em.close();   // 컨텍스트 종료
-
-member.getName();
-// LazyInitializationException
+Team ref =
+    em.getReference(Team.class, 1L);
+// SQL: 없음
+String name = ref.getName();
+// SQL: SELECT TEAM
+// name은 "개발"
+String again = ref.getName();
+// SQL: 없음
+Team found = em.find(Team.class, 1L);
+// SQL: 없음
+boolean same = found == ref;
+// same은 true
 ```
 
-### 1.4 식별자는 초기화 없이 안다
-
-프록시는 식별자로 만들어졌다. `getReference(Team.class, 1L)`의 `1L`이 프록시 안에 들어 있으므로, `getId()`는 DB를 읽지 않고 답할 수 있다. 이 성질을 활용하면 외래 키만 설정하는 작업에서 SELECT 하나를 아낄 수 있다.
+예의 구현체는 `getReference`에서 SQL을 보내지 않고 프록시를 돌려준다. `getName()`을 처음 부를 때 팀을 읽는 SELECT가 나가고, 읽은 상태는 그 객체에 남아서 둘째 호출에는 SQL이 없다. `getReference`가 돌려준 프록시도 관리되는 엔티티다. 영속성 컨텍스트에는 같은 엔티티를 나타내는 객체가 하나만 있으므로, 같은 기본 키로 `find`를 부르면 그 프록시가 나온다. 차례가 반대여도 같은 객체가 나온다.
 
 ```java
-Member member =
-    em.find(Member.class, 1L);
-Team team =
-    em.getReference(Team.class, 10L);
-// SELECT 없음
-member.setTeam(team);
-// TEAM_ID = 10. 팀을 읽을 필요가 없다
+Team found = em.find(Team.class, 1L);
+// SQL: SELECT TEAM
+Team ref =
+    em.getReference(Team.class, 1L);
+// SQL: 없음
+boolean same = ref == found;
+// same은 true
 ```
 
-회원의 소속 팀을 바꾸는 데 필요한 것은 팀의 식별자뿐이다. 팀 이름이나 다른 컬럼은 UPDATE 문에 들어가지 않는다. 그런데 `em.find()`로 팀을 가져오면 쓰지도 않을 팀 행을 읽는 SELECT가 나간다. `getReference()`는 그 SELECT를 없앤다. 커밋 때 나가는 것은 `TEAM_ID`를 바꾸는 UPDATE 하나다.
+`find`로 읽은 팀이 영속성 컨텍스트에 있으므로 `getReference`는 그 객체를 돌려준다. 예의 구현체에서 이 객체의 클래스는 `Team`이다.
 
-{{< callout type="info" >}}
-Hibernate는 5.2.13부터 접근 방식(필드/프로퍼티)과 무관하게 프록시의 `getId()`를 초기화 없이 처리한다. JPA 명세는 프록시의 어떤 메서드를 불러도 초기화하라고 하지만, Hibernate는 이 부분을 일부러 따르지 않는다. 명세대로 동작시키는 `hibernate.jpa.compliance.proxy=true` 설정을 켜면 `getId()`만 불러도 SELECT가 나간다. Hibernate 스스로 권하지 않는 옵션이다.
-{{< /callout >}}
+### 프록시의 클래스
 
-### 1.5 확인하고 강제하는 도구
+명세는 프록시를 어떻게 만드는지 정하지 않는다. 예의 구현체는 실행 중에 엔티티 클래스를 상속한 클래스를 만들고, 그 클래스의 객체를 프록시로 돌려준다.
 
 ```java
-// 초기화됐는지 확인 (JPA 표준)
-emf.getPersistenceUnitUtil()
-   .isLoaded(member);
-// 초기화됐는지 확인 (Hibernate)
-Hibernate.isInitialized(member);
-
-// 지금 초기화해 둔다
-// (트랜잭션이 끝나기 전에 미리 채울 때)
-Hibernate.initialize(member);
-
-// 프록시를 벗기고 실제 엔티티를 꺼낸다
-// (1.2절의 캐스팅 문제)
-Item real =
-    Hibernate.unproxy(item, Item.class);
+Team ref =
+    em.getReference(Team.class, 1L);
+boolean isTeam = ref instanceof Team;
+// isTeam은 true
+boolean exact =
+    ref.getClass() == Team.class;
+// exact는 false
+Long id = ref.getId();
+// SQL: 없음
+// id는 1
+ref.getName();
+// SQL: SELECT TEAM
+boolean still =
+    ref.getClass() == Team.class;
+// still은 false
 ```
 
-`Hibernate.initialize()`는 6장에서 본 "트랜잭션 안에서 필요한 것을 미리 로딩한다"의 명시적 형태다. `member.getTeam().getName()`처럼 getter를 불러 초기화하는 것과 결과는 같지만, 초기화가 목적이라는 의도가 코드에 드러난다. `unproxy()`는 프록시를 초기화한 뒤 `target`을 꺼내 준다.
+예의 프록시는 `Team`을 상속한 클래스의 객체다. 그래서 `Team` 타입의 변수에 담기고 `instanceof Team`이 참이지만, `getClass()`는 `Team.class`가 아니다. 상태를 읽은 뒤에도 객체는 그대로 프록시다. 이 클래스는 `Team`의 메서드를 다시 정의해서, 메서드가 불렸을 때 상태를 읽지 않았으면 영속성 컨텍스트를 거쳐 읽는다. 예의 구현체는 기본 키를 돌려주는 `getId()`에는 SQL 없이 답한다. `getReference`에 넘긴 기본 키를 프록시가 가지고 있기 때문이다.
+
+명세가 엔티티 클래스에 두는 조건 가운데 다음 셋이 이 방식과 이어진다.
+
+| 명세의 조건 | 왜 |
+|:----|:---|
+| 엔티티 클래스는 `final`이 아니다 | 구현체가 엔티티 클래스를 상속한 클래스를 만들 수 있어야 한다 |
+| 엔티티의 메서드는 `final`이 아니다 | 상속한 클래스가 메서드를 다시 정의해, 메서드가 불릴 때 상태를 읽을 수 있어야 한다 |
+| 엔티티 밖의 코드는 엔티티의 필드에 직접 접근하지 않고 메서드로 상태를 다룬다 | 필드에 직접 접근하는 코드는 메서드를 거치지 않아서, 상태를 읽는 일이 시작되지 않는다 |
+
+셋째 조건은 같은 클래스의 다른 객체에도 해당한다. 명세는 엔티티의 필드를 그 엔티티 객체 자신의 메서드 안에서만 직접 쓰게 한다.
+
+### 없는 엔티티
+
+```java
+Team none = em.find(Team.class, 99L);
+// none은 null
+Team ref =
+    em.getReference(Team.class, 99L);
+ref.getName();
+// 실행하면 EntityNotFoundException
+```
+
+기본 키가 99인 팀은 없다. `find`는 `null`을 돌려준다. `getReference`는 엔티티가 있는지 확인하는 일도 뒤로 미룰 수 있다. 명세는 없는 엔티티의 상태에 처음 접근할 때 `EntityNotFoundException`을 던진다고 정하고, 구현체가 `getReference`를 부를 때 던지는 것도 허용한다. 예의 구현체는 `getName()`에서 던진다.
 
 ---
 
-## 2. 즉시 로딩과 지연 로딩
+## 2. 관계의 대상을 언제 읽는가
 
-### 2.1 두 전략이 만드는 SQL
+회원 하나가 속할 수 있는 팀은 많아야 하나다. 회원을 읽을 때 팀도 읽어 둘지, 팀을 처음 쓸 때 읽을지는 관계의 매핑에 `fetch`로 적는다. 둘째 원리다. 엔티티를 읽을 때 관계의 대상도 읽어 두는 것을 **즉시 로딩**, 대상을 처음 쓸 때까지 읽기를 미루는 것을 **지연 로딩**이라 한다.
+
+| `fetch` | 뜻 | 구현체가 할 일 | 왜 |
+|:----|:----|:----|:---|
+| `FetchType.EAGER` | 엔티티를 읽을 때 대상도 읽어 둔다 | 지켜야 하는 요구다 | 엔티티를 받은 코드가 대상이 읽혀 있다고 보고 쓸 수 있어야 한다 |
+| `FetchType.LAZY` | 대상을 처음 쓸 때 읽어도 된다 | 힌트다. 구현체는 곧바로 읽어도 된다 | 미루면 대상을 쓰지 않는 코드에서 읽는 양이 준다. 명세는 구현체가 대상을 미리 읽는 것도 허용한다 |
+
+`fetch`를 적지 않았을 때의 값은 관계의 종류에 따라 다르다.
+
+| 관계 | `fetch`를 적지 않았을 때 | 왜 |
+|:----|:----|:---|
+| `@ManyToOne`, `@OneToOne` | `EAGER` | 이 관계가 직접 가리키는 엔티티는 많아야 하나다 |
+| `@OneToMany`, `@ManyToMany` | `LAZY` | 이 관계가 가리키는 엔티티의 수에는 정해진 한도가 없다 |
+
+명세는 기본값을 이렇게 둔 이유를 적지 않는다. 표의 이유는 두 종류의 관계가 가리키는 엔티티의 수에서 읽어 낸 풀이다.
+
+```sql
+CREATE TABLE MEMBER (
+  ID BIGINT PRIMARY KEY,
+  NAME VARCHAR(100),
+  TEAM_ID BIGINT,
+  FOREIGN KEY (TEAM_ID)
+    REFERENCES TEAM (ID)
+);
+```
+
+```sql
+INSERT INTO MEMBER VALUES (1, 'kim', 1);
+INSERT INTO MEMBER VALUES (2, 'lee', 1);
+INSERT INTO MEMBER VALUES (3, 'han', 2);
+```
+
+회원 1번과 2번은 개발 팀에, 3번은 운영 팀에 속한다.
+
+### 엔티티를 읽을 때 함께 읽기
 
 ```java
 @Entity
 public class Member {
-    @ManyToOne(fetch = FetchType.EAGER)
-    // 즉시 로딩
-    @JoinColumn(name = "TEAM_ID")
-    private Team team;
+  @Id
+  private Long id;
+  private String name;
+  @ManyToOne
+  @JoinColumn(name = "TEAM_ID")
+  private Team team;
 
-    @OneToMany(mappedBy = "member",
-               fetch = FetchType.LAZY)
-    // 지연 로딩
-    private List<Order> orders =
-        new ArrayList<>();
+  protected Member() {}
+
+  public String getName() {
+    return name;
+  }
+
+  public Team getTeam() {
+    return team;
+  }
+
+  public void setTeam(Team team) {
+    this.team = team;
+  }
 }
 ```
 
-| 전략 | `em.find(Member.class, 1L)` | `member.getTeam().getName()` | 왜 |
-|:-----|:---------------------------|:-----------------------------|:---|
-| 즉시 로딩 (EAGER) | `MEMBER`와 `TEAM`을 조인해 한 번에 조회 | 이미 있으므로 SQL 없음 | 연관 객체를 처음부터 실제 엔티티로 채운다 |
-| 지연 로딩 (LAZY) | `MEMBER`만 조회. `team`에는 프록시 | 이 시점에 `TEAM` 조회 | 프록시가 자리를 지키다 값이 필요할 때 초기화된다 |
-
-즉시 로딩은 "이 연관 객체는 어차피 늘 같이 쓰니 처음부터 가져와라"이고, 지연 로딩은 "쓸 때 가져와라"다. 즉시 로딩은 조인 한 번으로 끝나니 두 번 왕복하는 지연 로딩보다 SQL 수가 적다. 이것만 보면 즉시 로딩이 나아 보인다. 실제로는 그 반대의 결론이 나오는데, 이유를 보려면 기본값부터 봐야 한다.
-
-### 2.2 왜 기본값이 관계마다 다른가
-
-| 연관관계 | 기본 페치 전략 | 왜 |
-|:---------|:---------------|:---|
-| `@ManyToOne`, `@OneToOne` | EAGER | 상대가 행 하나다. 조인 비용이 작다 |
-| `@OneToMany`, `@ManyToMany` | LAZY | 상대가 컬렉션이다. 수천 행일 수 있다 |
-
-JPA 명세는 다중성으로 기본값을 갈랐다. 상대가 하나면 조인해 오는 비용이 작으니 즉시, 여럿이면 얼마나 될지 모르니 지연이다. 합리적으로 들리지만, 이 기본값은 `em.find()` 하나만 놓고 본 판단이다.
-
-### 2.3 그런데 왜 실무에서는 전부 지연 로딩인가
-
-문제는 JPQL이다. JPQL은 작성한 그대로 SQL이 된다. `select m from Member m`은 `MEMBER` 테이블만 조회하는 SQL이 된다. 그런데 `team`이 즉시 로딩이면 JPA는 조회 결과를 돌려주기 전에 각 회원의 팀을 **반드시 채워 놓아야** 한다. 조인은 이미 지나갔으니 방법은 하나, 회원마다 팀을 따로 조회하는 것이다. 페치 전략은 엔티티에 붙은 전역 설정이고 쿼리는 그 설정을 모른 채 작성된다는 것, 둘째 원리가 여기서 충돌한다.
-
-```
-select m from Member m      (JPQL)
-     │
-     ▼
-SELECT * FROM MEMBER      회원 100명
-     │  EAGER: 팀을 지금 채워야 한다
-     ▼
-SELECT * FROM TEAM WHERE ID=?  ×N
-```
-
-회원 100명을 조회하는 JPQL 한 줄이 SQL 101개가 된다. 이것이 **N+1 문제**다. 즉시 로딩의 진짜 비용은 조인이 아니라, 개발자가 통제할 수 없는 시점에 터지는 추가 SELECT다. 연관관계가 여럿이고 그 연관 엔티티에도 즉시 로딩이 걸려 있으면 하나를 조회했을 뿐인데 연쇄적으로 테이블 여럿이 읽힌다. 회원들이 같은 팀을 공유하면 1차 캐시 덕에 SELECT 수는 팀 수만큼으로 줄지만, 그것은 운이지 설계가 아니다.
-
-지연 로딩이라고 N+1이 없는 것은 아니다. 회원 100명을 돌면서 `getTeam().getName()`을 부르면 똑같이 100번 SELECT가 나간다. 차이는 **통제권**이다. 지연 로딩에서는 아무것도 하지 않으면 회원만 읽고, 팀이 필요한 화면에서만 페치 조인으로 함께 가져오거나 `@BatchSize`로 팀들을 SELECT 하나에 묶어 읽을 수 있다. 즉시 로딩은 필요 없는 화면에서도 팀을 읽고, 필요한 화면에서는 N+1을 낸다. 어느 쪽에서도 개발자가 고를 수 없다.
-
-{{< callout type="warning" >}}
-**모든 연관관계를 지연 로딩으로 두는 것이 기본이다.** 기본값이 즉시 로딩인 `@ManyToOne`과 `@OneToOne`에는 `fetch = FetchType.LAZY`를 명시한다. 함께 조회해야 하는 화면에서는 JPQL의 **페치 조인**으로 그 화면에서만 즉시 가져온다. 페치 조인은 [Chapter 12. 객체지향 쿼리](../12-object-oriented-query)에서 다룬다.
-{{< /callout >}}
-
-### 2.4 즉시 로딩의 조인 종류
-
-즉시 로딩을 쓰는 경우 조인이 내부 조인인지 외부 조인인지는 **연관 객체가 없을 수 있는가**로 정해진다.
+`@ManyToOne`은 이 필드가 다른 엔티티 하나를 가리키고, 그 하나를 이쪽 엔티티 여럿이 가리킬 수 있다는 표시다. `@JoinColumn`의 `name`은 외래 키 컬럼의 이름이다. `fetch`를 적지 않았으므로 이 관계는 `EAGER`다.
 
 ```java
-@ManyToOne(fetch = FetchType.EAGER,
-           optional = false)
-// 팀이 반드시 있다 → 내부 조인
-@JoinColumn(name = "TEAM_ID",
-            nullable = false)
-private Team team;
+Member kim = em.find(Member.class, 1L);
+// SQL: SELECT MEMBER JOIN TEAM
+String name = kim.getTeam().getName();
+// SQL: 없음
+// name은 "개발"
 ```
 
-| 설정 | 조인 | 왜 |
-|:-----|:-----|:---|
-| `optional = true`, `nullable = true` (기본) | 외부 조인 | 팀이 없는 회원도 조회돼야 한다. 내부 조인이면 그 회원이 결과에서 사라진다 |
-| `optional = false`, `nullable = false` | 내부 조인 | 팀이 없는 회원은 없으므로 빠질 행이 없다. 내부 조인이 더 빠르다 |
-| 컬렉션 (`@OneToMany`, `@ManyToMany`) | 항상 외부 조인 | 자식이 없는 부모도 조회돼야 한다. 컬렉션에는 `optional`이 없다 |
-
-컬렉션을 즉시 로딩할 때는 하나 더 조심할 것이 있다. 컬렉션 둘을 한 쿼리에서 함께 조인하면 결과가 **카테시안 곱**이 된다. 주문 10개와 쿠폰 5개를 가진 회원 하나가 50행으로 돌아온다. 그래서 `List`로 선언된 컬렉션 둘을 한 쿼리에서 페치 조인하면 Hibernate는 `MultipleBagFetchException`으로 거부한다. 즉시 로딩 `List`가 둘인 엔티티를 `find()`하면 Hibernate 6는 예외 대신 첫 컬렉션만 조인하고 나머지는 SELECT를 따로 보낸다. 조인 하나를 아끼려던 즉시 로딩이 추가 쿼리로 바뀐 셈이다. 컬렉션 즉시 로딩은 하나까지만, 그것도 되도록 지연 로딩과 페치 조인으로 대신한다.
-
-### 2.5 컬렉션 래퍼
+예의 구현체는 회원과 팀을 조인한 SELECT 하나로 둘을 함께 읽는다. `find`가 끝났을 때 팀은 읽혀 있고, 팀의 이름을 쓸 때 나가는 SQL은 없다.
 
 ```java
-Member member =
-    em.find(Member.class, 1L);
-member.getOrders().getClass().getName();
-// org.hibernate...PersistentBag
+List<Member> all = em.createQuery(
+    "select m from Member m"
+        + " order by m.id",
+    Member.class).getResultList();
+// SQL: SELECT MEMBER, SELECT TEAM,
+//      SELECT TEAM
+String name =
+    all.get(2).getTeam().getName();
+// SQL: 없음
+// name은 "운영"
 ```
 
-연관 엔티티가 하나면 프록시가 자리를 지키지만, 컬렉션은 다르다. Hibernate는 엔티티의 컬렉션 필드를 **자기 컬렉션 구현**으로 바꿔치기한다. `ArrayList`로 초기화해 두어도 조회한 엔티티에서는 `PersistentBag` 같은 래퍼가 들어 있다. 이 래퍼가 컬렉션의 지연 로딩을 담당한다. `size()`, `get()`, 반복처럼 내용이 필요한 호출이 처음 오면 그때 SELECT를 실행한다.
+`createQuery`에 넘긴 문자열은 엔티티를 대상으로 적은 쿼리이고, 예의 쿼리는 모든 회원을 기본 키의 차례로 찾는다. 예의 구현체는 이 쿼리를 회원의 테이블만 읽는 SELECT 하나로 옮긴다. `EAGER`는 쿼리가 돌려주는 회원에도 적용되므로, 구현체는 결과를 돌려주기 전에 회원들이 가리키는 팀을 읽어 두어야 한다. 예에서는 팀마다 SELECT가 하나씩 따라 나간다. 한 번의 조회로 얻은 엔티티들이 가리키는 대상을 읽으려고 대상마다 SELECT가 따라 나가는 이 일을 **N+1 문제**라 부른다. 회원마다 팀이 다르면 회원 N명을 찾는 SELECT 하나에 팀의 SELECT N개가 따라 나간다. 예에서는 회원 셋이 팀 둘에 속해 있어 팀의 SELECT가 둘이다.
 
-왜 굳이 바꿔치기하는가. 지연 로딩만이 아니라 **추적** 때문이다. 컬렉션에 무엇이 추가되고 제거됐는지 알아야 [Chapter 05](../05-persistence-features)의 변경 감지가 컬렉션에도 동작하고, 4절의 고아 객체 제거도 가능하다. 평범한 `ArrayList`는 자신에게 무슨 일이 있었는지 말해 주지 않는다.
-
----
-
-## 3. 영속성 전이 (CASCADE)
-
-### 3.1 왜 필요한가
-
-부모와 자식 둘을 저장하려면 `em.persist()`를 각각 불러야 한다. 자식이 셋이면 네 번이다. 번거로움도 문제지만 더 중요한 것은 **객체 그래프를 하나의 단위로 다루고 싶다**는 요구다. 주문과 주문 상품은 함께 만들어지고 함께 사라진다. 부모를 저장하면 자식도 저장되고, 부모를 지우면 자식도 지워지는 것이 객체 모델의 자연스러운 의미다.
-
-영속성 전이는 엔티티 매니저의 **연산**을 연관된 엔티티로 전파한다. 매핑이나 DB 구조와는 관계가 없다. 외래 키가 어디 있든, 전이는 "이 엔티티에 `persist`를 하면 저쪽에도 `persist`를 하라"는 지시일 뿐이다.
-
-| 옵션 | 전파되는 연산 | 왜 |
-|:-----|:--------------|:---|
-| `PERSIST` | `persist()` | 부모를 저장하면 새 자식도 함께 저장돼야 한다 |
-| `REMOVE` | `remove()` | 부모가 사라지면 자식도 함께 사라져야 한다 |
-| `MERGE` | `merge()` | 준영속 그래프를 통째로 다시 붙인다 |
-| `DETACH` | `detach()` | 그래프를 통째로 떼어낸다 |
-| `REFRESH` | `refresh()` | 그래프를 통째로 DB 값으로 다시 읽는다 |
-| `ALL` | 위 전부 | 자식의 생명주기를 전부 부모에 맡긴다 |
-
-### 3.2 저장 전이
+### 처음 쓸 때 읽기
 
 ```java
 @Entity
-public class Parent {
-    @OneToMany(
-        mappedBy = "parent",
-        cascade = CascadeType.PERSIST
-    )
-    private List<Child> children =
-        new ArrayList<>();
+public class Member {
+  @Id
+  private Long id;
+  private String name;
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "TEAM_ID")
+  private Team team;
 
-    // 8장의 편의 메서드
-    public void addChild(Child child) {
-        children.add(child);
-        child.setParent(this);
-    }
+  protected Member() {}
+
+  public String getName() {
+    return name;
+  }
+
+  public Team getTeam() {
+    return team;
+  }
+
+  public void setTeam(Team team) {
+    this.team = team;
+  }
 }
-
-Parent parent = new Parent();
-parent.addChild(new Child());
-parent.addChild(new Child());
-
-em.persist(parent);
-// parent, child, child 모두 영속.
-// 커밋 때 INSERT 3개
 ```
 
-전이는 저장 시점에만 일어나는 것이 아니다. 이미 영속 상태인 부모의 컬렉션에 새 자식을 넣으면 **플러시 때** 그 자식에게도 `persist`가 전파된다. 부모를 조회한 뒤 `addChild(new Child())`만 해도 커밋 때 INSERT가 나가는 이유다. 5절의 생명주기 관리가 이 동작 위에 서 있다.
-
-### 3.3 삭제 전이
+앞의 정의와 다른 곳은 `fetch = FetchType.LAZY` 하나다.
 
 ```java
-@Entity
-public class Parent {
-    @OneToMany(
-        mappedBy = "parent",
-        cascade = CascadeType.REMOVE
-    )
-    private List<Child> children =
-        new ArrayList<>();
-}
+Member kim = em.find(Member.class, 1L);
+// SQL: SELECT MEMBER
+Team team = kim.getTeam();
+// SQL: 없음
+boolean exact =
+    team.getClass() == Team.class;
+// exact는 false
+String name = team.getName();
+// SQL: SELECT TEAM
+// name은 "개발"
+Member lee = em.find(Member.class, 2L);
+// SQL: SELECT MEMBER
+boolean same = lee.getTeam() == team;
+// same은 true
+```
 
-Parent parent =
-    em.find(Parent.class, 1L);
-em.remove(parent);
+예의 구현체는 회원만 읽고, `team` 필드에는 팀의 프록시를 넣어 둔다. 회원의 행에 있는 `TEAM_ID`의 값이 그 프록시의 기본 키다. 팀의 이름을 처음 쓸 때 팀을 읽는 SELECT가 나간다. 첫째 원리다. 같은 팀에 속한 둘째 회원의 `team`은 같은 프록시를 가리킨다. 영속성 컨텍스트에 같은 엔티티를 나타내는 객체는 하나이기 때문이다. `TEAM_ID`가 NULL인 회원은 가리키는 팀이 없으므로, 그 회원의 `team`은 프록시가 아니라 `null`이다.
+
+```java
+List<Member> all = em.createQuery(
+    "select m from Member m"
+        + " order by m.id",
+    Member.class).getResultList();
+// SQL: SELECT MEMBER
+String first =
+    all.get(0).getTeam().getName();
+// SQL: SELECT TEAM
+String second =
+    all.get(1).getTeam().getName();
+// SQL: 없음
+String third =
+    all.get(2).getTeam().getName();
+// SQL: SELECT TEAM
+// third는 "운영"
+```
+
+쿼리가 끝났을 때 회원 셋의 `team`에는 프록시가 들어 있다. 첫째 회원의 팀 이름을 쓸 때 팀 하나를 읽고, 같은 팀에 속한 둘째 회원에서는 SQL이 없고, 셋째 회원에서 다른 팀을 읽는다. 팀을 읽는 SELECT의 수는 `EAGER`일 때와 같다. 회원들의 팀을 모두 쓰는 코드에서는 `LAZY`로 바꾸어도 N+1 문제가 남는다. 다른 것은 SELECT가 나가는 때다. 팀의 이름을 쓰지 않는 코드에서는 이 SELECT들이 나가지 않는다.
+
+| 하는 일 | `EAGER` | `LAZY` | 왜 |
+|:----|:----|:----|:---|
+| `find`로 회원 하나를 찾는다 | 예에서 회원과 팀을 조인한 SELECT 하나 | 예에서 회원의 SELECT 하나 | `EAGER`에서는 `find`가 끝났을 때 팀도 읽혀 있어야 한다 |
+| 쿼리로 회원 셋을 찾는다 | 예에서 회원의 SELECT 하나에 팀의 SELECT 둘이 따라 나간다 | 예에서 회원의 SELECT 하나 | `EAGER`는 쿼리가 돌려주는 회원에도 적용된다 |
+| 팀의 이름을 처음 쓴다 | 예에서 SQL이 없다 | 예에서 그 팀의 SELECT 하나 | 예의 구현체는 `LAZY`인 관계의 읽지 않은 팀을 프록시로 나타낸다 |
+| 팀을 쓰지 않는다 | 예에서 팀을 읽는 SQL이 나간다 | 예에서 팀을 읽는 SQL이 없다 | `EAGER`는 팀을 읽어 둘 것을 요구하고, `LAZY`는 팀을 쓸 때까지 미루는 것을 허용한다 |
+
+### 기본 키만 필요할 때
+
+```java
+Member kim = em.find(Member.class, 1L);
+// SQL: SELECT MEMBER
+Team ops =
+    em.getReference(Team.class, 2L);
+// SQL: 없음
+kim.setTeam(ops);
 tx.commit();
-// DELETE FROM CHILD WHERE ID = ?
-//   (자식 수만큼)
-// DELETE FROM PARENT WHERE ID = ?
+// SQL: UPDATE MEMBER
 ```
 
-자식이 먼저 지워지고 부모가 나중에 지워진다. 순서가 반대면 자식의 외래 키가 사라진 부모를 가리키게 되어 DB가 거부하기 때문이다. 삭제 전이가 없는데 자식이 있는 부모를 지우면 바로 그 외래 키 제약 위반이 커밋 때 난다.
+회원의 팀을 바꿀 때 회원의 행에 들어가는 것은 팀의 기본 키뿐이다. `getReference`로 얻은 프록시는 기본 키를 가지고 있으므로, 예에서 팀을 읽는 SELECT 없이 회원의 UPDATE만 나간다. 예의 테이블은 `TEAM_ID`에 외래 키 제약이 있어서, 그 기본 키의 팀이 없으면 데이터베이스가 이 UPDATE를 받지 않는다.
 
-DB의 `ON DELETE CASCADE`와 비슷해 보이지만 다르다. JPA의 삭제 전이는 자식을 먼저 조회해서 하나씩 DELETE를 만들고 영속성 컨텍스트에서도 제거한다. 자식이 만 개면 SELECT 뒤에 DELETE 만 개다. 컨텍스트가 일관성을 유지한다는 장점과 SQL이 많이 나간다는 단점을 함께 갖는다.
+### 컬렉션인 관계
 
-{{< callout type="warning" >}}
-삭제 전이는 **`@ManyToOne`이나 `@ManyToMany`에 절대 걸지 않는다.** 주문 상품에서 상품으로 `REMOVE`를 전이하면, 주문 상품 하나를 지울 때 그 상품 자체가 지워지고, 그 상품을 담은 다른 주문들이 외래 키 위반으로 함께 무너진다. 전이는 "자식은 이 부모에게만 속한다"는 관계, 즉 `@OneToMany`와 `@OneToOne`의 부모 쪽에서만 의미가 있다.
-{{< /callout >}}
+게시글 하나에 사진이 여럿 붙을 수 있다. 사진 하나가 딸릴 수 있는 게시글은 많아야 하나다.
 
-### 3.4 어디에 쓰고 어디에 쓰지 않는가
+```sql
+CREATE TABLE POST (
+  ID BIGINT PRIMARY KEY,
+  TITLE VARCHAR(100)
+);
+CREATE TABLE PHOTO (
+  ID BIGINT PRIMARY KEY,
+  FILE_NAME VARCHAR(100),
+  POST_ID BIGINT,
+  FOREIGN KEY (POST_ID)
+    REFERENCES POST (ID)
+);
+```
 
-기준은 하나다. **자식이 이 부모에게만 속하고, 둘의 생명주기가 같은가.** 셋째 원리다. 주문과 주문 상품은 그렇다. 주문 상품은 다른 주문에 속할 수 없고 주문이 사라지면 함께 사라진다. 회원과 팀은 그렇지 않다. 팀은 여러 회원이 공유하고, 회원이 탈퇴해도 팀은 남는다. 여기에 전이를 걸면 회원 하나를 지웠는데 팀이 사라진다.
-
----
-
-## 4. 고아 객체 제거 (orphanRemoval)
+```sql
+INSERT INTO POST VALUES (1, '안내');
+INSERT INTO PHOTO
+  VALUES (1, 'a.png', 1);
+INSERT INTO PHOTO
+  VALUES (2, 'b.png', 1);
+```
 
 ```java
 @Entity
-public class Parent {
-    @OneToMany(
-        mappedBy = "parent",
-        orphanRemoval = true
-    )
-    private List<Child> children =
-        new ArrayList<>();
+public class Photo {
+  @Id
+  private Long id;
+  @Column(name = "FILE_NAME")
+  private String fileName;
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "POST_ID")
+  private Post post;
+
+  protected Photo() {}
+
+  public Photo(
+      Long id, String fileName) {
+    this.id = id;
+    this.fileName = fileName;
+  }
+
+  public Long getId() {
+    return id;
+  }
+
+  public void setPost(Post post) {
+    this.post = post;
+  }
 }
-
-Parent parent =
-    em.find(Parent.class, 1L);
-parent.getChildren().remove(0);
-// 컬렉션에서 뺐을 뿐인데
-tx.commit();
-// DELETE FROM CHILD WHERE ID = ?
 ```
-
-부모와의 연결이 끊긴 자식을 **고아**라 하고, `orphanRemoval = true`는 고아가 된 자식을 플러시 때 자동으로 지운다. 컬렉션에서 제거하는 것이 곧 삭제가 된다. `clear()`를 부르면 자식 전부가 지워진다.
-
-왜 `@OneToOne`과 `@OneToMany`에서만 쓸 수 있는가. 고아 제거는 "연결이 끊긴 자식은 더 이상 아무에게도 속하지 않는다"는 가정 위에서만 안전하다. 부모가 하나뿐인 관계에서만 그 가정이 성립한다. 다른 부모도 참조할 수 있는 자식을 한 부모의 컬렉션에서 뺐다고 지워 버리면 다른 쪽이 깨진다. 셋째 원리의 같은 전제다.
-
-삭제 전이와의 차이도 짚어 두자. 삭제 전이는 **부모를 지울 때** 자식을 함께 지우고, 고아 제거는 **연결을 끊을 때** 자식을 지운다. 다만 고아 제거를 켜면 부모를 지울 때도 자식이 지워진다. 부모가 사라지면 자식 전부가 고아이기 때문이다. 그래서 `orphanRemoval = true`는 `CascadeType.REMOVE`를 포함한 효과를 낸다.
-
-{{< callout type="warning" >}}
-고아 제거가 켜진 컬렉션은 **참조를 통째로 바꾸면 안 된다.** `parent.setChildren(new ArrayList<>())`처럼 컬렉션 자체를 교체하면 Hibernate는 추적하던 래퍼를 잃어버리고 "A collection with orphan deletion was no longer referenced by the owning entity instance" 예외를 던진다. 2.5절에서 본 래퍼가 변경을 추적하는 주체이기 때문이다. 내용을 바꾸고 싶으면 `clear()`한 뒤 `addAll()`로 같은 컬렉션 안에서 바꾼다.
-{{< /callout >}}
-
----
-
-## 5. 부모가 자식의 생명주기를 관리한다
-
-`CascadeType.ALL`과 `orphanRemoval = true`를 함께 쓰면 자식의 생명주기 전체를 부모를 통해 다룰 수 있다. 자식에 대해 `em.persist()`나 `em.remove()`를 직접 부를 일이 사라진다.
 
 ```java
 @Entity
-public class Parent {
-    @OneToMany(
-        mappedBy = "parent",
-        cascade = CascadeType.ALL,
-        orphanRemoval = true
-    )
-    private List<Child> children =
-        new ArrayList<>();
+public class Post {
+  @Id
+  private Long id;
+  private String title;
+  @OneToMany(mappedBy = "post")
+  private List<Photo> photos =
+      new ArrayList<>();
 
-    public void addChild(Child child) {
-        children.add(child);
-        child.setParent(this);
+  protected Post() {}
+
+  public List<Photo> getPhotos() {
+    return photos;
+  }
+}
+```
+
+외래 키 `POST_ID`는 사진의 테이블에 있고, `Photo`의 `post` 참조가 그 컬럼에 대응한다. `Post`의 `photos`는 같은 관계를 게시글 쪽에서 본 컬렉션이다. `@OneToMany`는 이 엔티티 하나가 상대 엔티티 여럿을 가리킨다는 표시이고, `mappedBy = "post"`는 이 컬렉션이 `Photo`의 `post`와 같은 관계를 나타낸다는 표시다. 데이터베이스에 관계를 쓸 때 구현체가 보는 것은 `Photo`의 `post`다. `@OneToMany`에 `fetch`를 적지 않았으므로 이 컬렉션은 `LAZY`다.
+
+```java
+Post post = em.find(Post.class, 1L);
+// SQL: SELECT POST
+List<Photo> photos = post.getPhotos();
+// SQL: 없음
+boolean plain =
+    photos instanceof ArrayList;
+// plain은 false
+int count = photos.size();
+// SQL: SELECT PHOTO
+// count는 2
+```
+
+예의 구현체는 게시글만 읽고, `photos` 필드에는 자기가 만든 컬렉션 객체를 넣어 둔다. 필드를 `ArrayList`로 초기화해 두었어도 찾은 게시글의 컬렉션은 `ArrayList`가 아니다. 이 객체는 `List`이고, 원소가 필요한 메서드가 처음 불릴 때 사진을 읽는다. 엔티티 하나의 자리를 프록시가 대신하듯, 컬렉션의 자리는 이 컬렉션 객체가 대신한다. 첫째 원리다. 명세는 컬렉션인 필드를 `Collection`, `List`, `Set`, `Map` 가운데 하나의 인터페이스 타입으로 선언하게 하고, 엔티티가 관리되는 엔티티가 된 뒤에는 그 인터페이스 타입으로만 다루게 한다.
+
+---
+
+## 3. 영속성 컨텍스트에서 떼어 낸 뒤
+
+영속성 컨텍스트가 객체를 맡고 있는 동안에는 읽지 않은 상태를 처음 쓸 때 읽어 올 수 있다. 첫째 원리다. 그래서 엔티티가 영속성 컨텍스트 밖으로 나간 뒤에는 읽지 않은 상태를 쓸 수 있는지가 문제가 된다. `clear()`로 영속성 컨텍스트를 비우거나 엔티티 매니저를 닫으면 그 안에 있던 엔티티는 모두 영속성 컨텍스트에서 떼어 낸 엔티티가 된다. `detach`는 넘긴 엔티티를 떼어 내고, `cascade`에 `DETACH`를 적은 관계가 있으면 그 관계가 가리키는 엔티티도 떼어 낸다(4절). 명세는 떼어 낸 뒤에 쓸 수 있는 것을 둘로 나누어 정한다. 어느 엔티티를 쓸 수 있는지가 하나이고, 그 엔티티의 어느 상태를 쓸 수 있는지가 다른 하나다. 다음이 거기에 든다.
+
+| 구분 | 떼어 낸 뒤에 쓸 수 있는 것 | 왜 |
+|:----|:----|:---|
+| 엔티티 | `find`나 쿼리로 얻은 엔티티 | 엔티티를 찾을 때 그 상태를 읽는다 |
+| 엔티티 | 떼어 내기 전에 코드가 기본 키가 아닌 상태에 접근한 엔티티 | 그 상태에 접근할 때 엔티티의 상태가 읽힌다 |
+| 엔티티 | 위의 엔티티에서 `EAGER`인 관계를 따라 닿는 엔티티 | 출발점인 엔티티를 읽을 때 그 관계의 대상도 읽혀 있다 |
+| 상태 | 쓸 수 있는 엔티티의 필드 가운데 `fetch`가 `EAGER`인 것과, 떼어 내기 전에 코드가 접근한 것 | 엔티티를 읽을 때나 필드에 접근할 때 읽혀 있다 |
+
+`fetch`를 적지 않은 필드는 기본값을 따르므로, `fetch`를 적지 않은 컬렉션은 `LAZY`다. `fetch`가 `LAZY`이고 접근한 적이 없는 상태는 떼어 낸 뒤에 쓸 수 있다는 보장이 없다. 그런 상태에 접근했을 때 일어나는 일은 명세가 정하지 않는다. 관계의 참조를 얻은 것만으로는 그 대상의 상태를 읽은 것이 아니다. 참조가 가리키는 엔티티도 표의 엔티티에 들어야 그 상태를 쓸 수 있다.
+
+```java
+Member kim = em.find(Member.class, 1L);
+Team team = kim.getTeam();
+em.clear();
+boolean failed = false;
+try {
+  team.getName();
+} catch (RuntimeException e) {
+  failed = true;
+}
+// failed는 true
+```
+
+`kim.getTeam()`은 팀의 참조를 얻을 뿐이고 팀의 상태를 읽지 않는다. 그래서 `clear()` 뒤의 `team`은 상태를 읽지 않은 채 떼어 낸 프록시이고, 표의 어느 엔티티에도 들지 않는다. 예의 구현체는 `getName()`에서 예외를 던진다. 이 조각의 `clear()`는 회원과 팀을 모두 떼어 낸다. `detach(kim)`으로 회원만 떼어 내면, 이 매핑의 `team`에는 `cascade`가 없으므로 팀은 영속성 컨텍스트에 남는다. 컬렉션도 같다. 원소를 읽지 않은 컬렉션을 가진 게시글을 떼어 낸 뒤 그 컬렉션의 `size()`를 부르면 예의 구현체는 예외를 던진다.
+
+```java
+PersistenceUnitUtil util =
+    emf.getPersistenceUnitUtil();
+Member kim = em.find(Member.class, 1L);
+// SQL: SELECT MEMBER
+boolean before =
+    util.isLoaded(kim, "team");
+// before는 false
+String name = kim.getTeam().getName();
+// SQL: SELECT TEAM
+boolean after =
+    util.isLoaded(kim, "team");
+// after는 true
+em.clear();
+String again = kim.getTeam().getName();
+// SQL: 없음
+// again은 "개발"
+```
+
+떼어 내기 전에 팀의 이름을 읽어 두면 `clear()` 뒤에도 팀의 이름을 쓸 수 있다. 팀이 기본 키가 아닌 상태에 접근한 엔티티가 되기 때문이다. `PersistenceUnitUtil`의 `isLoaded(kim, "team")`은 회원의 `team`이 읽혀 있는지를 알려 준다. 명세는 엔티티 하나를 가리키는 관계가 읽혀 있다고 하려면 그 대상 엔티티의 상태도 읽혀 있어야 한다고 정한다. 예에서 필드에는 프록시가 들어 있지만, 팀의 상태를 읽기 전이어서 `false`이고 읽은 뒤에는 `true`다. `isLoaded`는 읽혀 있는지를 묻는 메서드이고, 읽어 오라는 요청이 아니다. 예에서 이 호출은 SQL을 보내지 않는다.
+
+---
+
+## 4. 연산을 관계 따라 퍼뜨리기
+
+```text
+┌──── persist(post)가 닿는 엔티티 ─────┐
+│ PERSIST가 없을 때    Post            │
+├──────────────────────────────────────┤
+│ PERSIST가 있을 때    Post            │
+│                      ├ Photo         │
+│                      └ Photo         │
+└──────────────────────────────────────┘
+```
+
+`persist`, `remove` 같은 엔티티 매니저의 연산은 넘긴 엔티티에 적용된다. 관계의 매핑에 있는 `cascade`에 연산을 적으면, 엔티티에 적용한 그 연산이 그 관계가 가리키는 엔티티에도 적용된다. 이것을 **영속성 전이**라 한다. 셋째 원리다. `cascade`에 `PERSIST`가 없는 관계에서는 게시글을 `persist`해도 게시글이 가리키는 새 사진이 함께 등록되지 않는다. 명세는 플러시할 때 관리되는 엔티티가 이런 관계로 등록하지 않은 새 엔티티를 가리키고 있으면 플러시나 커밋이 실패한다고 정한다.
+
+| `CascadeType` | 퍼지는 연산과 그 연산이 하는 일 | 왜 |
+|:----|:----|:---|
+| `PERSIST` | `persist`. 새 엔티티를 영속성 컨텍스트에 등록한다 | 새 엔티티가 가리키는 새 엔티티도 함께 저장되게 한다 |
+| `REMOVE` | `remove`. 엔티티를 지울 것으로 표시한다 | 엔티티를 지울 때 그것에 딸린 엔티티도 함께 지워지게 한다 |
+| `MERGE` | `merge`. 떼어 낸 엔티티의 상태를 관리되는 엔티티에 옮긴다 | 떼어 낸 엔티티가 가리키는 엔티티의 상태도 함께 옮겨지게 한다 |
+| `DETACH` | `detach`. 엔티티를 영속성 컨텍스트에서 떼어 낸다 | 엔티티가 가리키는 엔티티도 함께 떼어 내게 한다 |
+| `REFRESH` | `refresh`. 엔티티의 상태를 데이터베이스에서 다시 읽어 덮어쓴다 | 엔티티가 가리키는 엔티티도 함께 다시 읽히게 한다 |
+| `ALL` | 위의 다섯 연산 | 다섯을 모두 적은 것과 같다 |
+
+```java
+@Entity
+public class Post {
+  @Id
+  private Long id;
+  private String title;
+  @OneToMany(
+      mappedBy = "post",
+      cascade = {
+          CascadeType.PERSIST,
+          CascadeType.REMOVE})
+  private List<Photo> photos =
+      new ArrayList<>();
+
+  protected Post() {}
+
+  public Post(Long id, String title) {
+    this.id = id;
+    this.title = title;
+  }
+
+  public void addPhoto(Photo photo) {
+    photos.add(photo);
+    photo.setPost(this);
+  }
+
+  public void removePhoto(Photo photo) {
+    if (photos.remove(photo)) {
+      photo.setPost(null);
     }
+  }
 }
 ```
 
-```
-parent.addChild(child)
-     │  cascade PERSIST
-     ▼
-INSERT CHILD (플러시 때)
+`cascade`는 관계의 어느 쪽에 적었느냐가 퍼지는 방향을 정한다. 게시글의 `photos`에 적으면 게시글에 적용한 연산이 사진으로 퍼진다. 데이터베이스에 관계를 쓸 때 어느 쪽 참조를 보는지와는 별개의 설정이다. `addPhoto`는 컬렉션에 사진을 넣고 사진의 `post`도 맞춘다. 컬렉션에 넣어야 게시글에 적용한 연산이 그 사진에 퍼지고, `post`를 맞추어야 사진의 행에 `POST_ID`가 들어간다. `removePhoto`는 반대로 컬렉션에서 사진을 빼고, 뺀 사진의 `post`를 `null`로 바꾼다. 그 컬렉션에 없는 사진을 넘기면 아무것도 바꾸지 않는다. 명세는 관계의 양쪽 참조가 서로 맞도록 하는 일을 애플리케이션의 몫으로 둔다.
 
-parent.getChildren().remove(child)
-     │  orphanRemoval
-     ▼
-DELETE CHILD (플러시 때)
-
-em.remove(parent)
-     │  cascade REMOVE
-     ▼
-DELETE CHILD ×N, DELETE PARENT
-```
+### 등록을 퍼뜨릴 때
 
 ```java
-Parent parent =
-    em.find(Parent.class, 1L);
-parent.addChild(new Child());
-// 저장: 부모에 넣기만 한다
-parent.getChildren().remove(0);
-// 삭제: 부모에서 빼기만 한다
-em.remove(parent);
-// 부모 삭제: 자식도 함께
+Post post = new Post(2L, "공지");
+Photo c = new Photo(3L, "c.png");
+post.addPhoto(c);
+post.addPhoto(new Photo(4L, "d.png"));
+em.persist(post);
+// SQL: 없음
+boolean managed = em.contains(c);
+// managed는 true
+tx.commit();
+// SQL: INSERT POST, INSERT PHOTO,
+//      INSERT PHOTO
 ```
 
-이 조합이 어울리는 곳은 3.4절의 기준을 만족하는 관계뿐이다. 자식이 부모에게만 속하고 함께 태어나 함께 사라지는 관계, 도메인 주도 설계에서 말하는 **애그리거트 루트**와 그 구성 요소가 정확히 이 모양이다. 주문과 주문 상품, 게시글과 첨부 파일이 그렇다. 반대로 여러 곳에서 공유되는 엔티티에 이 조합을 걸면, 한 부모의 편의를 위해 다른 부모의 자식을 지우는 사고가 난다.
+조각은 `persist`를 게시글에만 부른다. `cascade`에 `PERSIST`가 있으므로 컬렉션에 든 사진 둘에도 `persist`가 적용된다. `contains`는 넘긴 엔티티가 이 영속성 컨텍스트의 관리되는 엔티티인지를 알려 주는데, `persist`가 끝났을 때 사진도 관리되는 엔티티다. 커밋할 때 게시글의 INSERT와 사진 둘의 INSERT가 나간다. 연산이 퍼지는 때와 SQL이 나가는 때는 다를 수 있다. 명세는 `persist`나 `remove`가 퍼진 결과가 곧바로 `contains`에 드러난다고 정하고, SQL은 플러시할 때까지 나가지 않아도 된다.
+
+```java
+Post post = em.find(Post.class, 1L);
+// SQL: SELECT POST
+post.addPhoto(new Photo(5L, "e.png"));
+// SQL: 없음
+tx.commit();
+// SQL: INSERT PHOTO
+```
+
+조각은 관리되는 게시글에 새 사진을 넣을 뿐이고, `persist`를 부르는 곳은 없다. 명세는 플러시할 때 관리되는 엔티티가 `cascade`에 `PERSIST`를 적은 관계로 가리키는 엔티티에 `persist`를 적용한다고 정한다. 그래서 커밋할 때 새 사진의 INSERT가 나간다. `persist`는 부를 때에도, 플러시할 때에도 퍼지는 것이다.
+
+### 삭제를 퍼뜨릴 때
+
+```java
+Post post = em.find(Post.class, 1L);
+// SQL: SELECT POST
+em.remove(post);
+// SQL: SELECT PHOTO
+tx.commit();
+// SQL: DELETE PHOTO, DELETE PHOTO,
+//      DELETE POST
+```
+
+`cascade`에 `REMOVE`가 있으므로 게시글에 적용한 `remove`가 사진 둘에도 적용된다. 예의 구현체는 어느 사진에 적용할지 알아내려고 `remove`에서 컬렉션을 읽는다. `remove`가 적용된 사진은 DELETE가 나가기 전에도 관리되는 엔티티가 아니어서 `contains`가 `false`다. DELETE는 플러시할 때 나가고, 예에서는 사진의 DELETE가 게시글의 DELETE보다 먼저다. 사진의 `POST_ID`가 게시글을 가리키고 있어서, 게시글의 행을 먼저 지우면 외래 키 제약에 걸린다. 2절의 `Post`처럼 `cascade`도 `orphanRemoval`도 적지 않은 매핑에서 사진이 달린 게시글을 `remove`하면 예에서는 게시글의 DELETE만 나가고, 외래 키 제약이 그 DELETE를 받지 않아 커밋이 실패한다.
+
+외래 키 제약에 적는 `ON DELETE CASCADE`는 참조되는 행을 지울 때 그 행을 가리키는 행도 데이터베이스가 함께 지우게 하는 설정이다. `cascade`의 `REMOVE`는 엔티티 매니저가 엔티티마다 `remove`를 적용하는 설정이다. 뒤의 것은 지워지는 엔티티를 영속성 컨텍스트가 알고, 예에서 엔티티마다 DELETE가 하나씩 나간다.
+
+{{< callout type="warning" >}}
+다른 엔티티도 가리키는 대상에 `REMOVE`가 퍼지면 그 대상까지 지우려 하게 된다. 명세는 `cascade`의 `REMOVE`를 `@OneToOne`과 `@OneToMany`에만 적용해야 한다고 하고, 다른 관계에 적용한 애플리케이션은 이식성이 없다고 정한다. 예의 구현체에서 회원에서 팀으로 가는 `@ManyToOne`에 `REMOVE`를 적으면 회원 하나를 `remove`할 때 팀에도 `remove`가 적용된다. 그 팀을 가리키는 다른 회원이 남아 있으면 예의 테이블에서는 외래 키 제약이 팀의 DELETE를 받지 않는다.
+{{< /callout >}}
+
+---
+
+## 5. 관계에서 빠진 엔티티 지우기
+
+한 사진이 여러 게시글에 함께 딸리는 일은 없다. 게시글과의 관계가 끊어진 사진은 어느 게시글에도 딸려 있지 않게 된다. 먼저 4절의 매핑에서 관계를 끊어 본다.
+
+```java
+Post post = em.find(Post.class, 1L);
+// SQL: SELECT POST
+Photo a = em.find(Photo.class, 1L);
+// SQL: SELECT PHOTO
+post.removePhoto(a);
+// SQL: SELECT PHOTO
+tx.commit();
+// SQL: UPDATE PHOTO
+```
+
+`removePhoto`는 컬렉션에서 사진을 빼고 뺀 사진의 `post`를 `null`로 바꾼다. 예의 구현체는 컬렉션에서 원소를 뺄 때 컬렉션의 사진을 읽는다. 커밋할 때 나가는 것은 사진의 `POST_ID`를 NULL로 바꾸는 UPDATE다. 사진에 `remove`를 적용한 곳이 없으므로 사진의 행은 남는다. 어느 게시글에도 딸려 있지 않은 채 남은 이런 엔티티를 고아라 부른다.
+
+관계의 매핑에 `orphanRemoval = true`를 적으면 관리되는 엔티티가 관계에서 빠질 때 그 엔티티에 `remove`가 적용된다. 이것을 **고아 객체 제거**라 한다. 셋째 원리다. 명세는 이 설정을 `@OneToOne`과 `@OneToMany`에 두고, 부모 엔티티 하나가 소유한 엔티티를 위한 것이라고 적는다.
+
+```java
+@Entity
+public class Post {
+  @Id
+  private Long id;
+  private String title;
+  @OneToMany(
+      mappedBy = "post",
+      cascade = CascadeType.ALL,
+      orphanRemoval = true)
+  private List<Photo> photos =
+      new ArrayList<>();
+
+  protected Post() {}
+
+  public Post(Long id, String title) {
+    this.id = id;
+    this.title = title;
+  }
+
+  public void addPhoto(Photo photo) {
+    photos.add(photo);
+    photo.setPost(this);
+  }
+
+  public void removePhoto(Photo photo) {
+    if (photos.remove(photo)) {
+      photo.setPost(null);
+    }
+  }
+}
+```
+
+4절의 정의와 다른 곳은 `cascade`의 값과 `orphanRemoval`이다.
+
+```java
+Post post = em.find(Post.class, 1L);
+// SQL: SELECT POST
+Photo a = em.find(Photo.class, 1L);
+// SQL: SELECT PHOTO
+post.removePhoto(a);
+// SQL: SELECT PHOTO
+tx.commit();
+// SQL: DELETE PHOTO
+```
+
+조각은 앞의 것과 같고, `remove`를 부르는 곳은 없다. 명세는 관리되는 엔티티가 관계에서 빠지면 플러시할 때 그 엔티티에 `remove`를 적용한다고 정한다. 그래서 커밋할 때 사진의 UPDATE가 아니라 DELETE가 나간다. 명세가 관계에서 빠지는 일로 드는 것은 컬렉션에서 엔티티를 빼는 것과, 엔티티 하나를 가리키는 관계를 `null`로 바꾸는 것이다. 새로 만들어 등록하지 않은 엔티티나 떼어 낸 엔티티가 관계에서 빠질 때에는 이 설정이 적용되지 않는다.
+
+| 설정 | 사진에 `remove`가 적용되는 때 | 왜 |
+|:----|:----|:---|
+| `cascade`의 `REMOVE` | 게시글에 `remove`를 적용할 때 | 게시글에 적용한 `remove`가 사진으로 퍼진다 |
+| `orphanRemoval = true` | 관리되는 사진을 관계에서 뺀 뒤 플러시할 때와, 게시글에 `remove`를 적용할 때 | 관계에서 빠진 사진에 `remove`가 적용된다. 명세는 이 설정이 있으면 게시글에 적용한 `remove`도 사진으로 퍼진다고 정한다 |
+
+두 설정이 `remove`를 적용하는 곳은 관계의 대상이다. 다른 엔티티도 가리키는 대상에 적으면 그 엔티티가 쓰는 대상에까지 삭제가 적용된다. 명세는 `orphanRemoval`이 적용되어 고아가 된 엔티티를 다른 관계에 다시 넣거나 `persist`하려는 애플리케이션은 이식성이 없다고 정한다.
+
+---
+
+## 6. 게시글 하나의 처음부터 끝까지
+
+5절의 `Post`는 `cascade`에 `ALL`을, `orphanRemoval`에 `true`를 적은 매핑이다. 이 매핑으로 게시글 하나를 만들고, 사진을 바꾸고, 지우는 일을 따라간다.
+
+```java
+Post post = new Post(2L, "공지");
+post.addPhoto(new Photo(3L, "c.png"));
+post.addPhoto(new Photo(4L, "d.png"));
+em.persist(post);
+tx.commit();
+// SQL: INSERT POST, INSERT PHOTO,
+//      INSERT PHOTO
+
+tx.begin();
+em.clear();
+Post found = em.find(Post.class, 2L);
+// SQL: SELECT POST
+Photo c = em.find(Photo.class, 3L);
+// SQL: SELECT PHOTO
+found.removePhoto(c);
+// SQL: SELECT PHOTO
+found.addPhoto(new Photo(5L, "e.png"));
+tx.commit();
+// SQL: INSERT PHOTO, DELETE PHOTO
+
+tx.begin();
+em.remove(found);
+tx.commit();
+// SQL: DELETE PHOTO, DELETE PHOTO,
+//      DELETE POST
+```
+
+| 줄 | 일어나는 일 | 예에서 나가는 SQL | 왜 |
+|:----|:----|:----|:---|
+| `em.persist(post)` | 게시글과 사진 둘이 관리되는 엔티티가 된다 | 없음 | `cascade`가 `ALL`이어서 `persist`가 `photos`를 따라 사진에도 적용된다. 예의 구현체는 INSERT를 플러시할 때 보낸다 |
+| 첫째 `tx.commit()` | 게시글의 행과 사진 둘의 행이 들어간다 | INSERT 셋 | 커밋할 때 플러시가 일어난다. 사진의 `POST_ID`는 `addPhoto`가 맞춘 `post` 참조에서 나온다 |
+| `em.find(Post.class, 2L)` | 게시글을 찾는다. 예에서 `photos`에는 사진을 읽지 않은 컬렉션 객체가 있다 | 게시글의 SELECT 하나 | `@OneToMany`에 `fetch`를 적지 않아 `LAZY`이고, 예의 구현체는 사진을 읽는 일을 미룬다 |
+| `em.find(Photo.class, 3L)` | 3번 사진을 찾는다 | 사진의 SELECT 하나 | `clear()` 뒤여서 영속성 컨텍스트에 그 사진이 없다 |
+| `found.removePhoto(c)` | 컬렉션이 사진을 읽고, 3번 사진과 게시글의 관계가 양쪽에서 끊어진다 | 사진의 SELECT 하나 | 예의 구현체는 원소가 필요한 메서드가 처음 불릴 때 컬렉션의 사진을 읽는다 |
+| `found.addPhoto(...)` | 새 사진이 컬렉션에 들어간다 | 없음 | 컬렉션은 앞 줄에서 읽혀 있고, 예의 구현체는 새 사진의 INSERT를 플러시할 때 보낸다 |
+| 둘째 `tx.commit()` | 새 사진의 행이 들어가고 3번 사진의 행이 지워진다 | INSERT 하나, DELETE 하나 | 플러시할 때 컬렉션에 든 새 사진에 `persist`가, 관계에서 빠진 사진에 `remove`가 적용된다 |
+| `em.remove(found)` | 게시글과 남은 사진 둘이 지울 것으로 표시된다 | 없음 | `remove`가 `photos`를 따라 사진에도 적용된다. 컬렉션은 읽혀 있다 |
+| 셋째 `tx.commit()` | 사진 둘의 행과 게시글의 행이 지워진다 | DELETE 셋 | 예의 구현체는 게시글을 가리키는 사진의 행을 먼저 지운다 |
+
+찾은 게시글의 `photos`에는 읽지 않은 상태가 있고, 예에서는 원소를 처음 쓸 때 사진이 읽힌다. 첫째 원리다. 예의 구현체가 사진을 읽는 일을 미룰 수 있는 것은 `@OneToMany`의 `fetch`가 `LAZY`이기 때문이다. 둘째 원리다. `persist`와 `remove`를 게시글에만 부르는데 사진의 INSERT와 DELETE가 나가는 것은 `cascade`에 그 연산을 적고 `orphanRemoval`을 적었기 때문이다. 셋째 원리다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| 프록시 | 엔티티를 상속한 대역. 값을 처음 쓸 때 초기화 | `null`이 아니면서 아직 읽지 않은 객체가 필요하다 |
-| 초기화 경로 | 영속성 컨텍스트를 통한다 | 동일성 보장과 준영속 예외가 여기서 나온다 |
-| 프록시와 타입 | `getClass()` 비교 대신 `instanceof`. 자식 타입이 필요하면 `unproxy()` | 프록시는 선언 타입의 하위 클래스일 뿐이다 |
-| `getId()` | 초기화 없이 답한다 | 프록시는 식별자로 만들어졌다 |
-| 기본 페치 전략 | 하나면 EAGER, 컬렉션이면 LAZY | 명세가 다중성으로 갈랐다 |
-| 실무 페치 전략 | 전부 LAZY, 필요한 곳만 페치 조인 | EAGER는 JPQL에서 N+1을 내고 통제할 수 없다 |
-| 조인 종류 | `optional = false`면 내부 조인 | 없을 수 있는 행을 내부 조인은 떨어뜨린다 |
-| 컬렉션 래퍼 | Hibernate가 컬렉션을 바꿔치기한다 | 지연 로딩과 변경 추적을 위해 |
-| 영속성 전이 | 엔티티 매니저 연산의 전파 | 객체 그래프를 한 단위로 다루기 위해 |
-| 삭제 전이 금지 | `@ManyToOne`, `@ManyToMany` | 공유되는 상대를 지운다 |
-| 고아 객체 제거 | 연결이 끊기면 삭제. 컬렉션은 교체하지 않고 `clear()` 후 채운다 | 부모가 하나뿐인 관계에서만 안전하고, 래퍼가 추적의 주체다 |
-| 생명주기 관리 | `ALL` + `orphanRemoval` | 애그리거트 루트와 구성 요소 |
+|:----|:----|:---|
+| `getReference` | 상태를 읽지 않은 엔티티 객체를 돌려줄 수 있다. 예의 구현체는 상태를 처음 쓸 때 읽는다 | 명세가 상태를 뒤에 읽는 것을 허용한다 |
+| 프록시 | 상태를 뒤에 읽을 수 있도록 엔티티의 자리를 대신하는 객체. 예의 구현체는 엔티티 클래스를 상속한 클래스로 만든다 | 명세는 상태를 뒤에 읽는 방법을 정하지 않는다. 프록시는 그 방법 가운데 하나다 |
+| 프록시와 같은 객체 | 같은 엔티티에 대해 `find`와 `getReference`는 같은 객체를 돌려준다 | 영속성 컨텍스트에는 같은 엔티티를 나타내는 객체가 하나만 있다 |
+| 없는 엔티티 | `find`는 `null`을 돌려준다. `getReference`로 얻은 객체는 상태에 처음 접근할 때 `EntityNotFoundException`을 던지고, 구현체는 `getReference`를 부를 때 던져도 된다 | `getReference`는 엔티티가 있는지 확인하는 일도 뒤로 미룰 수 있다 |
+| `fetch` | `EAGER`는 요구이고 `LAZY`는 힌트다 | `EAGER`는 읽어 두어야 할 것을 정하고, `LAZY`는 읽기를 미룰 여지를 둔다 |
+| `fetch`의 기본값 | 대상이 엔티티 하나인 관계는 `EAGER`, 컬렉션인 관계는 `LAZY` | 엔티티 하나인 관계가 직접 가리키는 엔티티는 많아야 하나이고, 컬렉션에는 정해진 한도가 없다 |
+| 쿼리와 `EAGER` | 예에서 쿼리의 SELECT 뒤에 대상을 읽는 SELECT가 따라 나간다 | `EAGER`는 쿼리가 돌려주는 엔티티에도 적용된다 |
+| 컬렉션 | 예의 구현체는 컬렉션 필드에 자기 컬렉션 객체를 넣고, 원소를 처음 쓸 때 읽는다 | 컬렉션의 메서드가 불릴 때 원소를 읽도록 구현체가 그 메서드를 구현한 것이다 |
+| 떼어 낸 뒤 | 떼어 내기 전에 읽은 상태는 떼어 낸 뒤에도 쓸 수 있다. 읽지 않은 상태는 쓸 수 있다는 보장이 없다 | 명세는 떼어 낸 뒤에 쓸 수 있는 상태의 범위를 정해 두고, 읽지 않은 상태는 그 범위에 들지 않는다 |
+| 영속성 전이 | 관계의 `cascade`에 적은 연산이 그 관계를 따라 퍼진다. `PERSIST`는 플러시할 때도 적용된다 | 연산은 넘긴 엔티티에 적용된다 |
+| `REMOVE` | 명세는 `@OneToOne`과 `@OneToMany`가 아닌 관계에 적용한 애플리케이션은 이식성이 없다고 정한다 | 다른 엔티티도 가리키는 대상에 삭제가 퍼지면 그 대상까지 지우려 하게 된다 |
+| 고아 객체 제거 | 관리되는 엔티티가 관계에서 빠지면 플러시할 때 그 엔티티에 `remove`가 적용된다 | 부모 하나에만 딸린 엔티티는 관계에서 빠지면 어디에도 딸려 있지 않다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **프록시**: 엔티티를 상속해 만든 대역 객체. 식별자만 가진 채 값이 필요할 때 초기화된다
-- **초기화**: 프록시가 영속성 컨텍스트를 통해 실제 엔티티를 읽어 `target`을 채우는 것
-- **`getReference()`**: SQL 없이 프록시를 돌려주는 메서드
-- **즉시 로딩(EAGER) / 지연 로딩(LAZY)**: 연관 객체를 조회 시점에 함께 읽는가 / 쓸 때 읽는가
-- **N+1 문제**: 쿼리 하나의 결과 N건마다 연관 조회가 하나씩 더 나가는 현상
-- **페치 조인**: JPQL에서 그 쿼리에만 즉시 로딩을 적용하는 조인
-- **`@BatchSize`**: 지연 로딩되는 연관 객체들을 SELECT 하나로 묶어 읽게 하는 Hibernate 설정
-- **컬렉션 래퍼**: Hibernate가 컬렉션 필드를 바꿔치기한 `PersistentBag` 같은 구현. 지연 로딩과 변경 추적을 맡는다
-- **영속성 전이(CASCADE)**: 엔티티 매니저 연산을 연관 엔티티로 전파하는 것
-- **고아 객체 제거(orphanRemoval)**: 부모와의 연결이 끊긴 자식을 플러시 때 지우는 것
-- **애그리거트 루트**: 구성 요소의 생명주기를 책임지는 부모 엔티티
+- **구현체**: JPA 명세대로 일하는 라이브러리
+- **엔티티**: JPA가 테이블의 행으로 저장하도록 지정한 클래스, 또는 그 객체
+- **엔티티 매니저**: 엔티티를 저장하고 찾는 창구. `EntityManager`
+- **엔티티 매니저 팩토리**: 엔티티 매니저를 만드는 객체. `EntityManagerFactory`
+- **영속성 컨텍스트**: 엔티티 매니저가 맡아 둔 엔티티 객체의 모음
+- **관리되는 엔티티**: 영속성 컨텍스트에 든 엔티티 가운데 지울 것으로 표시하지 않은 것
+- **플러시**: 등록과 수정과 삭제를 데이터베이스에 보내는 일
+- **프록시**: 상태를 뒤에 읽을 수 있도록 엔티티의 자리를 대신하는 객체
+- **즉시 로딩과 지연 로딩**: 엔티티를 읽을 때 관계의 대상도 읽어 두는 것과, 대상을 처음 쓸 때까지 읽기를 미루는 것
+- **N+1 문제**: 한 번의 조회로 얻은 엔티티들이 가리키는 대상을 읽으려고 대상마다 SELECT가 따라 나가는 일
+- **떼어 낸 엔티티**: 영속성 컨텍스트 밖으로 나간 엔티티
+- **영속성 전이**: 엔티티에 적용한 연산이, `cascade`에 그 연산을 적은 관계를 따라 다른 엔티티에도 적용되는 것
+- **고아 객체 제거**: 관리되는 엔티티가 관계에서 빠질 때 그 엔티티에 `remove`가 적용되게 하는 설정. `orphanRemoval`
 {{< /callout >}}
