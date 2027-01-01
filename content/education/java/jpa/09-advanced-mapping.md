@@ -1,596 +1,994 @@
 ---
 title: "Chapter 09. 고급 매핑"
+description: "클래스의 상속은 테이블에 그대로 옮겨지지 않아서 상속한 클래스들의 필드를 어느 테이블의 컬럼으로 둘지 정해야 한다는 것, 엔티티 매니저가 받는 기본 키는 객체 하나라는 것, 값을 테이블 하나에 모으면 행에 따라 쓰이지 않는 컬럼이 NULL로 남고 여러 테이블에 나누면 나뉜 값을 함께 읽거나 저장하는 데 테이블이 여럿 쓰인다는 것을 바탕으로 상속 매핑의 세 전략, 매핑만 물려주는 부모 클래스, 복합 키와 기본 키 클래스, 기본 키에 외래 키가 든 관계, 조인 테이블과 보조 테이블을 정리한다"
+summary: "상속 매핑의 세 전략, 매핑만 물려주는 부모 클래스, 복합 키, 식별 관계, 조인 테이블과 보조 테이블"
 date: 2025-12-25
 weight: 9
 ---
 
-[Chapter 07](../07-entity-mapping)과 [Chapter 08](../08-various-relationships)에서 매핑의 기본 도구를 익혔다. 이 장은 그 도구만으로는 매끄럽게 풀리지 않는 네 가지 상황을 다룬다. 객체에는 있는데 테이블에는 없는 **상속**, 매핑 정보는 물려받되 테이블은 만들고 싶지 않은 **공통 속성**, 기본 키가 여러 컬럼인 **복합 키**, 그리고 외래 키 대신 별도 테이블로 관계를 표현하는 **조인 테이블**이다. 넷을 관통하는 질문은 하나다. 객체 모델과 테이블 모델이 어긋나는 지점을 어느 쪽에 맞춰 풀 것인가. 답을 고르는 원리는 셋이다. 첫째, **테이블에는 상속이 없으므로 흉내 내는 방법을 골라야 하고, 기준은 "부모 타입으로 다룰 일이 있는가"다.** 있으면 상속 매핑 전략 중 하나를, 없으면 테이블 없이 매핑만 물려주는 `@MappedSuperclass`를 쓴다. 둘째, **JPA는 식별자를 값 하나로 다루고 그 값은 바뀌지 않아야 한다.** 복합 키에 식별자 클래스와 `equals()`가 필요한 이유, 그리고 식별 관계보다 비식별 관계와 대리 키를 권하는 이유가 전부 여기서 나온다. 셋째, **테이블을 나누면 NULL이 줄고 조인이 늘어난다.** 조인 전략과 단일 테이블, 조인 컬럼과 조인 테이블, `@SecondaryTable`과 일대일 엔티티 둘은 모두 이 교환의 어느 지점을 택할지의 문제다.
+상품에는 앨범과 책이 있다. 둘 다 이름이 있고, 앨범에는 가수가, 책에는 저자가 있다. 클래스로는 `Item`을 상속한 `Album`과 `Book`으로 나타낸다. 이 상속은 테이블에 그대로 옮겨지지 않는다. 장바구니에 담긴 줄은 장바구니의 번호와 줄의 번호 둘을 합쳐야 하나로 정해진다. 그런데 엔티티를 찾는 `find`가 받는 키는 객체 하나다. 이 장의 예에서는 이런 일이 일어난다. 상품을 테이블 하나에 모으면 책의 행에서 가수 컬럼이 비고, 부모와 자식의 테이블을 나누어 기본 키로 이으면 앨범 하나를 저장하는 데 INSERT가 둘 나간다. 줄 하나를 찾으려면 두 번호를 묶은 객체를 만들어 넘긴다. 줄의 기본 키 가운데 장바구니의 번호를 장바구니와의 관계로 매핑하면, 그 번호는 줄이 가리키는 장바구니에서 나온다. 세 일을 이해하려면 클래스의 필드가 어느 테이블의 컬럼이 되는지, 엔티티 매니저가 엔티티를 무엇으로 가려내는지 알아야 한다. JPA는 객체와 테이블 사이의 매핑을 적어 두면 그에 따라 객체를 테이블에 저장하고 꺼내 주는 자바의 표준이고, 명세대로 일하는 라이브러리를 구현체라 한다. 엔티티는 JPA가 테이블의 행으로 저장하도록 지정한 클래스와 그 객체다. 엔티티 사이의 관계는 객체에서는 참조로, 테이블에서는 다른 행의 기본 키를 담은 외래 키 컬럼으로 나타낸다. 이 장은 상속한 클래스를 테이블에 매핑하는 방법, 컬럼 여럿으로 된 기본 키, 기본 키에 외래 키가 든 관계, 관계나 값을 다른 테이블에 두는 매핑을 다룬다. 기본 키의 값을 만들어 내는 방법, 관계의 대상을 언제 읽어 오는지, 쿼리 언어, 컬럼 여럿으로 된 외래 키는 다루지 않는다. 자바 예는 `import`를 줄였다. 원리는 셋이다.
+
+첫째, **클래스의 상속은 테이블에 그대로 옮겨지지 않아서, 상속한 클래스들의 필드를 어느 테이블의 컬럼으로 둘지 정해야 한다.** 모두를 테이블 하나에 둘 수도 있고, 객체를 만들 수 있는 클래스마다 테이블을 둘 수도 있고, 부모의 필드와 자식의 필드를 다른 테이블에 두고 기본 키로 이을 수도 있다. 부모를 엔티티로 삼지 않고 필드와 매핑만 자식에게 물려주게 할 수도 있다.
+
+둘째, **엔티티 매니저가 받는 기본 키는 객체 하나다.** `find`는 엔티티 클래스와 이 객체를 받아 엔티티를 찾는다. 기본 키가 컬럼 여럿이면 그 값들을 묶은 클래스가 있어야 하고, 그 클래스의 두 객체는 담은 값이 같으면 같은 키여야 한다. 기본 키의 일부를 다른 엔티티와의 관계로 매핑하면, 그 부분의 값은 관계가 가리키는 엔티티의 기본 키에서 나온다.
+
+셋째, **값을 테이블 하나에 모으면 행에 따라 쓰이지 않는 컬럼이 NULL로 남고, 여러 테이블에 나누면 나뉜 값을 함께 읽거나 저장하는 데 테이블이 여럿 쓰인다.** 상속한 클래스들을 한 테이블에 둘지 나눌지, 관계를 외래 키 컬럼에 둘지 다른 테이블에 둘지가 이 둘 사이의 선택이다.
 
 ---
 
-## 1. 상속 관계 매핑
+## 1. 상속한 클래스와 테이블
 
-### 1.1 왜 전략이 셋이나 필요한가
-
-[Chapter 01](../01-jpa-intro)에서 봤듯 관계형 DB에는 상속이 없다. 가장 비슷한 것이 슈퍼타입-서브타입 모델링인데, 이것은 하나의 정답이 아니라 **흉내 내는 방법의 묶음**이다. 부모와 자식을 각각 테이블로 만들어 조인할 수도 있고, 전부 한 테이블에 넣을 수도 있고, 자식마다 부모 컬럼을 복사해 독립 테이블을 만들 수도 있다. 세 방법은 정규화, 조회 성능, 단순함 가운데 무엇을 우선하느냐가 다르다. JPA는 셋을 모두 지원하고 선택을 개발자에게 맡긴다.
-
-| 전략 | `@Inheritance(strategy = ...)` | 테이블 | 우선하는 것 | 왜 |
-|:-----|:-------------------------------|:-------|:------------|:---|
-| 조인 | `JOINED` | 부모 1 + 자식 N | 정규화 | 공통 컬럼은 한 곳에, 고유 컬럼은 각자에 두면 NULL이 없다 |
-| 단일 테이블 | `SINGLE_TABLE` (기본값) | 1 | 조회 성능, 단순함 | 조인이 없으니 가장 빠르다 |
-| 구현 클래스별 테이블 | `TABLE_PER_CLASS` | 자식 N | 자식 테이블의 독립성 | 자식만 보면 완전한 테이블이지만, 부모 타입 조회는 UNION이 된다 |
-
-세 전략은 어노테이션 세 개를 공유한다. 부모 클래스에 `@Inheritance`로 전략을 정하고, `@DiscriminatorColumn`으로 **구분 컬럼**을 두고, 자식 클래스에 `@DiscriminatorValue`로 그 컬럼에 들어갈 값을 정한다. 구분 컬럼이 필요한 이유는 조회 때문이다. `em.find(Item.class, 1L)`처럼 부모 타입으로 조회하면 JPA는 1번 행이 앨범인지 영화인지 알아야 그에 맞는 객체를 만들 수 있다. 행에 적힌 구분 값이 그 답이다. 아래 코드는 `InheritanceType`의 상수를 static import해서 `JOINED`, `SINGLE_TABLE`처럼 짧게 쓴다.
-
-### 1.2 조인 전략 (JOINED)
-
-```
-        ┌──────────────┐
-        │     ITEM     │
-        │ ITEM_ID  PK  │
-        │ NAME, PRICE  │
-        │ DTYPE        │
-        └──────┬───────┘
-     ┌─────────┼─────────┐
-     ▼         ▼         ▼
- ┌────────┐┌────────┐┌────────┐
- │ ALBUM  ││ MOVIE  ││  BOOK  │
- │ ID  FK ││ ID  FK ││ ID  FK │
- │ ARTIST ││DIRECTOR││ AUTHOR │
- └────────┘└────────┘└────────┘
+```text
+┌─────────── 상품의 클래스 ────────────┐
+│ Item             id, name            │
+│ Album  (Item을 상속)  artist         │
+│ Book   (Item을 상속)  author         │
+└──────────────────────────────────────┘
 ```
 
-```java
-@Entity
-@Inheritance(strategy = JOINED)
-@DiscriminatorColumn(name = "DTYPE")
-public abstract class Item {
-    @Id @GeneratedValue
-    @Column(name = "ITEM_ID")
-    private Long id;
+`Album`과 `Book`은 `Item`을 상속한다. `id`와 `name`은 `Item`에 있고, `artist`는 `Album`에, `author`는 `Book`에 있다. 이 상속은 테이블에 그대로 옮겨지지 않으므로 이 필드들을 어느 테이블의 컬럼으로 둘지 정해야 한다. 첫째 원리다. 명세는 그 방법을 **상속 매핑 전략** 셋으로 정해 둔다.
 
-    private String name;
-    private int price;
-}
+| 전략 | `InheritanceType` | 테이블 | 왜 |
+|:----|:----|:----|:---|
+| 단일 테이블 | `SINGLE_TABLE` | 계층 전체에 하나. 모든 클래스의 컬럼을 담는다 | 행 하나가 객체 하나이고, 어느 클래스의 행인지는 컬럼 하나에 적는다 |
+| 클래스마다 테이블 | `TABLE_PER_CLASS` | 객체를 만들 수 있는 클래스마다 하나. 물려받은 필드의 컬럼도 담는다 | 테이블 하나가 클래스 하나의 객체를 통째로 담는다 |
+| 조인 | `JOINED` | 부모 클래스에 하나, 자식 클래스마다 하나. 자식의 테이블은 자기 필드의 컬럼과 기본 키만 담는다 | 함께 가진 값은 한 곳에 두고, 자식의 행을 기본 키로 부모의 행에 잇는다 |
 
-@Entity
-@DiscriminatorValue("A")
-public class Album extends Item {
-    private String artist;
-}
+세 전략 모두에서 부모 클래스 `Item`은 엔티티다. 그래서 `Item` 타입으로 찾을 수 있고, 찾은 결과는 `Album`이나 `Book`의 객체다. 다른 엔티티가 `Item` 타입의 필드로 앨범이나 책을 가리킬 수도 있다. 전략은 계층의 맨 위 엔티티 클래스에 `@Inheritance`로 적는다. 적지 않으면 단일 테이블 전략이다. 한 계층 안에서 전략을 섞어 쓰는 것은 명세가 구현체에 요구하지 않는다.
 
-@Entity
-@DiscriminatorValue("M")
-public class Movie extends Item {
-    private String director;
-    private String actor;
-}
+엔티티를 저장하고 찾는 창구가 **엔티티 매니저**이고, 엔티티 매니저는 **엔티티 매니저 팩토리**에서 만든다. 엔티티 매니저가 맡아 둔 엔티티 객체의 모음을 **영속성 컨텍스트**라 한다. `persist`는 넘긴 새 엔티티를 영속성 컨텍스트에 등록하고, `find`는 엔티티 클래스와 기본 키로 엔티티를 찾는다. 등록과 수정과 삭제를 데이터베이스에 보내는 일을 **플러시**라 한다. 플러시는 커밋할 때와 `flush()`를 부를 때 일어나고, 구현체는 그 밖의 때에도 변경을 보낼 수 있다. 영속성 컨텍스트에 있는 엔티티의 이름 같은 값을 바꾸면 `persist`를 다시 부르지 않아도 플러시할 때 그 변경이 데이터베이스에 반영된다. 이 장의 예는 애플리케이션이 엔티티 매니저를 직접 만들고, 엔티티 매니저에서 얻은 `EntityTransaction`으로 트랜잭션도 직접 시작하고 끝내는 방식이다. 이 방식에서는 커밋한 뒤에도 영속성 컨텍스트가 유지된다. 영속성 컨텍스트에는 같은 엔티티를 나타내는 객체가 하나만 있다. 찾는 엔티티가 영속성 컨텍스트에 있으면 `find`는 그 객체를 돌려준다. `clear()`는 영속성 컨텍스트를 비운다. 예는 저장한 엔티티를 다시 찾기 전에 `clear()`를 부른다. 이 장의 조각에서 `emf`는 엔티티 매니저 팩토리이고, `em`은 `emf.createEntityManager()`로 새로 만든 엔티티 매니저이며, `tx`는 `em.getTransaction()`으로 얻은 `EntityTransaction`이다. `em`과 `tx`를 쓰는 조각은 `tx.begin()`을 불러 둔 데서 시작한다. 조각이 예외 없이 끝났는데 트랜잭션이 진행 중이면 조각 뒤에 커밋한다고 본다. 조각마다 테이블을 새로 만들고, 새 엔티티 매니저 팩토리와 새 엔티티 매니저로 시작한다. 앞에서 정의한 클래스와 테이블은 뒤의 예에서도 이어 쓰고, 같은 이름으로 다시 정의하면 그 뒤부터는 새 정의를 쓴다. 예의 엔티티는 기본 키의 값을 코드가 넣고, 새로 만든 엔티티는 저마다 `persist`로 등록한다.
 
-@Entity
-@DiscriminatorValue("B")
-// 자식 테이블의 키 컬럼 이름을 바꿀 때
-@PrimaryKeyJoinColumn(name = "BOOK_ID")
-public class Book extends Item {
-    private String author;
-    private String isbn;
-}
-```
+`// SQL:` 주석은 바로 위 문장을 실행하는 동안 데이터베이스로 나가는 SQL의 종류와 테이블을 적은 것이다. 쉼표로 이은 것은 그 차례로 나가는 SQL이고, `없음`은 나가는 SQL이 없다는 뜻이다. SELECT 하나가 테이블 여럿을 읽으면 테이블 이름을 `JOIN`이나 `UNION`으로 이어 적는다. 주석의 `JOIN`은 테이블을 조인한다는 뜻으로만 쓰고, 조인의 종류는 나타내지 않는다. 이 주석은 한 구현체가 보내는 SQL을 적은 것이다. SQL의 수와 모양, 나가는 때와 순서는 구현체에 따라 다를 수 있다. 트랜잭션을 커밋하거나 롤백하는 일 자체는 이 주석에 적지 않는다.
 
-공통 컬럼은 `ITEM`에, 자식 고유 컬럼은 각 자식 테이블에 들어간다. 자식 테이블의 기본 키는 부모의 기본 키를 그대로 쓰면서 동시에 외래 키다. 그래서 앨범 하나를 저장하면 `ITEM`과 `ALBUM`에 INSERT가 한 번씩 나가고, 앨범 하나를 조회하면 두 테이블을 조인한다. 부모 타입으로 조회하면 어느 자식인지 모르므로 자식 테이블 전부를 외부 조인한다.
+### 테이블 하나에 모을 때
 
 ```sql
--- em.persist(album)
-INSERT INTO ITEM
-  (ITEM_ID, NAME, PRICE, DTYPE)
-  VALUES (?, ?, ?, 'A');
-INSERT INTO ALBUM (ITEM_ID, ARTIST)
-  VALUES (?, ?);
-
--- em.find(Album.class, 1L)
-SELECT ... FROM ALBUM A
-  JOIN ITEM I ON A.ITEM_ID = I.ITEM_ID
- WHERE I.ITEM_ID = ?;
-
--- em.find(Item.class, 1L)
--- 어느 자식인지 모른다
-SELECT ... FROM ITEM I
-  LEFT OUTER JOIN ALBUM A ON ...
-  LEFT OUTER JOIN MOVIE M ON ...
-  LEFT OUTER JOIN BOOK  B ON ...
- WHERE I.ITEM_ID = ?;
-```
-
-| 측면 | 조인 전략에서는 | 왜 |
-|:-----|:----------------|:---|
-| 정규화 | 테이블이 정규화되어 있다 | 공통 컬럼과 고유 컬럼이 각자의 자리에 있다 |
-| 무결성 | 외래 키 참조 무결성을 쓸 수 있다 | 자식 키가 곧 부모 키를 참조하는 외래 키다 |
-| 제약 | 자식 컬럼에 NOT NULL을 걸 수 있다 | 자식 테이블에는 그 자식의 행만 있다 |
-| 조회 | 조인이 따라온다 | 객체 하나가 두 테이블에 나뉘어 있다 |
-| 저장 | INSERT가 두 번 나간다 | 행도 두 테이블에 생긴다 |
-| 확장 | 자식이 많으면 부모 타입 조회의 조인이 길어진다 | 어느 자식인지 모르니 전부 외부 조인한다 |
-
-조인 전략에서 구분 컬럼은 선택이다. Hibernate는 조인 결과에서 어느 자식 테이블에 행이 있는지를 보고 타입을 알아낼 수 있다. 그래도 `DTYPE`을 두는 것이 좋다. SQL로 테이블을 직접 볼 때 한눈에 타입을 알 수 있고, 다른 도구가 데이터를 읽을 때도 그렇다.
-
-### 1.3 단일 테이블 전략 (SINGLE_TABLE)
-
-```
- ┌────────────────────────────┐
- │            ITEM            │
- │ ITEM_ID PK  NAME  PRICE    │
- │ DTYPE                      │
- │ ARTIST    ← Album만 사용   │
- │ DIRECTOR  ← Movie만        │
- │ AUTHOR    ← Book만         │
- └────────────────────────────┘
-   다른 타입의 행에서는 NULL
+CREATE TABLE ITEM (
+  ID BIGINT PRIMARY KEY,
+  DTYPE VARCHAR(31) NOT NULL,
+  NAME VARCHAR(100),
+  ARTIST VARCHAR(100),
+  AUTHOR VARCHAR(100)
+);
 ```
 
 ```java
 @Entity
-@Inheritance(strategy = SINGLE_TABLE)
+@Inheritance(strategy =
+    InheritanceType.SINGLE_TABLE)
 @DiscriminatorColumn(name = "DTYPE")
-public abstract class Item { ... }
+public abstract class Item {
+  @Id
+  private Long id;
 
-@Entity
-@DiscriminatorValue("A")
-public class Album extends Item {
-    private String artist;
+  private String name;
+
+  protected Item() {}
+
+  protected Item(Long id, String name) {
+    this.id = id;
+    this.name = name;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public void setName(String name) {
+    this.name = name;
+  }
 }
-```
-
-부모와 모든 자식의 컬럼을 테이블 하나에 몰아넣는다. 저장은 INSERT 한 번, 조회는 조인 없이 끝난다. JPA가 이 전략을 **기본값**으로 둔 이유가 그것이다. 조인이 없으니 가장 빠르고 SQL도 단순하다.
-
-대가는 두 가지다. 첫째, **자식 고유 컬럼은 전부 NULL을 허용해야 한다.** `ARTIST`는 앨범 행에만 값이 있고 영화 행에서는 비어 있어야 하니, DB 수준에서 `ARTIST NOT NULL`을 걸 방법이 없다. 셋째 원리의 한쪽 끝이다. 둘째, 자식 종류와 컬럼이 늘수록 테이블이 넓어지고 대부분의 칸이 비게 된다. 넓은 테이블은 그 자체로 조회 성능을 갉아먹으므로, 자식이 많고 서로 다른 컬럼이 많다면 이 전략의 장점이 사라진다.
-
-이 전략에서 구분 컬럼은 **필수**다. 테이블이 하나뿐이라 행이 어느 타입인지 알려 줄 다른 단서가 없다. `@DiscriminatorColumn`을 생략해도 Hibernate가 `DTYPE`이라는 이름으로 만들어 주고, `@DiscriminatorValue`를 생략하면 엔티티 이름이 구분 값으로 들어간다.
-
-### 1.4 구현 클래스별 테이블 전략 (TABLE_PER_CLASS)
-
-```
- (부모 테이블 없음)
-
- ┌────────┐ ┌────────┐ ┌────────┐
- │ ALBUM  │ │ MOVIE  │ │  BOOK  │
- │ ID  PK │ │ ID  PK │ │ ID  PK │
- │ NAME   │ │ NAME   │ │ NAME   │
- │ PRICE  │ │ PRICE  │ │ PRICE  │
- │ ARTIST │ │DIRECTOR│ │ AUTHOR │
- └────────┘ └────────┘ └────────┘
-   부모 컬럼이 테이블마다 반복된다
 ```
 
 ```java
 @Entity
-@Inheritance(strategy = TABLE_PER_CLASS)
-public abstract class Item { ... }
-
-@Entity
 public class Album extends Item {
-    // 구분 값이 필요 없다.
-    // 테이블이 곧 타입이다
-    private String artist;
+  private String artist;
+
+  protected Album() {}
+
+  public Album(Long id, String name,
+      String artist) {
+    super(id, name);
+    this.artist = artist;
+  }
+
+  public String getArtist() {
+    return artist;
+  }
 }
 ```
 
-자식마다 부모 컬럼을 포함한 완전한 테이블을 만든다. 부모 테이블은 없다. 자식만 놓고 보면 각 테이블이 독립적이고 NOT NULL도 자유롭게 쓸 수 있어 깔끔해 보인다.
+```java
+@Entity
+public class Book extends Item {
+  private String author;
 
-문제는 부모 타입으로 다룰 때 터진다. `em.find(Item.class, 1L)`은 1번이 어느 테이블에 있는지 모르므로 세 테이블을 **UNION**으로 전부 뒤져야 한다. JPQL로 `select i from Item i`를 실행해도 마찬가지다. 자식이 늘수록 UNION이 길어지고, 통합 조회가 느려진다.
+  protected Book() {}
 
-더 근본적인 제약도 있다. 세 테이블에 흩어진 행이 모두 "아이템"이므로 기본 키가 테이블 사이에서도 겹치지 않아야 한다. 앨범 1번과 영화 1번이 동시에 있으면 `Item` 1번이 둘이 된다. 그래서 테이블마다 따로 번호를 매기는 IDENTITY 전략은 이 방식과 함께 쓸 수 없다. Hibernate는 그 조합을 시작 단계에서 거부한다. 시퀀스처럼 테이블 밖에서 번호를 만드는 전략을 계층 전체가 공유해야 한다. DB 설계자와 ORM 개발자 모두 권하지 않는 전략이다.
+  public Book(Long id, String name,
+      String author) {
+    super(id, name);
+    this.author = author;
+  }
 
-### 1.5 어느 전략을 고를 것인가
+  public String getAuthor() {
+    return author;
+  }
+}
+```
 
-| 기준 | 조인 | 단일 테이블 | 클래스별 테이블 | 왜 |
-|:-----|:-----|:------------|:----------------|:---|
-| 테이블 수 | 부모 + 자식 | 1 | 자식 수 | 공통 컬럼을 어디에 두는가의 차이다 |
-| 조회 | 조인 | 없음 | UNION | 객체 하나가 몇 테이블에 걸쳐 있는가 |
-| 저장 | INSERT 2회 | INSERT 1회 | INSERT 1회 | 행이 몇 테이블에 생기는가 |
-| 자식 컬럼 NOT NULL | 가능 | 불가 | 가능 | 한 테이블에 다른 타입의 행이 섞이면 NULL이 필요하다 |
-| 구분 컬럼 | 선택 | 필수 | 불필요 | 행의 타입을 알 다른 단서가 있는가 |
-| IDENTITY 키 | 가능 | 가능 | 불가 | 테이블마다 따로 번호를 매기면 부모 타입 안에서 키가 겹친다 |
+```java
+em.persist(
+    new Album(1L, "여름", "김가수"));
+em.persist(
+    new Book(2L, "자바", "이저자"));
+tx.commit();
+// SQL: INSERT ITEM, INSERT ITEM
 
-기준은 자식 고유 컬럼의 양이다. 자식마다 컬럼이 몇 개 안 되고 조회가 잦다면 단일 테이블이 단순하고 빠르다. 자식이 서로 크게 다르고 NULL로 뒤덮인 넓은 테이블이 걱정된다면 조인 전략이 낫다. 클래스별 테이블은 부모 타입으로 다룰 일이 전혀 없다는 확신이 있을 때만 고려할 수 있는데, 그런 경우라면 애초에 상속으로 매핑할 이유도 약하다. 첫째 원리의 기준을 그대로 적용하면 된다.
+tx.begin();
+em.clear();
+Item found = em.find(Item.class, 1L);
+// SQL: SELECT ITEM
+Album album = (Album) found;
+// album.getArtist()는 "김가수"
+Album again = em.find(Album.class, 1L);
+// SQL: 없음
+boolean same = again == found;
+// same은 true
+Album none = em.find(Album.class, 2L);
+// SQL: SELECT ITEM
+// none은 null
+```
 
-{{< callout type="info" >}}
-전략은 부모 클래스에서 한 번 정하고 계층 전체에 적용된다. 처음에 단일 테이블로 시작했다가 조인 전략으로 바꾸는 것은 테이블 구조를 뒤집는 마이그레이션이다. 자식이 몇 개나 될지, 각 자식에 어떤 컬럼이 붙을지를 먼저 그려 보고 고르는 것이 좋다.
-{{< /callout >}}
+`@Entity`는 이 클래스를 엔티티로 지정하고, `@Id`는 기본 키가 되는 필드를 표시한다. 이 장의 예는 매핑을 필드에 적는다. 엔티티의 이름을 따로 적지 않으면 패키지 이름을 뺀 클래스 이름이 쓰인다. 테이블의 이름을 따로 적지 않으면 엔티티의 이름이, 컬럼의 이름을 따로 적지 않으면 필드의 이름이 쓰이고, 다른 이름은 `@Table`과 `@Column`의 `name`에 적는다. SQL 표준에서 따옴표로 감싸지 않은 이름은 대소문자를 가리지 않으므로, 이 규칙을 따르는 데이터베이스에서는 `Item`과 `ITEM`, `name`과 `NAME`이 저마다 같은 이름이다.
+
+`Item`은 추상 클래스다. 추상 클래스도 엔티티가 될 수 있고, 추상 클래스인 엔티티로 찾으면 그 자식 클래스의 객체가 나온다. 부모 엔티티가 추상 클래스가 아니면 부모 클래스의 객체도 저장할 수 있다. 기본 키는 엔티티의 상속 계층에서 한 번만 정의한다. 예에서는 맨 위 엔티티인 `Item`에 적고, `Album`과 `Book`은 그 `id`를 물려받는다. 그래서 앨범 1번은 `Item`으로 찾든 `Album`으로 찾든 같은 엔티티이고, 예에서 `Album`으로 다시 찾는 `find`는 SQL 없이 앞에서 찾은 객체를 돌려준다. 단일 테이블 전략에서 `Album`과 `Book`은 자기 테이블이 없고 `Item`의 테이블인 `ITEM`에 저장된다. 그래서 두 INSERT가 모두 `ITEM`으로 나간다.
+
+한 테이블에 두 클래스의 행이 섞여 있으므로, 행마다 어느 클래스의 것인지 적어 두는 컬럼이 있어야 한다. 이 컬럼이 **구분 컬럼**이다. `@DiscriminatorColumn`은 구분 컬럼의 이름을 정한다. 적지 않아도 단일 테이블 전략은 `DTYPE`이라는 이름의 문자열 컬럼을 구분 컬럼으로 쓴다. 구분 컬럼에 들어가는 값은 클래스마다 `@DiscriminatorValue`로 정한다. 적지 않으면 구현체가 정하는데, 구분 컬럼이 문자열이면 그 값은 엔티티의 이름이다. 예에서 앨범의 행에는 `Album`이, 책의 행에는 `Book`이 들어간다. `find(Item.class, 1L)`은 `ITEM`의 행 하나를 읽고, 구현체는 구분 컬럼의 값을 보고 `Album`의 객체를 만든다. 2번 행은 책의 행이므로 `find(Album.class, 2L)`은 `null`을 돌려준다.
+
+저장도 찾기도 테이블 하나로 끝난다. 대신 책의 행에서 `ARTIST`는 NULL이고, 앨범의 행에서 `AUTHOR`는 NULL이다. 자식 클래스의 필드에 대응하는 컬럼은 다른 클래스의 행에서 쓰이지 않으므로 NULL을 받아야 한다. 앨범에는 가수가 있어야 한다는 규칙을 `ARTIST`의 NOT NULL 제약으로는 걸 수 없다. 자식 클래스가 늘면 행마다 비는 컬럼도 는다. 셋째 원리다.
+
+### 클래스마다 테이블을 둘 때
+
+```sql
+CREATE TABLE ALBUM (
+  ID BIGINT PRIMARY KEY,
+  NAME VARCHAR(100),
+  ARTIST VARCHAR(100) NOT NULL
+);
+CREATE TABLE BOOK (
+  ID BIGINT PRIMARY KEY,
+  NAME VARCHAR(100),
+  AUTHOR VARCHAR(100) NOT NULL
+);
+```
+
+```java
+@Entity
+@Inheritance(strategy =
+    InheritanceType.TABLE_PER_CLASS)
+public abstract class Item {
+  @Id
+  private Long id;
+
+  private String name;
+
+  protected Item() {}
+
+  protected Item(Long id, String name) {
+    this.id = id;
+    this.name = name;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public void setName(String name) {
+    this.name = name;
+  }
+}
+```
+
+```java
+em.persist(
+    new Album(1L, "여름", "김가수"));
+em.persist(
+    new Book(2L, "자바", "이저자"));
+tx.commit();
+// SQL: INSERT ALBUM, INSERT BOOK
+
+tx.begin();
+em.clear();
+Album album = em.find(Album.class, 1L);
+// SQL: SELECT ALBUM
+em.clear();
+Item found = em.find(Item.class, 2L);
+// SQL: SELECT ALBUM UNION BOOK
+Book book = (Book) found;
+// book.getAuthor()는 "이저자"
+```
+
+`Album`과 `Book`의 정의는 그대로이고 `Item`의 전략만 다르다. 테이블은 객체를 만들 수 있는 클래스마다 하나다. `Item`은 추상 클래스여서 이 매핑은 `ITEM` 테이블을 쓰지 않고, 물려받은 `name`의 컬럼이 `ALBUM`에도 `BOOK`에도 있다. 앨범 하나는 `ALBUM`의 행 하나여서 저장도, `Album`으로 찾는 일도 테이블 하나로 끝난다. 테이블마다 한 클래스의 행만 있으므로 `ARTIST`에 NOT NULL을 걸 수 있고, 구분 컬럼도 없다. 행이 놓인 테이블이 그 행의 클래스다.
+
+부모 타입으로 찾을 때가 다르다. 2번 상품이 어느 테이블에 있는지는 기본 키만으로는 알 수 없다. 예의 구현체는 `find(Item.class, 2L)`에서 두 테이블을 UNION으로 묶은 SELECT 하나를 보낸다. 자식 클래스가 늘면 찾을 곳이 되는 테이블도 는다. 상품들의 값이 테이블 여럿에 나뉘어 있어서, 상품으로 찾는 일에 테이블이 여럿 쓰이는 것이다. 셋째 원리다.
+
+상품의 기본 키가 테이블 둘에 나뉘어 있다는 점도 다르다. 앨범 1번과 책 1번이 함께 있으면 `Item` 1번이 둘이 되는데, 테이블마다 따로 있는 기본 키 제약은 이것을 막지 못한다. 키가 테이블 사이에서도 겹치지 않게 하는 일은 키를 만드는 쪽의 몫이다. 외래 키 제약은 테이블 하나를 가리키므로, 다른 테이블에서 상품을 가리키는 컬럼에는 외래 키 제약을 걸 수도 없다. 명세가 모든 구현체에 요구하는 전략은 단일 테이블과 조인 둘이고, 이 전략을 지원할지는 구현체의 선택이다.
+
+### 부모와 자식의 테이블을 나눌 때
+
+```sql
+CREATE TABLE ITEM (
+  ID BIGINT PRIMARY KEY,
+  DTYPE VARCHAR(31) NOT NULL,
+  NAME VARCHAR(100)
+);
+CREATE TABLE ALBUM (
+  ID BIGINT PRIMARY KEY,
+  ARTIST VARCHAR(100) NOT NULL,
+  FOREIGN KEY (ID)
+    REFERENCES ITEM (ID)
+);
+CREATE TABLE BOOK (
+  ID BIGINT PRIMARY KEY,
+  AUTHOR VARCHAR(100) NOT NULL,
+  FOREIGN KEY (ID)
+    REFERENCES ITEM (ID)
+);
+```
+
+```java
+@Entity
+@Inheritance(strategy =
+    InheritanceType.JOINED)
+@DiscriminatorColumn(name = "DTYPE")
+public abstract class Item {
+  @Id
+  private Long id;
+
+  private String name;
+
+  protected Item() {}
+
+  protected Item(Long id, String name) {
+    this.id = id;
+    this.name = name;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public void setName(String name) {
+    this.name = name;
+  }
+}
+```
+
+```java
+em.persist(
+    new Album(1L, "여름", "김가수"));
+tx.commit();
+// SQL: INSERT ITEM, INSERT ALBUM
+
+tx.begin();
+em.clear();
+Album album = em.find(Album.class, 1L);
+// SQL: SELECT ALBUM JOIN ITEM
+album.setName("가을");
+tx.commit();
+// SQL: UPDATE ITEM
+
+tx.begin();
+em.clear();
+Item found = em.find(Item.class, 1L);
+// SQL: SELECT ITEM JOIN ALBUM JOIN BOOK
+// found.getName()은 "가을"
+```
+
+`name`의 컬럼은 부모의 테이블 `ITEM`에, `artist`의 컬럼은 자식의 테이블 `ALBUM`에 있다. 자식 테이블의 기본 키는 부모 테이블의 기본 키를 가리키는 외래 키이기도 하다. 같은 기본 키를 가진 `ITEM`의 행 하나와 `ALBUM`의 행 하나가 합쳐져 앨범 하나가 된다. 자식 테이블의 기본 키 컬럼은 이름을 적지 않으면 부모 테이블의 기본 키 컬럼과 같은 이름이고, 다른 이름은 자식 클래스에 `@PrimaryKeyJoinColumn`으로 적는다.
+
+앨범 하나의 값이 두 테이블에 나뉘어 있으므로, 앨범 하나를 저장하려면 두 테이블에 행을 하나씩 넣는다. 예에서 INSERT가 둘 나가고, 예의 구현체는 `Album`으로 찾을 때 두 테이블을 조인해서 읽는다. `name`을 바꾸면 그 값이 저장되는 `ITEM`에 변경이 반영된다. 예의 구현체는 이름만 바꾸었을 때 `ITEM`으로만 UPDATE를 보낸다. `Item`으로 찾으면 찾는 상품이 앨범인지 책인지는 행을 읽어야 알 수 있다. 예의 구현체는 어느 쪽이든 그 값을 읽을 수 있도록 자식 테이블을 모두 조인한 SELECT 하나를 보낸다. 나뉜 값을 함께 읽고 저장하는 데 테이블이 여럿 쓰이는 대신, 어느 테이블에도 쓰이지 않는 컬럼이 없고 `ARTIST`에 NOT NULL을 걸 수 있다. 셋째 원리다.
+
+조인 전략에서는 어느 자식 테이블에 행이 있는지로도 클래스를 알 수 있다. `@DiscriminatorColumn`을 적지 않았을 때 구분 컬럼을 쓰는지는 구현체에 따라 다르다. 예는 `@DiscriminatorColumn`을 적어 `ITEM`에 구분 컬럼을 둔다.
+
+| 전략 | 앨범 하나의 값이 놓이는 곳 | 예에서 `Item`으로 찾을 때 읽는 테이블 | 자식의 컬럼에 NOT NULL | 왜 |
+|:----|:----|:----|:----|:---|
+| 단일 테이블 | `ITEM`의 행 하나 | `ITEM` | 걸 수 없다 | 모든 클래스의 행이 한 테이블에 있어, 다른 클래스의 행에서는 그 컬럼이 빈다 |
+| 클래스마다 테이블 | `ALBUM`의 행 하나 | `ALBUM`과 `BOOK` | 걸 수 있다 | 테이블마다 한 클래스의 행만 있고, 부모 타입의 행은 여러 테이블에 흩어져 있다 |
+| 조인 | `ITEM`의 행 하나와 `ALBUM`의 행 하나 | `ITEM`, `ALBUM`, `BOOK` | 걸 수 있다 | 함께 가진 값과 클래스마다 다른 값이 다른 테이블에 있다 |
 
 ---
 
-## 2. @MappedSuperclass: 매핑만 물려주기
+## 2. 테이블 없이 매핑만 물려줄 때
 
-### 2.1 상속은 하고 싶은데 테이블은 만들고 싶지 않다
+회원과 판매자는 번호와 이름을 똑같이 가진다. 두 필드를 부모 클래스 하나에 모으고 싶지만, 회원과 판매자를 한 타입으로 묶어 찾거나 가리킬 일은 없다. 1절의 상속 매핑에서는 부모도 엔티티여서 부모 타입으로 찾거나 가리킬 수 있다. `@MappedSuperclass`는 부모를 엔티티로 삼지 않고, 부모에 적은 필드와 매핑만 자식 엔티티에 물려준다.
 
-모든 엔티티에 `id`, `createdAt`, `updatedAt`이 들어간다고 해 보자. 부모 클래스로 뽑아내고 싶지만, 그 부모는 개념적인 "아이템"이 아니다. `BaseEntity`라는 테이블이 있을 이유도, 부모 타입으로 조회할 이유도 없다. 1절의 상속 매핑은 이런 용도에 맞지 않는다. 부모도 엔티티로 취급해 테이블이나 구분 컬럼을 만들기 때문이다.
-
-`@MappedSuperclass`는 이 간극을 위한 것이다. 부모 클래스는 테이블과 매핑되지 않고, 자식 엔티티가 부모의 **필드와 매핑 정보**만 물려받아 자기 테이블에 컬럼으로 갖는다.
-
-```
-  BaseEntity (@MappedSuperclass)
-  id, createdAt, updatedAt
-  → 대응하는 테이블이 없다
-        │ extends
-   ┌────┴────┐
-   ▼         ▼
- Member    Seller
- MEMBER    SELLER
- (공통 컬럼이 각 테이블에 들어간다)
+```sql
+CREATE TABLE MEMBER (
+  ID BIGINT PRIMARY KEY,
+  NAME VARCHAR(100),
+  EMAIL VARCHAR(100)
+);
+CREATE TABLE SELLER (
+  ID BIGINT PRIMARY KEY,
+  SHOP_NAME VARCHAR(100),
+  PHONE VARCHAR(100)
+);
 ```
 
 ```java
 @MappedSuperclass
-public abstract class BaseEntity {
-    @Id @GeneratedValue
-    private Long id;
+public abstract class Base {
+  @Id
+  private Long id;
 
-    private LocalDateTime createdAt;
-    private LocalDateTime updatedAt;
-}
+  private String name;
 
-// MEMBER 테이블: id, created_at,
-//               updated_at, email
-@Entity
-public class Member extends BaseEntity {
-    private String email;
-}
+  protected Base() {}
 
-// SELLER 테이블: id, created_at,
-//               updated_at, shop_name
-@Entity
-public class Seller extends BaseEntity {
-    private String shopName;
+  protected Base(Long id, String name) {
+    this.id = id;
+    this.name = name;
+  }
+
+  public Long getId() {
+    return id;
+  }
+
+  public String getName() {
+    return name;
+  }
 }
 ```
 
-### 2.2 왜 조회 대상이 될 수 없는가
+```java
+@Entity
+public class Member extends Base {
+  private String email;
 
-`BaseEntity`는 엔티티가 아니다. 테이블이 없으니 `em.find(BaseEntity.class, 1L)`은 어느 테이블을 볼지 정할 수 없어 예외가 나고, 명세상 `select b from BaseEntity b`처럼 JPQL의 FROM에 놓을 수도 없다. Hibernate는 구현체 확장으로 이런 쿼리를 받아 주기는 한다. `BaseEntity`를 상속한 엔티티마다 SELECT를 따로 실행해 결과를 합치는데, 표준이 보장하는 동작이 아니고 자식 테이블 수만큼 쿼리가 나간다. 연관관계의 대상이 될 수도 없다. `@ManyToOne BaseEntity`처럼 참조하면 외래 키가 가리킬 테이블이 없기 때문이다. 반대로 `BaseEntity` 안에서 다른 엔티티를 참조하는 것은 가능하다. 그 참조는 자식 테이블의 외래 키 컬럼이 된다.
+  protected Member() {}
 
-이 제약이 곧 1절 상속 매핑과의 차이다. 1절의 부모는 엔티티라서 부모 타입으로 다형적 조회가 되고, 2절의 부모는 매핑 정보의 묶음일 뿐이라 식별자로 찾을 수 없다. "부모 타입으로 조회할 일이 있는가"가 둘을 가르는 질문이고, 그것이 첫째 원리다.
-
-물려받은 컬럼 이름을 자식에서 바꾸고 싶으면 `@AttributeOverride`를 쓴다.
+  public Member(Long id, String name,
+      String email) {
+    super(id, name);
+    this.email = email;
+  }
+}
+```
 
 ```java
 @Entity
 @AttributeOverride(
-    name = "id",
-    column = @Column(name = "MEMBER_ID")
-)
-public class Member extends BaseEntity {
-    ...
+    name = "name",
+    column =
+        @Column(name = "SHOP_NAME"))
+public class Seller extends Base {
+  private String phone;
+
+  protected Seller() {}
+
+  public Seller(Long id, String name,
+      String phone) {
+    super(id, name);
+    this.phone = phone;
+  }
 }
 ```
 
-{{< callout type="info" >}}
-스프링 데이터 JPA의 감사(Auditing) 기능과 함께 쓰는 `BaseEntity` 패턴이 이 어노테이션의 가장 흔한 용례다. `@EntityListeners(AuditingEntityListener.class)`를 붙이고 필드에 `@CreatedDate`, `@LastModifiedDate`를 달면 생성·수정 시각이 자동으로 채워진다. 이 클래스는 직접 인스턴스를 만들 일이 없으므로 `abstract`로 선언하는 것이 관례다.
-{{< /callout >}}
+```java
+em.persist(new Member(
+    1L, "kim", "kim@a.test"));
+em.persist(new Seller(
+    1L, "책방", "02-000-0000"));
+tx.commit();
+// SQL: INSERT MEMBER, INSERT SELLER
+
+tx.begin();
+em.clear();
+Seller found =
+    em.find(Seller.class, 1L);
+// SQL: SELECT SELLER
+// found.getName()은 "책방"
+```
+
+`Base`에 대응하는 테이블은 없다. `Base`에 적은 `id`와 `name`은 `Member`의 테이블에도 `Seller`의 테이블에도 컬럼으로 들어간다. 기본 키도 이렇게 물려줄 수 있다. 물려받은 `name`처럼 값 하나를 담는 필드나 기본 키 필드의 컬럼을 자식에서 다르게 하려면 `@AttributeOverride`에 필드의 이름과 새 컬럼을 적는다. 예에서 `Seller`의 `name`은 `SHOP_NAME` 컬럼에 저장된다. 회원 1번과 판매자 1번은 서로 다른 엔티티의 1번이어서 부딪치지 않는다.
+
+`Base`는 엔티티가 아니다. `find`의 첫 인자는 엔티티 클래스여야 하므로 `em.find(Base.class, 1L)`은 `IllegalArgumentException`을 던진다. 명세는 이런 클래스를 쿼리의 대상으로 삼거나 엔티티 매니저의 인자로 넘기지 못하게 한다. 관계의 대상은 엔티티이므로, 다른 엔티티가 `Base` 타입의 필드로 관계를 맺을 수도 없다. 부모를 엔티티로 두는 1절의 매핑과 갈리는 점이 이것이다.
+
+| 부모 클래스 | 부모의 필드가 저장되는 곳 | 부모 타입으로 찾기 | 왜 |
+|:----|:----|:----|:---|
+| 엔티티 (`@Entity`) | 상속 매핑 전략이 정한 테이블 | 된다 | 부모도 엔티티여서, 구현체가 행마다 클래스를 가려 객체를 만든다 |
+| 매핑만 물려주는 클래스 (`@MappedSuperclass`) | 자식 엔티티의 테이블 | 안 된다 | 엔티티가 아니고 대응하는 테이블이 없다 |
+| 두 애노테이션이 모두 없는 클래스 | 저장되지 않는다 | 안 된다 | 엔티티로도, 매핑만 물려주는 클래스로도 지정하지 않은 부모의 필드는 저장할 상태로 치지 않는다 |
+
+부모를 엔티티로 삼지 않아도 물려받은 필드를 어느 테이블의 컬럼으로 둘지는 정해진다. 자식 엔티티의 테이블이다. 첫째 원리다. 이것은 1절의 상속 매핑 전략과는 별개여서, 전략을 적은 엔티티 계층의 위에 이런 클래스를 둘 수도 있다.
 
 ---
 
-## 3. 복합 키와 식별 관계
+## 3. 기본 키가 컬럼 여럿일 때
 
-### 3.1 식별 관계와 비식별 관계
-
-부모 테이블의 기본 키를 자식 테이블이 받아 쓰는 방식은 두 가지다.
-
-```
-[식별 관계]  부모 PK가 자식의 PK 겸 FK
-  PARENT.PARENT_ID(PK)
-        │
-        ▼
-  CHILD.PARENT_ID(PK,FK), CHILD_ID(PK)
-
-[비식별 관계]  부모 PK가 자식의 FK만
-  PARENT.PARENT_ID(PK)
-        │
-        ▼
-  CHILD.CHILD_ID(PK), PARENT_ID(FK)
+```sql
+CREATE TABLE CART_LINE (
+  CART_ID BIGINT NOT NULL,
+  LINE_NO INT NOT NULL,
+  QUANTITY INT NOT NULL,
+  PRIMARY KEY (CART_ID, LINE_NO)
+);
 ```
 
-**식별 관계**는 부모의 기본 키를 자식의 기본 키에 포함시킨다. 자식은 부모 없이 식별되지 않는다는 뜻이 구조에 새겨진다. 자식의 기본 키는 자연히 두 컬럼 이상의 **복합 키**가 된다. **비식별 관계**는 부모의 기본 키를 외래 키로만 받고, 자식은 자기만의 기본 키를 따로 갖는다. 비식별 관계는 다시 외래 키에 NULL을 허용하지 않는 **필수적** 관계와 허용하는 **선택적** 관계로 나뉜다. 전자는 내부 조인, 후자는 외부 조인을 써야 하므로 이 차이가 SQL에도 드러난다. `@ManyToOne(optional = false)`로 필수적 관계라고 알려 주면 Hibernate는 연관 엔티티를 함께 읽을 때 내부 조인을 쓰고, 기본값인 선택적 관계에서는 외부 조인을 쓴다.
+장바구니의 줄은 장바구니의 번호 `CART_ID`와 그 안에서의 줄 번호 `LINE_NO`를 합쳐야 행 하나가 정해진다. 컬럼 여럿으로 된 기본 키를 **복합 키**라 한다.
 
-### 3.2 복합 키에는 왜 별도의 클래스가 필요한가
+`find`는 엔티티 클래스와 기본 키 둘을 받고, 기본 키는 객체 하나다. 영속성 컨텍스트에는 같은 엔티티를 나타내는 객체가 하나만 있다. 같은 엔티티 클래스 안에서는 기본 키로 객체를 가려내고, 상속한 엔티티들은 계층 전체에서 기본 키를 함께 쓴다. 둘째 원리다. 컬럼 하나로 된 기본 키는 `Long` 같은 값 하나가 그 객체다. 복합 키는 값들을 묶은 객체가 있어야 하고, 그 객체의 클래스를 **기본 키 클래스**라 한다. 명세는 기본 키 클래스에 다음을 요구한다.
 
-JPA는 식별자를 **값 하나**로 다룬다. `em.find(Member.class, 1L)`의 두 번째 인자가 그렇고, [Chapter 03](../03-persistence-context)에서 본 1차 캐시가 식별자를 키로 쓰는 맵이라는 것도 그렇다. 둘째 원리다. 기본 키가 두 컬럼이면 두 값을 하나로 묶은 객체가 필요하다. 그것이 식별자 클래스다.
+| 조건 | 왜 |
+|:----|:---|
+| `public` 클래스이고 인자 없는 `public` 생성자가 있다 | 구현체가 키 객체를 만들 수 있어야 한다 |
+| `Serializable`을 구현한다 | 명세가 정한 조건이다. 직렬화할 수 있는 객체는 그 상태를 바이트로 옮겨 보내거나 보관할 수 있다 |
+| `equals`와 `hashCode`를 담은 값으로 정의한다 | `find`에 서로 다른 키 객체를 넘겨도 담은 값이 같으면 같은 키를 나타내야 한다 |
 
-식별자 클래스에 붙는 요구사항은 전부 이 역할에서 나온다.
+`equals`가 두 키를 같다고 하는 것은 데이터베이스가 그 컬럼들의 값을 같다고 하는 것과 맞아야 한다. 복합 키를 매핑하는 방법은 둘이다.
 
-| 요구사항 | 왜 |
-|:---------|:---|
-| `equals()`, `hashCode()` 재정의 | 1차 캐시는 맵이다. 같은 키를 같은 키로 알아보지 못하면 동일성 보장이 깨진다 |
-| `Serializable` 구현 | 식별자는 직렬화되어 전달·캐시될 수 있어야 한다는 것이 명세의 요구다 |
-| 기본 생성자 | JPA가 조회 결과로 식별자 객체를 리플렉션으로 만든다 |
-| `public` 클래스 | JPA가 접근할 수 있어야 한다 |
+| 방법 | 기본 키 클래스 | 엔티티 클래스 | 왜 |
+|:----|:----|:----|:---|
+| `@IdClass` | 매핑을 적지 않은 클래스. 필드의 이름이 엔티티의 `@Id` 필드와 같다 | `@Id` 필드가 여럿이고, 컬럼은 엔티티에 적는다 | 키의 값이 엔티티의 필드로 하나씩 드러난다 |
+| `@EmbeddedId` | `@Embeddable`을 붙인 클래스. 컬럼을 여기에 적는다 | `@EmbeddedId` 필드 하나 | 키가 엔티티 안에서도 객체 하나다 |
 
-첫 줄이 가장 중요하다. `equals()`를 재정의하지 않으면 `new ParentId("a", "b")` 두 개는 서로 다른 객체이고, 맵은 둘을 다른 키로 본다. 같은 행을 두 번 조회하면 1차 캐시에 두 번 들어가고, 3장에서 본 "식별자당 인스턴스 하나"가 무너진다. 두 값을 모두 사용해서 정의해야 한다. Hibernate는 재정의하지 않은 식별자 클래스를 발견하면 시작 때 경고 로그를 남긴다.
-
-복합 키를 매핑하는 방법은 두 가지다.
-
-| 방법 | 식별자 클래스 | 엔티티 쪽 | 관점 | 왜 |
-|:-----|:--------------|:----------|:-----|:---|
-| `@IdClass` | 평범한 클래스. 필드 이름이 엔티티의 `@Id` 필드와 같아야 한다 | `@Id`를 여러 필드에 붙인다 | 테이블 중심 | 키 컬럼이 엔티티에 낱개로 드러나 테이블 구조가 그대로 보인다 |
-| `@EmbeddedId` | `@Embeddable` 클래스. 컬럼 매핑을 여기서 한다 | `@EmbeddedId` 필드 하나 | 객체 중심 | 식별자가 엔티티 안에서도 객체 하나로 다뤄진다 |
-
-### 3.3 @IdClass
+### 키의 값을 엔티티의 필드로 둘 때
 
 ```java
-public class ParentId
-        implements Serializable {
-    private String id1;
-    // Parent.id1과 이름이 같아야 한다
-    private String id2;
-    // Parent.id2
+public class CartLineId
+    implements java.io.Serializable {
+  private Long cartId;
+  private int lineNo;
 
-    public ParentId() {}
-    public ParentId(String id1,
-                    String id2) { ... }
+  public CartLineId() {}
 
-    // id1, id2를 모두 비교한다
-    @Override
-    public boolean equals(Object o) {
-        ...
-    }
-    @Override
-    public int hashCode() { ... }
+  public CartLineId(
+      Long cartId, int lineNo) {
+    this.cartId = cartId;
+    this.lineNo = lineNo;
+  }
+
+  @Override
+  public boolean equals(Object o) {
+    return o instanceof CartLineId k
+        && lineNo == k.lineNo
+        && Objects.equals(
+            cartId, k.cartId);
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(cartId, lineNo);
+  }
 }
+```
 
+```java
 @Entity
-@IdClass(ParentId.class)
-public class Parent {
-    @Id @Column(name = "PARENT_ID1")
-    private String id1;
+@Table(name = "CART_LINE")
+@IdClass(CartLineId.class)
+public class CartLine {
+  @Id
+  @Column(name = "CART_ID")
+  private Long cartId;
 
-    @Id @Column(name = "PARENT_ID2")
-    private String id2;
+  @Id
+  @Column(name = "LINE_NO")
+  private int lineNo;
 
-    private String name;
+  private int quantity;
+
+  protected CartLine() {}
+
+  public CartLine(Long cartId,
+      int lineNo, int quantity) {
+    this.cartId = cartId;
+    this.lineNo = lineNo;
+    this.quantity = quantity;
+  }
+
+  public int getQuantity() {
+    return quantity;
+  }
 }
 ```
 
 ```java
-Parent parent = new Parent();
-parent.setId1("a");
-parent.setId2("b");
-em.persist(parent);
-// 엔티티에는 필드 두 개로 넣고
+em.persist(new CartLine(1L, 1, 3));
+tx.commit();
+// SQL: INSERT CART_LINE
 
-Parent found = em.find(Parent.class,
-    new ParentId("a", "b"));
-// 조회할 때만 식별자 객체를 쓴다
+tx.begin();
+em.clear();
+CartLine found = em.find(
+    CartLine.class,
+    new CartLineId(1L, 1));
+// SQL: SELECT CART_LINE
+// found.getQuantity()는 3
+CartLine again = em.find(
+    CartLine.class,
+    new CartLineId(1L, 1));
+// SQL: 없음
+boolean same = again == found;
+// same은 true
 ```
 
-엔티티에는 키 컬럼이 낱개 필드로 그대로 드러나고, 식별자 클래스는 조회할 때만 등장한다. 테이블 구조가 그대로 보이는 방식이라 레거시 테이블을 옮길 때 편하다. 대신 같은 두 필드를 엔티티와 식별자 클래스에 중복해서 선언해야 하고, 이름까지 맞춰야 하는 제약이 있다.
+`@IdClass`는 엔티티 클래스에 붙이고 기본 키 클래스를 적는다. 엔티티에는 키의 컬럼마다 `@Id` 필드가 있고, 기본 키 클래스에는 같은 이름의 필드가 있다. 이 예처럼 `@Id` 필드가 값을 담는 필드이면 타입도 같다. 엔티티를 만들 때는 키의 값을 필드에 하나씩 넣고, 찾을 때는 두 값을 묶은 `CartLineId` 객체를 만들어 넘긴다.
 
-### 3.4 @EmbeddedId
+두 `find`에 넘긴 키는 서로 다른 객체이고 담은 값이 같다. 둘째 `find`는 SQL을 보내지 않고 첫째와 같은 엔티티 객체를 돌려준다. 영속성 컨텍스트에 그 키의 엔티티가 들어 있기 때문이다. 담은 값이 같은 두 키 객체는 같은 키를 나타낸다. 명세는 기본 키 클래스가 이 같음을 `equals`와 `hashCode`로 나타내도록 한다.
+
+### 키를 객체 하나로 둘 때
 
 ```java
 @Embeddable
-public class ParentId
-        implements Serializable {
-    @Column(name = "PARENT_ID1")
-    private String id1;
+public class CartLineId
+    implements java.io.Serializable {
+  @Column(name = "CART_ID")
+  private Long cartId;
 
-    @Column(name = "PARENT_ID2")
-    private String id2;
+  @Column(name = "LINE_NO")
+  private int lineNo;
 
-    // 기본 생성자, equals, hashCode
-}
+  public CartLineId() {}
 
-@Entity
-public class Parent {
-    @EmbeddedId
-    private ParentId id;
-    // 식별자가 객체 하나로 드러난다
+  public CartLineId(
+      Long cartId, int lineNo) {
+    this.cartId = cartId;
+    this.lineNo = lineNo;
+  }
 
-    private String name;
-}
-```
+  public Long getCartId() {
+    return cartId;
+  }
 
-```java
-Parent parent = new Parent();
-parent.setId(new ParentId("a", "b"));
-em.persist(parent);
+  @Override
+  public boolean equals(Object o) {
+    return o instanceof CartLineId k
+        && lineNo == k.lineNo
+        && Objects.equals(
+            cartId, k.cartId);
+  }
 
-Parent found = em.find(Parent.class,
-    new ParentId("a", "b"));
-```
-
-식별자가 엔티티 안에서도 객체 하나로 다뤄진다. 컬럼 매핑이 식별자 클래스 한 곳에 모이고 중복 선언이 없다. JPQL에서는 `p.id.id1`처럼 한 단계 더 들어가야 한다는 점이 `@IdClass`의 `p.id1`과 다르다. 둘 중 무엇이 낫다고 말하기는 어렵고, 객체를 중심에 두는 설계라면 `@EmbeddedId`가 자연스럽다.
-
-### 3.5 @MapsId: 식별 관계에서 외래 키가 기본 키의 일부일 때
-
-식별 관계를 매핑하면 한 컬럼이 두 역할을 한다. `CHILD.PARENT_ID`는 부모를 가리키는 외래 키이면서 자식 기본 키의 일부다. 연관관계 필드(`@ManyToOne Parent parent`)도 이 컬럼을 원하고, 식별자 클래스도 이 컬럼을 원한다. 컬럼 하나를 두 번 매핑하는 셈이라 JPA 1.0에서는 한쪽을 읽기 전용으로 만드는 우회가 필요했다.
-
-`@MapsId`는 이 중복을 푼다. "이 연관관계의 외래 키 값이 식별자 클래스의 이 필드를 채운다"는 선언이다.
-
-```java
-@Entity
-public class Parent {
-    @Id @Column(name = "PARENT_ID")
-    private String id;
-}
-
-@Embeddable
-public class ChildId
-        implements Serializable {
-    private String parentId;
-    // @MapsId가 채운다.
-    // 컬럼 매핑은 연관관계 쪽에 있다
-
-    @Column(name = "CHILD_ID")
-    private String id;
-    // equals, hashCode
-}
-
-@Entity
-public class Child {
-    @EmbeddedId
-    private ChildId id;
-
-    // 부모의 기본 키 → ChildId.parentId
-    @MapsId("parentId")
-    @ManyToOne
-    @JoinColumn(name = "PARENT_ID")
-    private Parent parent;
-
-    private String name;
+  @Override
+  public int hashCode() {
+    return Objects.hash(cartId, lineNo);
+  }
 }
 ```
 
 ```java
-Child child = new Child();
-child.setParent(parent);
-// 연관관계만 설정하면
-child.setId(new ChildId(null, "c1"));
-// parentId는 비워 둬도
-em.persist(child);
-// 저장 시점에 JPA가 채운다
+@Entity
+@Table(name = "CART_LINE")
+public class CartLine {
+  @EmbeddedId
+  private CartLineId id;
+
+  private int quantity;
+
+  protected CartLine() {}
+
+  public CartLine(
+      CartLineId id, int quantity) {
+    this.id = id;
+    this.quantity = quantity;
+  }
+
+  public CartLineId getId() {
+    return id;
+  }
+}
 ```
-
-연관관계를 설정하면 JPA가 부모의 기본 키를 식별자의 `parentId`에 넣어 준다. 개발자가 같은 값을 두 곳에 넣는 실수를 구조적으로 막는 장치다.
-
-### 3.6 그래도 비식별 관계와 대리 키를 권한다
-
-식별 관계는 부모 없이 자식이 존재할 수 없다는 규칙을 구조로 강제하고, 자식 테이블에 부모 키가 있으니 조인 없이 부모 기준으로 조회하기도 좋다. 그런데도 실무에서는 대체로 비식별 관계를 택한다. 이유를 정리하면 이렇다.
-
-| 관점 | 식별 관계 | 비식별 관계 | 왜 |
-|:-----|:----------|:------------|:---|
-| 기본 키 | 세대가 내려갈수록 컬럼이 늘어난다 (자식 2개, 손자 3개) | 어디서나 컬럼 하나 | 식별 관계는 부모 키를 계속 물려받는다 |
-| 키의 성격 | 부모 키가 업무 의미를 갖는 자연 키인 경우가 많다 | 의미 없는 대리 키 | 식별 관계는 기존 테이블 설계의 키를 그대로 끌어들인다 |
-| 요구사항 변화 | 부모-자식 규칙이 바뀌면 기본 키가 바뀐다 | 외래 키만 바뀐다 | 기본 키는 영속 엔티티에서 바꿀 수 없는 값이다 |
-| JPA 매핑 | 식별자 클래스, `@MapsId`, `equals`·`hashCode` | `@Id @GeneratedValue Long` | 값 하나로 다루는 식별자에 컬럼 둘을 담아야 한다 |
-| 조인 | 부모 키 조건은 조인 없이 가능 | 조인 한 번 더 | 자식 테이블에 부모 키가 있는지의 차이다 |
-
-[Chapter 07](../07-entity-mapping)에서 대리 키를 권한 이유가 여기서 그대로 커진다. 복합 키는 자연 키를 끌어들이고, 자연 키는 바뀌고, 식별자가 바뀌는 것은 JPA가 가장 다루기 어려운 일이다. 둘째 원리다. 조인 한 번을 아끼는 것보다 구조가 단순하고 변화에 견디는 편이 오래 간다.
-
-{{< callout type="info" >}}
-권장 조합은 **비식별 관계 + `Long` 대리 키 + 필수적 관계**다. 외래 키에 `nullable = false`를 걸어 선택적 관계를 피하면 NULL 처리와 외부 조인이 사라지고, JPA가 내부 조인으로 더 단순한 SQL을 만든다. 복합 키가 꼭 필요한 레거시 테이블에서만 3.3~3.5절의 도구를 꺼내면 된다.
-{{< /callout >}}
-
----
-
-## 4. 조인 테이블
-
-### 4.1 외래 키 대신 테이블로 관계를 표현한다
-
-연관관계를 표현하는 방법은 둘이다. 한쪽 테이블에 외래 키 컬럼을 두는 **조인 컬럼**, 그리고 관계만 담는 별도 테이블을 두는 **조인 테이블**이다. [Chapter 08](../08-various-relationships)의 다대다에서 연결 테이블이 필수였던 것과 달리, 일대일과 일대다에서는 선택이다.
-
-```
-[조인 컬럼]
-  MEMBER(LOCKER_ID FK) ──▶ LOCKER
-  사물함이 없으면 LOCKER_ID = NULL
-
-[조인 테이블]
-  MEMBER ◀── MEMBER_LOCKER ──▶ LOCKER
-  사물함이 없으면 행이 없다
-```
-
-조인 테이블을 고르는 이유는 대부분 **NULL을 피하기 위해서**다. 사물함이 없는 회원이 대다수라면 `MEMBER.LOCKER_ID`는 거의 비어 있는 컬럼이 되고, 조회할 때마다 NULL을 신경 써야 한다. 조인 테이블에서는 관계가 있을 때만 행이 생기므로 "없음"이 NULL이 아니라 "행 없음"으로 표현된다. 대가는 테이블이 하나 늘고, 관계를 따라갈 때마다 조인이 한 번 더 붙는다는 것이다. 셋째 원리 그대로다. 그래서 기본은 조인 컬럼이고, 조인 테이블은 선택적 관계가 드물게 성립하는 경우에 고려한다.
-
-### 4.2 @JoinTable
 
 ```java
-@Entity
-public class Parent {
-    @Id @GeneratedValue
-    @Column(name = "PARENT_ID")
-    private Long id;
+CartLineId key = new CartLineId(1L, 1);
+em.persist(new CartLine(key, 3));
+tx.commit();
+// SQL: INSERT CART_LINE
 
-    @OneToOne
-    @JoinTable(
-        name = "PARENT_CHILD",
-        // 관계를 담는 테이블
-        joinColumns =
-            @JoinColumn(
-                name = "PARENT_ID"),
-        // 이 엔티티를 가리키는 외래 키
-        inverseJoinColumns =
-            @JoinColumn(
-                name = "CHILD_ID")
-        // 상대를 가리키는 외래 키
-    )
-    private Child child;
-}
-
-@Entity
-public class Child {
-    @Id @GeneratedValue
-    @Column(name = "CHILD_ID")
-    private Long id;
-
-    @OneToOne(mappedBy = "child")
-    private Parent parent;
-}
+tx.begin();
+em.clear();
+CartLine found = em.find(
+    CartLine.class,
+    new CartLineId(1L, 1));
+// SQL: SELECT CART_LINE
+// found.getId().getCartId()는 1
 ```
 
-`@JoinColumn` 자리에 `@JoinTable`을 쓰면 나머지는 같다. 주인과 `mappedBy`의 규칙도 그대로다. 다중성에 따라 조인 테이블에 걸어야 할 유니크 제약이 다르고, DDL을 자동 생성하면 JPA가 이를 만들어 준다.
-
-| 관계 | 조인 테이블의 제약 | 왜 |
-|:-----|:-------------------|:---|
-| 1:1 | 두 외래 키 각각 유니크 | 양쪽 모두 한 번씩만 등장해야 한다 |
-| 1:N | N 쪽 외래 키 유니크 | 자식 하나는 부모 하나에만 속한다 |
-| N:N | 두 외래 키를 묶은 기본 키 (`Set`일 때) | 같은 쌍이 두 번 들어가지 않게. 인덱스 없는 `List`에는 아무 제약도 걸지 않는다 |
-
----
-
-## 5. 엔티티 하나를 여러 테이블에
-
-```java
-@Entity
-@Table(name = "BOARD")
-@SecondaryTable(
-    name = "BOARD_DETAIL",
-    pkJoinColumns =
-        @PrimaryKeyJoinColumn(
-            name = "BOARD_DETAIL_ID")
-)
-public class Board {
-    @Id @GeneratedValue
-    private Long id;
-
-    private String title;
-    // BOARD 테이블
-
-    @Column(table = "BOARD_DETAIL")
-    private String content;
-    // BOARD_DETAIL 테이블
-}
-```
-
-`@SecondaryTable`은 엔티티 하나의 필드를 두 테이블에 나눠 담는다. 게시글 목록에는 제목만 필요하고 본문은 상세 화면에서만 쓰이는 식으로, 테이블은 나누고 싶지만 객체는 하나로 두고 싶을 때 쓰라고 만든 것이다.
-
-그런데 이 목적은 잘 달성되지 않는다. 엔티티가 하나이므로 JPA는 조회할 때 **두 테이블을 항상 조인**한다. 목록 화면에서 제목만 필요해도 본문 테이블까지 읽고, 저장할 때도 INSERT가 두 번 나간다. 테이블을 나눈 이유가 사라지는 것이다. 같은 구조를 `Board`와 `BoardDetail` 두 엔티티의 일대일 관계로 매핑하면 필요할 때만 상세를 조회할 수 있고 지연 로딩도 쓸 수 있다. 테이블을 나눴으면 조인을 언제 할지도 개발자가 정할 수 있어야 한다는 것이 셋째 원리의 마지막 교훈이다.
+`@Embeddable`은 이 클래스의 객체가 엔티티의 한 부분으로 그 엔티티의 테이블에 저장된다는 표시다. 컬럼은 기본 키 클래스의 필드에 적고, 엔티티에는 `@EmbeddedId`를 붙인 필드 하나를 둔다. 테이블도, `find`에 넘기는 키도 앞의 매핑과 같다. 다른 것은 엔티티 안에서 키가 놓인 모양이다. 앞의 매핑에서는 키의 값이 엔티티의 필드 둘이고, 이 매핑에서는 키 객체 하나가 엔티티의 필드다.
 
 {{< callout type="warning" >}}
-`@SecondaryTable`보다 **테이블마다 엔티티를 두고 일대일로 매핑**하는 편이 낫다. 두 테이블을 항상 조인하는 구조는 나중에 최적화할 여지를 남기지 않는다.
+엔티티의 기본 키 값은 바꾸지 않는다. 명세는 애플리케이션이 기본 키의 값을 바꾸는 것을 허용하지 않고, 바꾸었을 때의 동작도 정하지 않는다. 기본 키 클래스의 객체에 든 값도 마찬가지다.
 {{< /callout >}}
+
+---
+
+## 4. 기본 키에 외래 키가 들어 있을 때
+
+```text
+┌─────── 줄의 기본 키와 외래 키 ───────┐
+│ 식별 관계                            │
+│ 기본 키  (CART_ID, LINE_NO)          │
+│ 외래 키  CART_ID ──▶ CART.ID         │
+├──────────────────────────────────────┤
+│ 비식별 관계                          │
+│ 기본 키  (ID)                        │
+│ 외래 키  CART_ID ──▶ CART.ID         │
+└──────────────────────────────────────┘
+```
+
+줄은 장바구니에 속한다. `CART_LINE.CART_ID`는 줄의 기본 키의 한 부분이면서 장바구니의 기본 키를 가리키는 외래 키다. 기본 키에 다른 테이블을 가리키는 외래 키가 들어 있는 관계를 **식별 관계**라 하고, 외래 키가 기본 키 밖에 있는 관계를 **비식별 관계**라 한다.
+
+```sql
+CREATE TABLE CART (
+  ID BIGINT PRIMARY KEY,
+  OWNER VARCHAR(100)
+);
+CREATE TABLE CART_LINE (
+  CART_ID BIGINT NOT NULL,
+  LINE_NO INT NOT NULL,
+  QUANTITY INT NOT NULL,
+  PRIMARY KEY (CART_ID, LINE_NO),
+  FOREIGN KEY (CART_ID)
+    REFERENCES CART (ID)
+);
+```
+
+```java
+@Entity
+public class Cart {
+  @Id
+  private Long id;
+
+  private String owner;
+
+  protected Cart() {}
+
+  public Cart(Long id, String owner) {
+    this.id = id;
+    this.owner = owner;
+  }
+
+  public String getOwner() {
+    return owner;
+  }
+}
+```
+
+3절의 `@EmbeddedId` 매핑에 장바구니를 가리키는 참조 `cart`를 더하면, `CART_ID`가 키 객체의 `cartId`에도 대응하고 `cart`의 외래 키 컬럼이기도 하다. 두 값을 따로 넣으면 서로 어긋날 수 있다. `@MapsId`는 관계 필드에 붙여서, 이 관계의 외래 키가 기본 키의 어느 속성에 해당하는지를 적는다. 그러면 그 컬럼은 관계가 매핑하고, 기본 키의 그 속성은 관계에서 값을 얻는다. 둘째 원리다.
+
+```java
+@Entity
+@Table(name = "CART_LINE")
+public class CartLine {
+  @EmbeddedId
+  private CartLineId id;
+
+  @MapsId("cartId")
+  @ManyToOne
+  @JoinColumn(name = "CART_ID")
+  private Cart cart;
+
+  private int quantity;
+
+  protected CartLine() {}
+
+  public CartLine(Cart cart, int lineNo,
+      int quantity) {
+    this.id =
+        new CartLineId(null, lineNo);
+    this.cart = cart;
+    this.quantity = quantity;
+  }
+
+  public CartLineId getId() {
+    return id;
+  }
+
+  public Cart getCart() {
+    return cart;
+  }
+}
+```
+
+```java
+Cart cart = new Cart(1L, "kim");
+CartLine line =
+    new CartLine(cart, 1, 3);
+em.persist(cart);
+em.persist(line);
+tx.commit();
+// SQL: INSERT CART, INSERT CART_LINE
+// line.getId().getCartId()는 1
+
+tx.begin();
+em.clear();
+CartLine found = em.find(
+    CartLine.class,
+    new CartLineId(1L, 1));
+// SQL: SELECT CART_LINE JOIN CART
+// found.getCart().getOwner()는 "kim"
+```
+
+`@ManyToOne`은 이 필드가 다른 엔티티 하나를 가리키고, 그 하나를 이쪽 엔티티 여럿이 가리킬 수 있다는 표시다. `@JoinColumn`의 `name`은 외래 키 컬럼의 이름이다. `@MapsId("cartId")`는 이 관계의 외래 키가 기본 키 클래스의 `cartId` 속성에 해당한다는 표시다. `@MapsId`에는 키 객체의 필드 이름 `cartId`를 적고, `@JoinColumn`에는 테이블의 컬럼 이름 `CART_ID`를 적는다. `cartId`의 타입은 장바구니의 기본 키와 같은 `Long`이다. 기본 키 클래스는 3절의 `@Embeddable` 클래스 그대로다. 이 매핑에서 `CART_ID` 컬럼을 정하는 것은 관계의 `@JoinColumn`이다.
+
+생성자는 키 객체의 `cartId`를 비워 두고 줄 번호만 넣는다. `CART_ID` 컬럼에 들어가는 값은 `cart` 참조가 가리키는 장바구니의 기본 키다. 예의 구현체에서는 커밋한 뒤 키 객체의 `cartId`에도 그 값이 들어 있다. 명세는 그 값이 키 객체에 채워지는 때를 정하지 않는다. 예의 구현체는 줄을 찾을 때 줄이 가리키는 장바구니도 조인해서 함께 읽는다. 명세는 애플리케이션이 키 객체의 그 속성에 넣은 값이 데이터베이스에 반영되지 않는다고 정한다. 컬럼의 값은 관계에서만 나온다. 기본 키의 한 부분이 관계에서 나오므로, 관계에 엔티티를 넣지 않은 줄은 저장할 수 없다. 기본 키 클래스를 `@IdClass`로 쓸 때는 `@MapsId` 대신 관계 필드에 `@Id`를 붙이고, 기본 키 클래스에 있는 같은 이름의 필드는 가리키는 엔티티의 기본 키 타입으로 둔다. 엔티티의 관계 필드가 `Cart cart`이면 기본 키 클래스의 필드는 `Long cart`다.
+
+식별 관계와 비식별 관계는 테이블을 설계할 때 갈린다. 다음은 그림의 두 설계, 곧 장바구니의 번호와 줄 번호를 묶어 기본 키로 삼은 설계와 줄에 번호 하나를 따로 두어 기본 키로 삼은 설계를 견준 것이다.
+
+| 견줄 것 | 식별 관계 | 비식별 관계 | 왜 |
+|:----|:----|:----|:---|
+| 줄의 기본 키 | 장바구니의 번호와 줄 번호 | 줄에 따로 둔 번호 | 식별 관계에서는 장바구니를 가리키는 외래 키가 줄의 기본 키에 들어간다 |
+| 이 설계의 매핑 | `@EmbeddedId`와 `@MapsId`, 또는 `@IdClass`와 관계 필드의 `@Id` | `@Id` 필드 하나와 `@ManyToOne` | 앞의 설계에서는 관계가 복합 키의 한 부분을 정하고, 뒤의 설계에서는 기본 키와 관계가 따로 있다 |
+| 줄을 다른 장바구니로 옮기기 | 같은 줄의 관계만 바꿀 수 없다. 옮긴 줄은 다른 기본 키를 가진 다른 엔티티다 | 줄의 기본 키를 그대로 두고 관계를 바꾼다 | 명세는 기본 키의 값을 바꾸는 것을 허용하지 않는다 |
+| 장바구니 없는 줄 | 있을 수 없다 | 외래 키가 NULL을 받으면 있을 수 있다 | 기본 키의 컬럼은 NULL일 수 없다 |
+
+---
+
+## 5. 관계나 값을 다른 테이블에 둘 때
+
+### 관계를 조인 테이블에 둘 때
+
+사물함 하나는 회원 하나가 쓰고, 회원 하나는 사물함 여럿을 쓸 수 있다. 쓰는 회원이 없는 사물함도 있다. 회원은 2절의 `Member`다. 이 관계를 사물함 테이블의 외래 키 컬럼 `MEMBER_ID`로 나타내면, 쓰는 회원이 없는 사물함의 행에서 그 컬럼은 NULL이다. 관계를 담는 테이블을 따로 두면 쓰는 회원이 있는 사물함만 그 테이블에 행을 가진다. 두 테이블의 기본 키를 가리키는 외래 키 둘을 한 행에 담아 관계를 나타내는 테이블을 **조인 테이블**이라 한다.
+
+```sql
+CREATE TABLE LOCKER (
+  ID BIGINT PRIMARY KEY
+);
+CREATE TABLE LOCKER_MEMBER (
+  LOCKER_ID BIGINT PRIMARY KEY,
+  MEMBER_ID BIGINT NOT NULL,
+  FOREIGN KEY (LOCKER_ID)
+    REFERENCES LOCKER (ID),
+  FOREIGN KEY (MEMBER_ID)
+    REFERENCES MEMBER (ID)
+);
+```
+
+```java
+@Entity
+public class Locker {
+  @Id
+  private Long id;
+
+  @ManyToOne
+  @JoinTable(name = "LOCKER_MEMBER",
+    joinColumns =
+      @JoinColumn(name = "LOCKER_ID"),
+    inverseJoinColumns =
+      @JoinColumn(name = "MEMBER_ID"))
+  private Member member;
+
+  protected Locker() {}
+
+  public Locker(
+      Long id, Member member) {
+    this.id = id;
+    this.member = member;
+  }
+
+  public Member getMember() {
+    return member;
+  }
+}
+```
+
+```java
+Member kim = new Member(
+    1L, "kim", "kim@a.test");
+Locker used = new Locker(1L, kim);
+Locker free = new Locker(2L, null);
+em.persist(kim);
+em.persist(used);
+em.persist(free);
+tx.commit();
+// SQL: INSERT MEMBER, INSERT LOCKER,
+//      INSERT LOCKER_MEMBER,
+//      INSERT LOCKER
+
+tx.begin();
+em.clear();
+Locker found =
+    em.find(Locker.class, 2L);
+// SQL: SELECT LOCKER JOIN LOCKER_MEMBER
+//      JOIN MEMBER
+// found.getMember()는 null
+```
+
+`@JoinColumn` 자리에 `@JoinTable`을 적으면 관계가 조인 테이블에 저장된다. `name`은 조인 테이블의 이름이고, `joinColumns`는 이 엔티티의 테이블을 가리키는 외래 키 컬럼, `inverseJoinColumns`는 상대 엔티티의 테이블을 가리키는 외래 키 컬럼이다. 예의 `LOCKER_MEMBER`는 `LOCKER_ID`가 기본 키여서 사물함 하나에 행이 하나까지만 들어간다.
+
+회원이 쓰는 사물함은 `LOCKER`의 행 하나와 `LOCKER_MEMBER`의 행 하나로 저장되고, 쓰는 회원이 없는 사물함은 `LOCKER`의 행 하나뿐이다. 관계가 없어서 NULL이 되는 컬럼은 없다. 대신 사물함과 그 회원을 함께 읽는 데 테이블 셋이 쓰인다. 예의 구현체는 사물함을 찾을 때 세 테이블을 조인한 SELECT 하나를 보낸다. 셋째 원리다.
+
+| 관계를 두는 곳 | 쓰는 회원이 없는 사물함 | 사물함과 회원을 함께 읽을 때 쓰이는 테이블 | 왜 |
+|:----|:----|:----|:---|
+| 외래 키 컬럼 `LOCKER.MEMBER_ID` | 컬럼이 NULL이다 | `LOCKER`, `MEMBER` | 관계가 사물함의 행 안에 있다 |
+| 조인 테이블 `LOCKER_MEMBER` | 조인 테이블에 행이 없다 | `LOCKER`, `LOCKER_MEMBER`, `MEMBER` | 관계가 사물함의 행 밖에 행 하나로 있다 |
+
+### 엔티티 하나를 테이블 둘에 둘 때
+
+```sql
+CREATE TABLE POST (
+  ID BIGINT PRIMARY KEY,
+  TITLE VARCHAR(100)
+);
+CREATE TABLE POST_BODY (
+  POST_ID BIGINT PRIMARY KEY,
+  BODY VARCHAR(1000),
+  FOREIGN KEY (POST_ID)
+    REFERENCES POST (ID)
+);
+```
+
+```java
+@Entity
+@SecondaryTable(name = "POST_BODY",
+    pkJoinColumns =
+        @PrimaryKeyJoinColumn(
+            name = "POST_ID"))
+public class Post {
+  @Id
+  private Long id;
+
+  private String title;
+
+  @Column(table = "POST_BODY")
+  private String body;
+
+  protected Post() {}
+
+  public Post(Long id, String title,
+      String body) {
+    this.id = id;
+    this.title = title;
+    this.body = body;
+  }
+
+  public String getBody() {
+    return body;
+  }
+}
+```
+
+```java
+em.persist(new Post(
+    1L, "인사", "반갑습니다"));
+tx.commit();
+// SQL: INSERT POST, INSERT POST_BODY
+
+tx.begin();
+em.clear();
+Post found = em.find(Post.class, 1L);
+// SQL: SELECT POST JOIN POST_BODY
+// found.getBody()는 "반갑습니다"
+```
+
+글의 제목은 `POST`에, 본문은 `POST_BODY`에 있고, 두 테이블은 기본 키로 이어진다. `@SecondaryTable`은 엔티티가 저장되는 테이블을 하나 더 적는다. 이 테이블을 **보조 테이블**이라 한다. 보조 테이블은 여럿 둘 수도 있다. `pkJoinColumns`는 보조 테이블에서 엔티티의 테이블의 기본 키를 가리키는 컬럼이다. 보조 테이블에 둘 필드에는 `@Column`의 `table`에 그 테이블의 이름을 적는다.
+
+예의 글은 엔티티 하나이고, 제목과 본문이 테이블 둘에 한 행씩 저장된다. 예에서 글 하나를 저장하는 데 INSERT가 둘 나가고, 글을 찾으면 예의 구현체는 두 테이블을 조인해서 읽는다. 셋째 원리다. 같은 두 테이블을 엔티티 둘로 매핑하고, 글 하나와 본문 하나를 잇는 관계로 이을 수도 있다. 그러면 글과 본문이 저마다 찾고 저장하는 객체가 된다.
+
+---
+
+## 6. 장바구니의 줄 하나를 따라가기
+
+장바구니의 줄이 상품 하나를 가리키게 한다. 상품은 1절의 조인 전략으로 매핑한 `Item`, `Album`, `Book`이고, 장바구니는 4절의 `Cart`이고, 기본 키 클래스는 3절에서 `@Embeddable`을 붙인 `CartLineId`다.
+
+```sql
+CREATE TABLE CART_LINE (
+  CART_ID BIGINT NOT NULL,
+  LINE_NO INT NOT NULL,
+  ITEM_ID BIGINT NOT NULL,
+  QUANTITY INT NOT NULL,
+  PRIMARY KEY (CART_ID, LINE_NO),
+  FOREIGN KEY (CART_ID)
+    REFERENCES CART (ID),
+  FOREIGN KEY (ITEM_ID)
+    REFERENCES ITEM (ID)
+);
+```
+
+```java
+@Entity
+@Table(name = "CART_LINE")
+public class CartLine {
+  @EmbeddedId
+  private CartLineId id;
+
+  @MapsId("cartId")
+  @ManyToOne
+  @JoinColumn(name = "CART_ID")
+  private Cart cart;
+
+  @ManyToOne
+  @JoinColumn(name = "ITEM_ID")
+  private Item item;
+
+  private int quantity;
+
+  protected CartLine() {}
+
+  public CartLine(Cart cart, int lineNo,
+      Item item, int quantity) {
+    this.id =
+        new CartLineId(null, lineNo);
+    this.cart = cart;
+    this.item = item;
+    this.quantity = quantity;
+  }
+
+  public Item getItem() {
+    return item;
+  }
+}
+```
+
+```java
+Album album =
+    new Album(1L, "여름", "김가수");
+Cart cart = new Cart(1L, "kim");
+CartLine line =
+    new CartLine(cart, 1, album, 2);
+em.persist(album);
+em.persist(cart);
+em.persist(line);
+tx.commit();
+// SQL: INSERT ITEM, INSERT ALBUM,
+//      INSERT CART, INSERT CART_LINE
+
+tx.begin();
+em.clear();
+CartLine found = em.find(
+    CartLine.class,
+    new CartLineId(1L, 1));
+// SQL: SELECT CART_LINE JOIN CART
+//      JOIN ITEM JOIN ALBUM JOIN BOOK
+Album bought = (Album) found.getItem();
+// bought.getArtist()는 "김가수"
+```
+
+| 줄 | 일어나는 일 | 예에서 나가는 SQL | 왜 |
+|:----|:----|:----|:---|
+| `new CartLine(...)` | 줄이 장바구니와 앨범을 가리킨다. 키 객체에는 줄 번호만 들어 있다 | 없음 | 생성자는 새 객체의 필드에 값을 넣는 일만 한다 |
+| `em.persist(...)` 세 줄 | 세 엔티티가 영속성 컨텍스트에 들어간다 | 없음 | 예의 구현체는 이 엔티티들의 INSERT를 플러시할 때 보낸다 |
+| `tx.commit()` | 앨범의 값이 `ITEM`과 `ALBUM`에 나뉘어 들어가고, 장바구니의 행과 줄의 행이 들어간다 | INSERT 넷 | 조인 전략에서 앨범 하나의 값은 테이블 둘에 놓인다. 줄의 `CART_ID`는 `cart` 참조에서, `ITEM_ID`는 `item` 참조에서 나온다 |
+| `em.find(CartLine.class, ...)` | 두 번호를 묶은 키 객체로 줄을 찾는다 | SELECT 하나. 테이블 다섯을 읽는다 | 엔티티 매니저가 받는 키는 객체 하나다. 예의 구현체는 줄이 가리키는 장바구니와 상품을 SELECT 하나로 함께 읽고, 상품이 어느 자식 클래스이든 그 값을 읽을 수 있도록 두 자식 테이블을 모두 조인한다 |
+| `(Album) found.getItem()` | `Item` 타입의 참조가 `Album`의 객체를 가리킨다 | 없음 | 구현체는 읽은 행이 어느 클래스의 것인지 가려 그 클래스의 객체를 만든다 |
+
+앨범의 필드는 `ITEM`과 `ALBUM` 두 테이블의 컬럼이고, 줄은 `Item` 타입의 참조로 앨범을 가리킨다. 첫째 원리다. 줄을 찾는 키는 두 번호를 묶은 `CartLineId` 객체 하나이고, 그 가운데 장바구니의 번호는 `cart` 참조에서 나온다. 둘째 원리다. 앨범 하나의 값은 `ITEM`과 `ALBUM`에 나뉘어 있다. 그래서 예에서 앨범을 저장하는 INSERT가 둘이고, 예의 구현체는 줄과 상품을 함께 찾을 때 자식 테이블까지 조인한다. 그 대신 `ITEM`에도 `ALBUM`에도 쓰이지 않는 컬럼이 없다. 셋째 원리다.
 
 ---
 
 ## 핵심 정리
 
 | 항목 | 핵심 | 왜 |
-|:-----|:-----|:---|
-| 객체 상속 (`@Inheritance`) | 단일 테이블이 기본, 자식이 크게 다르면 조인 전략 | 테이블에는 상속이 없어 흉내 내는 방법이 여럿이다 |
-| 클래스별 테이블 (`TABLE_PER_CLASS`) | 피한다 | 부모 타입 조회가 UNION이고 IDENTITY를 못 쓴다 |
-| 구분 컬럼 | 단일 테이블은 필수, 조인은 선택, 클래스별은 불필요 | 행의 타입을 알 다른 단서가 있는가의 차이다 |
-| 공통 속성 (`@MappedSuperclass`) | 매핑만 물려주고 테이블은 없음 | 부모 타입으로 조회할 일이 없다 |
-| 복합 키 (`@IdClass`, `@EmbeddedId`) | 식별자 클래스에 `equals`·`hashCode`·`Serializable` | 1차 캐시가 식별자를 키로 쓰는 맵이다 |
-| 식별 관계 (`@MapsId`) | 외래 키가 식별자를 채운다 | 한 컬럼을 두 번 매핑하지 않기 위해 |
-| 관계 설계 | 비식별 + `Long` 대리 키 + 필수적 관계가 기본 | 단순하고 변화에 견디며 내부 조인을 쓴다 |
-| 조인 테이블 (`@JoinTable`) | 선택적 관계에서 NULL을 피할 때 | 관계가 있을 때만 행이 생긴다. 대신 조인이 하나 더 붙는다 |
-| 여러 테이블 (`@SecondaryTable`) | 대신 일대일 엔티티 둘 | 엔티티가 하나라 항상 조인하게 된다 |
+|:----|:----|:---|
+| 상속 매핑 | 상속한 클래스들의 필드를 어느 테이블에 둘지 정한다. 전략은 계층의 맨 위 엔티티에 `@Inheritance`로 적는다 | 클래스의 상속은 테이블에 그대로 옮겨지지 않는다 |
+| 단일 테이블 | 계층 전체가 테이블 하나다. 구분 컬럼이 행의 클래스를 적는다. 자식의 컬럼은 NULL을 받아야 한다 | 모든 클래스의 행이 한 테이블에 섞여 있다 |
+| 클래스마다 테이블 | 객체를 만들 수 있는 클래스마다 물려받은 컬럼까지 담은 테이블을 둔다. 부모 타입으로 찾을 때는 그 테이블들이 모두 찾을 곳이 된다 | 부모 타입의 행이 여러 테이블에 흩어져 있다 |
+| 조인 | 부모의 테이블과 자식의 테이블을 기본 키로 잇는다. 자식 객체 하나의 값이 조상의 테이블과 자기 테이블에 나뉘어 놓인다 | 함께 가진 값과 클래스마다 다른 값을 다른 테이블에 둔다 |
+| 부모 타입으로 찾기 | 부모가 엔티티이면 부모 타입으로 찾고 가리킬 수 있다. 결과는 저장된 엔티티의 클래스의 객체이고, 부모가 추상 클래스이면 자식 클래스의 객체다 | 구현체가 행마다 클래스를 가려 객체를 만든다 |
+| `@MappedSuperclass` | 필드와 매핑만 자식 엔티티에 물려준다. 테이블이 없고, 찾거나 가리킬 수 없다 | 엔티티가 아니다 |
+| 복합 키 | 기본 키 클래스의 객체 하나가 키다. `@IdClass`나 `@EmbeddedId`로 매핑한다 | 엔티티 매니저가 받는 기본 키는 객체 하나다 |
+| 기본 키 클래스 | `public` 클래스, 인자 없는 `public` 생성자, `Serializable`, 값으로 정의한 `equals`와 `hashCode` | 같은 값을 담은 두 객체가 같은 키여야 한다 |
+| 식별 관계 | 기본 키에 외래 키가 들어 있다. `@EmbeddedId`를 쓰면 `@MapsId`로, `@IdClass`를 쓰면 관계 필드의 `@Id`로 관계와 키를 잇는다 | 기본 키의 한 부분이 관계가 가리키는 엔티티의 기본 키에서 나온다 |
+| 기본 키의 값 | 바꾸지 않는다 | 명세가 허용하지 않고, 바꾸었을 때의 동작을 정하지 않는다 |
+| 조인 테이블 | 관계를 외래 키 컬럼 대신 다른 테이블의 행으로 둔다. `@JoinTable`로 적는다 | 관계가 없는 행에 NULL인 컬럼이 없다. 대신 읽을 때 테이블이 하나 더 쓰인다 |
+| 보조 테이블 | 엔티티 하나의 필드를 엔티티의 테이블과 보조 테이블에 나누어 둔다. 그 값을 함께 읽거나 저장할 때 테이블이 여럿 쓰인다. `@SecondaryTable`로 적는다 | 엔티티 하나의 값이 기본 키로 이어진 여러 테이블에 나뉘어 있다 |
 
 {{< callout type="info" >}}
 **용어 정리**
-- **슈퍼타입-서브타입**: 관계형 모델에서 상속을 흉내 내는 모델링 기법
-- **구분 컬럼(`@DiscriminatorColumn`) / 구분 값(`@DiscriminatorValue`)**: 행이 어느 자식 타입인지 적어 두는 컬럼과 그 값
-- **조인 / 단일 테이블 / 클래스별 테이블 전략**: 부모·자식 테이블을 조인 / 한 테이블에 전부 / 자식마다 완전한 테이블
-- **`@MappedSuperclass`**: 테이블 없이 필드와 매핑 정보만 물려주는 부모 클래스
-- **식별 관계 / 비식별 관계**: 부모 키를 자식의 기본 키에 포함하는가 / 외래 키로만 받는가
-- **필수적 / 선택적 관계**: 외래 키가 NULL을 허용하지 않는가 / 허용하는가. 내부 조인과 외부 조인으로 갈린다
-- **식별자 클래스**: 복합 키의 값들을 하나로 묶은 객체. `@IdClass`로 지정하거나 `@Embeddable`로 만든다
-- **`@MapsId`**: 연관관계의 외래 키 값으로 식별자의 필드를 채우는 선언
-- **조인 컬럼 / 조인 테이블**: 외래 키 컬럼으로 관계를 표현 / 관계만 담는 별도 테이블로 표현
-- **`@SecondaryTable`**: 엔티티 하나의 필드를 두 테이블에 나눠 담는 매핑
+- **구현체**: JPA 명세대로 일하는 라이브러리
+- **엔티티**: JPA가 테이블의 행으로 저장하도록 지정한 클래스, 또는 그 객체
+- **상속 매핑 전략**: 상속한 엔티티 클래스들을 테이블에 대응시키는 방법. 단일 테이블, 클래스마다 테이블, 조인
+- **구분 컬럼**: 행이 어느 클래스의 것인지 적어 두는 컬럼
+- **매핑만 물려주는 부모 클래스**: `@MappedSuperclass`를 붙인 클래스. 엔티티가 아니고, 필드와 매핑을 자식 엔티티에 물려준다
+- **복합 키**: 컬럼 여럿으로 된 기본 키
+- **기본 키 클래스**: 복합 키의 값들을 묶은 객체의 클래스
+- **식별 관계와 비식별 관계**: 기본 키에 외래 키가 들어 있는 관계와 외래 키가 기본 키 밖에 있는 관계
+- **조인 테이블**: 두 테이블의 기본 키를 가리키는 외래 키 둘을 한 행에 담아 관계를 나타내는 테이블
+- **보조 테이블**: 엔티티의 필드 가운데 일부를 담는 또 하나의 테이블
+- **엔티티 매니저**: 엔티티를 저장하고 찾는 창구. `EntityManager`
+- **영속성 컨텍스트**: 엔티티 매니저가 맡아 둔 엔티티 객체의 모음
+- **플러시**: 등록과 수정과 삭제를 데이터베이스에 보내는 일
 {{< /callout >}}

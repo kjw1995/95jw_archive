@@ -20,7 +20,7 @@ ORM과 영속성 컨텍스트를 다룹니다.
 | [플러시](06-flush-and-detached) | 플러시가 하는 일과 일어나는 때, 플러시 모드, 떼어 내기, 병합 |
 | [엔티티 매핑](07-entity-mapping) | 매핑의 기본값, 엔티티 클래스의 조건, 필드와 컬럼, 기본 키 전략, 스키마 생성 |
 | [연관관계](08-various-relationships) | 참조와 외래 키, 단방향과 양방향, 관계의 주인, 일대일, 다대다와 조인 테이블 |
-| [고급 매핑](09-advanced-mapping) | 상속, 복합 키 |
+| [고급 매핑](09-advanced-mapping) | 상속 매핑의 세 전략, 매핑만 물려주는 부모 클래스, 복합 키, 식별 관계, 조인 테이블과 보조 테이블 |
 | [프록시](10-proxy-loading) | 지연 로딩, CASCADE |
 | [값 타입](11-value-types) | 임베디드 타입, 불변 객체 |
 | [객체지향 쿼리](12-object-oriented-query) | JPQL, 페치 조인, QueryDSL |
